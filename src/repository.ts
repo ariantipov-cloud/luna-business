@@ -3,6 +3,7 @@ import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-r
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
@@ -56,6 +57,7 @@ export interface AvailabilityRepository {
   listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]>;
   removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean>;
   listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]>;
+  listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]>;
 }
 
 export interface LedgerRepository {

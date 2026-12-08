@@ -17,6 +17,11 @@ export interface AppointmentCalendarRecord {
   status: "confirmed" | "cancelled";
 }
 
+export interface ConfirmedAppointmentInterval {
+  startAt: string;
+  endAt: string;
+}
+
 export interface AppointmentStartInput {
   startAt: string;
   utcOffsetMinutes: number;

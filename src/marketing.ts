@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { MarketingOpenWindowFact } from "./marketing-availability.ts";
 
 export type MarketingProvider = "mock" | "openai" | "xai";
 
@@ -10,6 +11,8 @@ export interface MarketingGenerationRequest {
   constraints: string;
   serviceIds: string[];
   discountPercent?: number;
+  availabilityWindowIds: string[];
+  approvedBriefHash?: string;
   campaignExampleIds: string[];
 }
 
@@ -33,6 +36,7 @@ export interface MarketingBrief {
   brandVoice: string;
   constraints: string;
   services: MarketingServiceFact[];
+  availabilityWindows?: MarketingOpenWindowFact[];
 }
 
 export interface MarketingBrandProfileInput {
@@ -95,7 +99,7 @@ export class MarketingProviderError extends Error {
 
 const REQUEST_FIELDS = new Set([
   "provider", "goal", "audience", "brandVoice", "constraints", "serviceIds", "discountPercent",
-  "campaignExampleIds"
+  "availabilityWindowIds", "approvedBriefHash", "campaignExampleIds"
 ]);
 const SYSTEM_PROMPT = [
   "You are the marketing assistant for an independent service professional.",
@@ -104,6 +108,7 @@ const SYSTEM_PROMPT = [
   "Create a practical campaign draft using only the supplied business facts.",
   "Never invent credentials, client results, reviews, discounts, scarcity, service details, prices, or availability.",
   "If an exact discounted price and discount percentage are supplied, preserve them exactly; do not recalculate or invent any other offer terms.",
+  "Selected calendar periods are current UTC availability facts, not reservations. If you mention them, preserve their exact UTC time and tell readers to confirm availability before booking.",
   "If a useful fact is missing, leave it out or mark it as [confirm this detail].",
   "Return plain text with these sections: Campaign idea, Social post, Short story, Call to action, and 3 follow-up content ideas.",
   "Do not publish, send, or claim that anything has been published or sent. Do not ask for or use customer names, private chats, or personal data."
@@ -146,7 +151,8 @@ export function parseMarketingBrandProfile(value: unknown): MarketingBrandProfil
 
 export function parseMarketingBrief(value: unknown): MarketingBrief | undefined {
   if (!isRecord(value) || !hasOnlyFields(value, new Set([
-    "businessName", "businessSummary", "goal", "audience", "brandVoice", "constraints", "services"
+    "businessName", "businessSummary", "goal", "audience", "brandVoice", "constraints", "services",
+    "availabilityWindows"
   ]))) return undefined;
   const businessName = normalizedText(value.businessName ?? "", 120, false);
   const businessSummary = normalizedText(value.businessSummary ?? "", 1_000, false);
@@ -157,6 +163,19 @@ export function parseMarketingBrief(value: unknown): MarketingBrief | undefined 
   if (businessName === undefined || businessSummary === undefined || goal === undefined || audience === undefined ||
       brandVoice === undefined || constraints === undefined || !Array.isArray(value.services) ||
       value.services.length < 1 || value.services.length > 5) return undefined;
+  const availabilityWindows: MarketingOpenWindowFact[] = [];
+  if (value.availabilityWindows !== undefined) {
+    if (!Array.isArray(value.availabilityWindows) || value.availabilityWindows.length < 1 ||
+        value.availabilityWindows.length > 30) return undefined;
+    for (const window of value.availabilityWindows) {
+      if (!isRecord(window) || !hasOnlyFields(window, new Set(["startsAt", "endsAt"]))) return undefined;
+      const startsAt = window.startsAt;
+      const endsAt = window.endsAt;
+      if (!isCanonicalUtcInstant(startsAt) || !isCanonicalUtcInstant(endsAt) ||
+          Date.parse(startsAt) >= Date.parse(endsAt)) return undefined;
+      availabilityWindows.push({ startsAt, endsAt });
+    }
+  }
   const services: MarketingServiceFact[] = [];
   for (const service of value.services) {
     if (!isRecord(service) || !hasOnlyFields(service, new Set([
@@ -181,7 +200,22 @@ export function parseMarketingBrief(value: unknown): MarketingBrief | undefined 
         ? {} : { discountPercent, discountedPrice })
     });
   }
-  return { businessName, businessSummary, goal, audience, brandVoice, constraints, services };
+  return {
+    businessName,
+    businessSummary,
+    goal,
+    audience,
+    brandVoice,
+    constraints,
+    services,
+    ...(availabilityWindows.length === 0 ? {} : { availabilityWindows })
+  };
+}
+
+function isCanonicalUtcInstant(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
 }
 
 export function parseMarketingCampaignInput(value: unknown): MarketingCampaignInput | undefined {
@@ -237,6 +271,21 @@ export function parseMarketingGenerationRequest(value: unknown): MarketingGenera
       campaignExampleIds.some((id) => typeof id !== "string" || !validMarketingCampaignId(id)) ||
       new Set(campaignExampleIds).size !== campaignExampleIds.length) return undefined;
 
+  const availabilityWindowIds = value.availabilityWindowIds ?? [];
+  if (!Array.isArray(availabilityWindowIds) || availabilityWindowIds.length > 3 ||
+      availabilityWindowIds.some((id) => typeof id !== "string" || !/^av-[a-f0-9]{32}$/.test(id)) ||
+      new Set(availabilityWindowIds).size !== availabilityWindowIds.length) return undefined;
+
+  let approvedBriefHash: string | undefined;
+  if (value.provider === "mock") {
+    if (value.approvedBriefHash !== undefined) return undefined;
+  } else {
+    if (typeof value.approvedBriefHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedBriefHash)) {
+      return undefined;
+    }
+    approvedBriefHash = value.approvedBriefHash;
+  }
+
   return {
     provider: value.provider,
     goal,
@@ -245,6 +294,8 @@ export function parseMarketingGenerationRequest(value: unknown): MarketingGenera
     constraints,
     serviceIds: [...serviceIds] as string[],
     ...(discountPercent === undefined ? {} : { discountPercent }),
+    availabilityWindowIds: [...availabilityWindowIds] as string[],
+    ...(approvedBriefHash === undefined ? {} : { approvedBriefHash }),
     campaignExampleIds: [...campaignExampleIds] as string[]
   };
 }
@@ -391,6 +442,10 @@ function createMockDraft(brief: MarketingBrief): string {
     ...(brief.businessName ? ["Business: " + brief.businessName] : []),
     ...(brief.businessSummary ? ["Business facts: " + brief.businessSummary] : []),
     ...(offerPricing.length === 0 ? [] : ["Offer pricing", ...offerPricing]),
+    ...(brief.availabilityWindows === undefined ? [] : [
+      "Owner-selected calendar openings (UTC; confirm again before booking)",
+      ...brief.availabilityWindows.map((window) => `${window.startsAt} — ${window.endsAt}`)
+    ]),
     `Goal: ${brief.goal}`,
     `Audience: ${brief.audience}`,
     `Services: ${serviceNames}`,

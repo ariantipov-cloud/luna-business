@@ -4,6 +4,7 @@ import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-r
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
@@ -768,6 +769,23 @@ export class PostgresTenantRepository implements TenantRepository {
       endAt: new Date(row.end_at).toISOString(),
       utcOffsetMinutes: Number(row.utc_offset_minutes),
       status: row.status
+    }));
+  }
+
+  async listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]> {
+    const result = await this.queryable.query<{
+      start_at: string;
+      end_at: string;
+    }>(
+      `SELECT start_at::text AS start_at, end_at::text AS end_at
+       FROM appointments
+       WHERE workspace_id = $1 AND status = 'confirmed'
+       ORDER BY start_at, appointment_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      startAt: new Date(row.start_at).toISOString(),
+      endAt: new Date(row.end_at).toISOString()
     }));
   }
 

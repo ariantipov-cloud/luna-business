@@ -26,6 +26,7 @@ const ledgerCancelEditButton = document.getElementById("ledger-cancel-edit");
 const marketingForm = document.getElementById("marketing-form");
 const marketingProfileForm = document.getElementById("marketing-profile-form");
 const marketingServiceOptions = document.getElementById("marketing-service-options");
+const marketingAvailabilityOptions = document.getElementById("marketing-availability-options");
 const marketingProviderStatus = document.getElementById("marketing-provider-status");
 const marketingProviderHint = document.getElementById("marketing-provider-hint");
 const marketingResult = document.getElementById("marketing-result");
@@ -48,6 +49,7 @@ let marketingCampaigns = [];
 let marketingCampaignsHaveMore = false;
 let currentMarketingCampaign = null;
 const selectedMarketingExampleIds = new Set();
+const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
 
 class ApiError extends Error {
@@ -457,6 +459,50 @@ function updateMarketingServiceSelectionLimit() {
   for (const checkbox of checkboxes) checkbox.disabled = !checkbox.checked && selectedCount >= 5;
 }
 
+function renderMarketingAvailability() {
+  marketingAvailabilityOptions.replaceChildren();
+  const now = Date.now();
+  const horizon = now + 60 * 24 * 60 * 60 * 1000;
+  const upcomingWindows = availabilityWindows.filter((windowRecord) => {
+    const start = Date.parse(windowRecord.startsAt);
+    const end = Date.parse(windowRecord.endsAt);
+    return Number.isFinite(start) && Number.isFinite(end) && end > now && start < horizon;
+  });
+  const validIds = new Set(upcomingWindows.map((windowRecord) => String(windowRecord.windowId)));
+  for (const id of selectedMarketingAvailabilityIds) {
+    if (!validIds.has(id)) selectedMarketingAvailabilityIds.delete(id);
+  }
+  if (upcomingWindows.length === 0) {
+    marketingAvailabilityOptions.append(emptyState("No upcoming owner-created calendar periods in the next 60 days."));
+    return;
+  }
+  for (const windowRecord of upcomingWindows) {
+    const label = document.createElement("label");
+    label.className = "checkbox-label marketing-service-option";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "availabilityWindowIds";
+    checkbox.value = String(windowRecord.windowId);
+    checkbox.checked = selectedMarketingAvailabilityIds.has(checkbox.value);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedMarketingAvailabilityIds.add(checkbox.value);
+      else selectedMarketingAvailabilityIds.delete(checkbox.value);
+      updateMarketingAvailabilitySelectionLimit();
+    });
+    const detail = document.createElement("span");
+    detail.append(textElement("span", `${formatUtc(windowRecord.startsAt)} — ${formatUtc(windowRecord.endsAt)}`));
+    label.append(checkbox, detail);
+    marketingAvailabilityOptions.append(label);
+  }
+  updateMarketingAvailabilitySelectionLimit();
+}
+
+function updateMarketingAvailabilitySelectionLimit() {
+  const checkboxes = [...marketingAvailabilityOptions.querySelectorAll("input[name='availabilityWindowIds']")];
+  const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+  for (const checkbox of checkboxes) checkbox.disabled = !checkbox.checked && selectedCount >= 3;
+}
+
 function renderMarketingProviderStatus() {
   const providerSelect = marketingForm.elements.namedItem("provider");
   if (!(providerSelect instanceof HTMLSelectElement) || marketingStatus === null) return;
@@ -742,45 +788,53 @@ async function createMarketingDraft(event) {
   }
   const exampleIds = provider === "mock" ? [] : [...selectedMarketingExampleIds];
   const discountText = formValue(form, "discountPercent");
-  if (provider !== "mock") {
-    const providerName = provider === "openai" ? "OpenAI" : "Grok";
-    const discountPercent = discountText === "" ? undefined : Number(discountText);
-    const promotionDetails = discountPercent === undefined ? "" : services
-      .filter((service) => serviceIds.includes(String(service.serviceId)) && service.isActive)
-      .map((service) => {
-        const discountedPriceMinor = Math.floor(
-          (service.priceMinor * (100 - discountPercent) + 50) / 100
-        );
-        return `${service.title}: ${formatMinorCurrency(service.priceMinor, service.currency)} → ` +
-          `${formatMinorCurrency(discountedPriceMinor, service.currency)} (${discountPercent}% off)`;
-      })
-      .join("\n");
-    const promotionDisclosure = promotionDetails
-      ? `\n\nCalculated prices from your current catalog:\n${promotionDetails}`
-      : "";
-    const exampleDisclosure = exampleIds.length > 0
-      ? ` It will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
-      : "";
-    if (!window.confirm(
-      `This sends your saved business profile, selected service details, and campaign brief to ${providerName} and uses paid API credits.${promotionDisclosure}${exampleDisclosure}\n\nContinue?`
-    )) return;
-    selectedMarketingExampleIds.clear();
-    renderMarketingCampaigns();
-  }
+  const availabilityWindowIds = [...selectedMarketingAvailabilityIds];
+  const requestBody = {
+    provider,
+    serviceIds,
+    ...(discountText === "" ? {} : { discountPercent: Number(discountText) }),
+    availabilityWindowIds,
+    goal: formValue(form, "goal"),
+    audience: formValue(form, "audience"),
+    brandVoice: formValue(form, "brandVoice"),
+    constraints: formValue(form, "constraints"),
+    campaignExampleIds: exampleIds
+  };
   setBusy(form, true);
+  let approvedBriefHash;
   try {
+    if (provider !== "mock") {
+      const preview = await requestJson("/api/owner/marketing/generate", {
+        method: "POST",
+        body: JSON.stringify({ ...requestBody, provider: "mock", campaignExampleIds: [] })
+      });
+      const providerName = provider === "openai" ? "OpenAI" : "Grok";
+      if (typeof preview.briefHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.briefHash)) {
+        throw new Error("Campaign preview could not be confirmed.");
+      }
+      approvedBriefHash = preview.briefHash;
+      const serviceDetails = preview.brief.services.map((service) =>
+        `${service.title}: ${service.price}` + (service.discountPercent === undefined
+          ? "" : ` → ${service.discountedPrice} (${service.discountPercent}% off)`)
+      ).join("\n");
+      const openingDetails = (preview.brief.availabilityWindows || [])
+        .map((opening) => `${opening.startsAt} — ${opening.endsAt}`)
+        .join("\n");
+      const exampleDisclosure = exampleIds.length > 0
+        ? `\n\nIt will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
+        : "";
+      const openingDisclosure = openingDetails
+        ? `\n\nSelected free calendar periods in UTC (availability may change):\n${openingDetails}`
+        : "";
+      if (!window.confirm(
+        `This sends your saved business profile, selected service facts, and campaign brief to ${providerName} and uses paid API credits. The provider sees no client or appointment details.\n\nService prices:\n${serviceDetails}${openingDisclosure}${exampleDisclosure}\n\nContinue?`
+      )) return;
+      selectedMarketingExampleIds.clear();
+      renderMarketingCampaigns();
+    }
     const result = await requestJson("/api/owner/marketing/generate", {
       method: "POST",
-      body: JSON.stringify({
-        provider,
-        serviceIds,
-        ...(discountText === "" ? {} : { discountPercent: Number(discountText) }),
-        goal: formValue(form, "goal"),
-        audience: formValue(form, "audience"),
-        brandVoice: formValue(form, "brandVoice"),
-        constraints: formValue(form, "constraints"),
-        campaignExampleIds: exampleIds
-      })
+      body: JSON.stringify(provider === "mock" ? requestBody : { ...requestBody, approvedBriefHash })
     });
     marketingDraft.textContent = result.draft;
     marketingResult.hidden = false;
@@ -794,7 +848,11 @@ async function createMarketingDraft(event) {
         ? `Campaign draft created using ${result.exampleCount} selected style example${result.exampleCount === 1 ? "" : "s"}.`
         : "Campaign draft created.", "success");
   } catch (error) {
-    showApiFailure("Creating the campaign draft", error);
+    if (error instanceof ApiError && error.status === 409) {
+      setNotice("The selected prices or calendar periods changed after review. Check the current campaign details and confirm again.", "error");
+    } else {
+      showApiFailure("Creating the campaign draft", error);
+    }
   } finally {
     setBusy(form, false);
   }
@@ -922,6 +980,7 @@ async function loadAvailability() {
     const result = await requestJson("/api/owner/availability-windows");
     availabilityWindows = result.windows;
     renderAvailability();
+    renderMarketingAvailability();
   } catch (error) {
     renderLoadError(availabilityList, "Could not load availability windows.", loadAvailability);
     showApiFailure("Loading availability", error);
@@ -933,7 +992,9 @@ async function removeAvailabilityWindow(windowRecord, card) {
   try {
     await api(`/api/owner/availability-windows/${encodeURIComponent(windowRecord.windowId)}`, { method: "DELETE" });
     availabilityWindows = availabilityWindows.filter((item) => item.windowId !== windowRecord.windowId);
+    selectedMarketingAvailabilityIds.delete(String(windowRecord.windowId));
     card.remove();
+    renderMarketingAvailability();
     if (availabilityWindows.length === 0) availabilityList.replaceChildren(emptyState("No availability windows added yet."));
     setNotice("Availability window removed.", "success");
   } catch (error) {
@@ -994,6 +1055,7 @@ async function loadAppointments() {
     const result = await requestJson("/api/owner/appointments");
     appointments = result.appointments;
     renderAppointments();
+    renderMarketingAvailability();
   } catch (error) {
     renderLoadError(appointmentList, "Could not load appointments.", loadAppointments);
     showApiFailure("Loading appointments", error);
@@ -1010,6 +1072,7 @@ async function cancelAppointment(appointment, card, status) {
     status.className = "pill pill-cancelled";
     const cancelButton = [...card.querySelectorAll("button")].find((button) => button.textContent === "Cancel appointment");
     cancelButton?.remove();
+    renderMarketingAvailability();
     setNotice("Appointment cancelled.", "success");
   } catch (error) {
     showApiFailure("Cancelling the appointment", error);
@@ -1211,6 +1274,7 @@ async function createAvailability(event) {
     form.reset();
     setOffsetOptions(form.querySelector("select[name='utcOffset']"), -new Date().getTimezoneOffset());
     availabilityWindows.push(result.window);
+    renderMarketingAvailability();
     if (availabilityWindows.length === 1) availabilityList.replaceChildren();
     availabilityList.append(availabilityCard(result.window));
     setNotice("Availability window added.", "success");

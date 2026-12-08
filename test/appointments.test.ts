@@ -236,6 +236,11 @@ test("owner availability and appointments enforce containment, boundaries, isola
         "Synthetic Cancelled Slot Client": "confirmed"
       });
       assert.ok(appointmentsA.every(({ utcOffsetMinutes }) => utcOffsetMinutes === 480));
+      assert.deepEqual(await repository.listConfirmedAppointmentIntervals(WORKSPACE_A), [
+        { startAt: "2027-03-15T02:15:00.000Z", endAt: "2027-03-15T03:00:00.000Z" },
+        { startAt: "2027-03-15T03:00:00.000Z", endAt: "2027-03-15T03:45:00.000Z" }
+      ]);
+      assert.deepEqual(await repository.listConfirmedAppointmentIntervals(WORKSPACE_B), []);
       const pendingA = (await repository.listPendingBookingRequests(WORKSPACE_A)).map(({ requestId }) => requestId);
       assert.ok(pendingA.includes(request4) && pendingA.includes(request5));
       assert.deepEqual((await repository.listPendingBookingRequests(WORKSPACE_B)).map(({ requestId }) => requestId), [requestB]);

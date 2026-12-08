@@ -33,6 +33,7 @@ import {
   parseMarketingCampaignInput,
   parseMarketingGenerationRequest
 } from "./marketing.ts";
+import { calculateOpenMarketingWindows, type MarketingOpenWindowFact } from "./marketing-availability.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
@@ -512,6 +513,28 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 400, { error: "invalid_service_selection" });
           return;
         }
+        let selectedOpenWindows: MarketingOpenWindowFact[] | undefined;
+        if (input.availabilityWindowIds.length > 0) {
+          const [ownerWindows, ownerAppointments] = await Promise.all([
+            repository.listAvailabilityWindows(access.session.workspaceId),
+            repository.listConfirmedAppointmentIntervals(access.session.workspaceId)
+          ]);
+          const minimumDurationMinutes = Math.max(
+            ...selectedServices.map((service) => service?.durationMinutes ?? 0)
+          );
+          const openWindows = calculateOpenMarketingWindows(
+            input.availabilityWindowIds,
+            ownerWindows,
+            ownerAppointments,
+            minimumDurationMinutes,
+            nowSeconds() * 1_000
+          );
+          if (openWindows === undefined || openWindows.length === 0) {
+            sendJson(response, 400, { error: "invalid_marketing_availability_selection" });
+            return;
+          }
+          selectedOpenWindows = openWindows;
+        }
         const services = selectedServices.map((service) => {
           if (service === undefined || !service.isActive) throw new Error("invalid_service_selection");
           const formatter = new Intl.NumberFormat("en", { style: "currency", currency: service.currency });
@@ -543,12 +566,18 @@ export function createAppServer(options: AppOptions): Server {
           audience: input.audience,
           brandVoice: input.brandVoice || profile.brandVoice,
           constraints: [profile.constraints, input.constraints].filter(Boolean).join("\n"),
-          services
+          services,
+          ...(selectedOpenWindows === undefined ? {} : { availabilityWindows: selectedOpenWindows })
         };
         const normalizedBrief = {
           ...brief,
           audience: input.audience || profile.defaultAudience
         };
+        const briefHash = createHash("sha256").update(JSON.stringify(normalizedBrief)).digest("hex");
+        if (input.provider !== "mock" && input.approvedBriefHash !== briefHash) {
+          sendJson(response, 409, { error: "marketing_facts_changed" });
+          return;
+        }
         const selectedExamples = input.provider === "mock" || input.campaignExampleIds.length === 0
           ? []
           : await repository.getHelpfulMarketingCampaignExamples(
@@ -567,6 +596,7 @@ export function createAppServer(options: AppOptions): Server {
           provider: input.provider,
           draft,
           brief: normalizedBrief,
+          briefHash,
           exampleCount: selectedExamples.length
         });
       } catch (error) {
