@@ -1,5 +1,12 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
 
 export type TelegramEventType =
   | "business_connection"
@@ -25,6 +32,13 @@ export interface BookingRequestRepository {
   listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]>;
   removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean>;
   revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
+}
+
+export interface AvailabilityRepository {
+  createAvailabilityWindow(workspaceId: string, input: AvailabilityWindowInput): Promise<AvailabilityWindowRecord | undefined>;
+  listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]>;
+  removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean>;
+  listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]>;
 }
 
 export interface TelegramOwnerBindingRepository {
@@ -64,6 +78,7 @@ export interface TenantRepositorySession extends
   WorkspaceRepository,
   ServiceCatalogRepository,
   BookingRequestRepository,
+  AvailabilityRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
   ProcessedUpdateRepository,
@@ -71,4 +86,10 @@ export interface TenantRepositorySession extends
 
 export interface TenantRepository extends TenantRepositorySession {
   transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T>;
+  confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult>;
+  cancelAppointment(workspaceId: string, appointmentId: string, cancelledAt: string): Promise<boolean>;
 }

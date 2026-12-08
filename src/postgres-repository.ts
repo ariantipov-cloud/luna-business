@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
@@ -31,6 +38,8 @@ const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
 const SERVICE_ID_PATTERN = /^[1-9][0-9]{0,18}$/;
 const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
 const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
+const AVAILABILITY_WINDOW_ID_PATTERN = /^av-[a-f0-9]{32}$/;
+const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
 
 function publicSlug(): string {
   return `ws-${randomBytes(16).toString("hex")}`;
@@ -38,6 +47,14 @@ function publicSlug(): string {
 
 function publicServiceId(): string {
   return `ps-${randomBytes(16).toString("hex")}`;
+}
+
+function availabilityWindowId(): string {
+  return `av-${randomBytes(16).toString("hex")}`;
+}
+
+function appointmentId(): string {
+  return `ap-${randomBytes(16).toString("hex")}`;
 }
 
 function serviceFromRow(row: {
@@ -285,6 +302,225 @@ export class PostgresTenantRepository implements TenantRepository {
       [workspaceId, requestId]
     );
     return result.rows.length === 1;
+  }
+
+  async createAvailabilityWindow(
+    workspaceId: string,
+    input: AvailabilityWindowInput
+  ): Promise<AvailabilityWindowRecord | undefined> {
+    if (!Number.isFinite(Date.parse(input.startsAt)) || !Number.isFinite(Date.parse(input.endsAt)) ||
+        Date.parse(input.startsAt) >= Date.parse(input.endsAt)) return undefined;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return undefined;
+    const result = await this.queryable.query<{
+      window_id: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `INSERT INTO availability_windows (window_id, workspace_id, starts_at, ends_at)
+       SELECT $1, workspace_id, $2::timestamptz, $3::timestamptz
+       FROM workspaces WHERE workspace_id = $4
+       RETURNING window_id, starts_at::text AS starts_at, ends_at::text AS ends_at`,
+      [availabilityWindowId(), input.startsAt, input.endsAt, workspaceId]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      windowId: row.window_id,
+      startsAt: new Date(row.starts_at).toISOString(),
+      endsAt: new Date(row.ends_at).toISOString()
+    };
+  }
+
+  async listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]> {
+    const result = await this.queryable.query<{
+      window_id: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `SELECT window_id, starts_at::text AS starts_at, ends_at::text AS ends_at
+       FROM availability_windows WHERE workspace_id = $1 ORDER BY starts_at, window_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      windowId: row.window_id,
+      startsAt: new Date(row.starts_at).toISOString(),
+      endsAt: new Date(row.ends_at).toISOString()
+    }));
+  }
+
+  async removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean> {
+    if (!AVAILABILITY_WINDOW_ID_PATTERN.test(windowId)) return false;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return false;
+    const result = await this.queryable.query<{ window_id: string }>(
+      `DELETE FROM availability_windows WHERE workspace_id = $1 AND window_id = $2 RETURNING window_id`,
+      [workspaceId, windowId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]> {
+    const result = await this.queryable.query<{
+      appointment_id: string;
+      service_title: string;
+      client_name: string;
+      start_at: string;
+      end_at: string;
+      utc_offset_minutes: number;
+      status: "confirmed" | "cancelled";
+    }>(
+      `SELECT appointment.appointment_id, service.title AS service_title,
+              request.client_name, appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
+              appointment.utc_offset_minutes, appointment.status
+       FROM appointments AS appointment
+       JOIN booking_requests AS request
+         ON request.workspace_id = appointment.workspace_id AND request.request_id = appointment.request_id
+       JOIN services AS service
+         ON service.workspace_id = appointment.workspace_id AND service.service_id = appointment.service_id
+       WHERE appointment.workspace_id = $1
+       ORDER BY appointment.start_at, appointment.appointment_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      appointmentId: row.appointment_id,
+      serviceTitle: row.service_title,
+      clientName: row.client_name,
+      startAt: new Date(row.start_at).toISOString(),
+      endAt: new Date(row.end_at).toISOString(),
+      utcOffsetMinutes: Number(row.utc_offset_minutes),
+      status: row.status
+    }));
+  }
+
+  async confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    if (!REQUEST_ID_PATTERN.test(requestId) || !Number.isFinite(Date.parse(input.startAt)) ||
+        !Number.isInteger(input.utcOffsetMinutes) || input.utcOffsetMinutes < -1439 || input.utcOffsetMinutes > 1439) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async (transaction) => {
+      if (!(transaction instanceof PostgresTenantRepository)) throw new Error("Invalid PostgreSQL transaction session");
+      return transaction.confirmBookingRequestInTransaction(workspaceId, requestId, input);
+    });
+  }
+
+  private async confirmBookingRequestInTransaction(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return { status: "not_found" };
+
+    const selected = await this.queryable.query<{
+      request_id: string;
+      duration_minutes: number;
+      service_title: string;
+      is_active: boolean;
+      client_name: string;
+    }>(
+      `SELECT request.request_id, service.duration_minutes, service.title AS service_title,
+              service.is_active, request.client_name
+       FROM booking_requests AS request
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $1 AND request.request_id = $2 AND request.status = 'pending'
+       FOR UPDATE OF request, service`,
+      [workspaceId, requestId]
+    );
+    const request = selected.rows[0];
+    if (request === undefined) return { status: "not_found" };
+    if (!request.is_active) return { status: "unavailable" };
+
+    const available = await this.queryable.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM availability_windows
+         WHERE workspace_id = $1 AND starts_at <= $2::timestamptz
+           AND ends_at >= $2::timestamptz + ($3::integer * INTERVAL '1 minute')
+       ) AS present`,
+      [workspaceId, input.startAt, Number(request.duration_minutes)]
+    );
+    if (firstValue(available, "present") !== true) return { status: "unavailable" };
+
+    const overlap = await this.queryable.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM appointments
+         WHERE workspace_id = $1 AND status = 'confirmed'
+           AND start_at < $2::timestamptz + ($3::integer * INTERVAL '1 minute')
+           AND end_at > $2::timestamptz
+       ) AS present`,
+      [workspaceId, input.startAt, Number(request.duration_minutes)]
+    );
+    if (firstValue(overlap, "present") === true) return { status: "unavailable" };
+
+    const inserted = await this.queryable.query<{ appointment_id: string; end_at: string }>(
+      `INSERT INTO appointments (
+         appointment_id, workspace_id, request_id, service_id, start_at, end_at, utc_offset_minutes
+       )
+       SELECT $1, request.workspace_id, request.request_id, request.service_id, $3::timestamptz,
+              $3::timestamptz + (service.duration_minutes * INTERVAL '1 minute'), $4
+       FROM booking_requests AS request
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $2 AND request.request_id = $5 AND request.status = 'pending'
+         AND service.is_active = TRUE
+       RETURNING appointment_id, end_at::text AS end_at`,
+      [appointmentId(), workspaceId, input.startAt, input.utcOffsetMinutes, requestId]
+    );
+    const appointment = inserted.rows[0];
+    if (appointment === undefined) return { status: "not_found" };
+
+    const changed = await this.queryable.query<{ request_id: string }>(
+      `UPDATE booking_requests SET status = 'confirmed', revocation_token_hash = NULL
+       WHERE workspace_id = $1 AND request_id = $2 AND status = 'pending'
+       RETURNING request_id`,
+      [workspaceId, requestId]
+    );
+    if (changed.rows.length !== 1) throw new Error("Booking request state changed during confirmation");
+
+    return {
+      status: "confirmed",
+      appointment: {
+        appointmentId: appointment.appointment_id,
+        serviceTitle: request.service_title,
+        clientName: request.client_name,
+        startAt: new Date(input.startAt).toISOString(),
+        endAt: new Date(appointment.end_at).toISOString(),
+        utcOffsetMinutes: input.utcOffsetMinutes,
+        status: "confirmed"
+      }
+    };
+  }
+
+  async cancelAppointment(workspaceId: string, appointmentIdValue: string, cancelledAt: string): Promise<boolean> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentIdValue) || !Number.isFinite(Date.parse(cancelledAt))) return false;
+    return this.transaction(async (transaction) => {
+      if (!(transaction instanceof PostgresTenantRepository)) throw new Error("Invalid PostgreSQL transaction session");
+      const workspace = await transaction.queryable.query<{ workspace_id: string }>(
+        "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+        [workspaceId]
+      );
+      if (workspace.rows.length === 0) return false;
+      const result = await transaction.queryable.query<{ appointment_id: string }>(
+        `UPDATE appointments SET status = 'cancelled', cancelled_at = $3::timestamptz
+         WHERE workspace_id = $1 AND appointment_id = $2 AND status = 'confirmed'
+         RETURNING appointment_id`,
+        [workspaceId, appointmentIdValue, cancelledAt]
+      );
+      return result.rows.length === 1;
+    });
   }
 
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {

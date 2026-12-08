@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
 import { BOOKING_CONSENT_NOTICE, type BookingRequestInput, type BookingRequestOwnerRecord } from "./booking-requests.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
@@ -9,6 +16,7 @@ const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
 const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
 const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
+const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
 
 interface StoredBookingRequest {
   requestId: string;
@@ -25,8 +33,14 @@ interface StoredBookingRequest {
   consentedAt: string;
   revokedAt: string | null;
   createdAt: string;
-  status: "pending" | "revoked";
+  status: "pending" | "revoked" | "confirmed";
   revocationTokenHash: string | null;
+}
+
+interface StoredAppointment extends AppointmentCalendarRecord {
+  workspaceId: string;
+  requestId: string;
+  cancelledAt: string | null;
 }
 
 interface ConnectionRecord {
@@ -46,6 +60,8 @@ interface MemoryState {
   processedUpdates: Map<number, { eventType: TelegramEventType; connectionId: string }>;
   ownerSessions: Map<string, OwnerSession & { revokedAtSeconds?: number }>;
   bookingRequests: Map<string, StoredBookingRequest>;
+  availabilityWindows: Map<string, AvailabilityWindowRecord & { workspaceId: string }>;
+  appointments: Map<string, StoredAppointment>;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -71,7 +87,9 @@ function emptyState(): MemoryState {
     connectionById: new Map(),
     processedUpdates: new Map(),
     ownerSessions: new Map(),
-    bookingRequests: new Map()
+    bookingRequests: new Map(),
+    availabilityWindows: new Map(),
+    appointments: new Map()
   };
 }
 
@@ -86,7 +104,9 @@ function cloneState(state: MemoryState): MemoryState {
     connectionById: new Map([...state.connectionById].map(([id, record]) => [id, { ...record }])),
     processedUpdates: new Map([...state.processedUpdates].map(([id, record]) => [id, { ...record }])),
     ownerSessions: new Map([...state.ownerSessions].map(([id, record]) => [id, { ...record }])),
-    bookingRequests: new Map([...state.bookingRequests].map(([id, record]) => [id, { ...record }]))
+    bookingRequests: new Map([...state.bookingRequests].map(([id, record]) => [id, { ...record }])),
+    availabilityWindows: new Map([...state.availabilityWindows].map(([id, record]) => [id, { ...record }])),
+    appointments: new Map([...state.appointments].map(([id, record]) => [id, { ...record }]))
   };
 }
 
@@ -219,6 +239,124 @@ export class MemoryTenantRepository implements TenantRepository {
     if (request === undefined || request.workspaceId !== workspaceId || request.status !== "pending") return false;
     this.state.bookingRequests.delete(requestId);
     return true;
+  }
+
+  async createAvailabilityWindow(
+    workspaceId: string,
+    input: AvailabilityWindowInput
+  ): Promise<AvailabilityWindowRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId) || !Number.isFinite(Date.parse(input.startsAt)) ||
+        !Number.isFinite(Date.parse(input.endsAt)) || Date.parse(input.startsAt) >= Date.parse(input.endsAt)) return undefined;
+    const window = {
+      windowId: `av-${randomBytes(16).toString("hex")}`,
+      workspaceId,
+      startsAt: new Date(input.startsAt).toISOString(),
+      endsAt: new Date(input.endsAt).toISOString()
+    };
+    this.state.availabilityWindows.set(window.windowId, window);
+    return { windowId: window.windowId, startsAt: window.startsAt, endsAt: window.endsAt };
+  }
+
+  async listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]> {
+    return [...this.state.availabilityWindows.values()]
+      .filter((window) => window.workspaceId === workspaceId)
+      .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.windowId.localeCompare(right.windowId))
+      .map(({ windowId, startsAt, endsAt }) => ({ windowId, startsAt, endsAt }));
+  }
+
+  async removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean> {
+    const window = this.state.availabilityWindows.get(windowId);
+    if (window === undefined || window.workspaceId !== workspaceId) return false;
+    return this.state.availabilityWindows.delete(windowId);
+  }
+
+  async listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]> {
+    return [...this.state.appointments.values()]
+      .filter((appointment) => appointment.workspaceId === workspaceId)
+      .sort((left, right) => left.startAt.localeCompare(right.startAt) || left.appointmentId.localeCompare(right.appointmentId))
+      .map(({ appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status }) => ({
+        appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status
+      }));
+  }
+
+  async confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    if (!REQUEST_ID_PATTERN.test(requestId) || !Number.isFinite(Date.parse(input.startAt)) ||
+        !Number.isInteger(input.utcOffsetMinutes) || input.utcOffsetMinutes < -1439 || input.utcOffsetMinutes > 1439) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async () => this.confirmBookingRequestInTransaction(workspaceId, requestId, input));
+  }
+
+  private async confirmBookingRequestInTransaction(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    const request = this.state.bookingRequests.get(requestId);
+    if (request === undefined || request.workspaceId !== workspaceId || request.status !== "pending") {
+      return { status: "not_found" };
+    }
+    const service = request.serviceId === null ? undefined : this.state.services.get(request.serviceId);
+    if (service === undefined || service.workspaceId !== workspaceId || !service.isActive ||
+        request.serviceTitle === null || request.clientName === null) return { status: "unavailable" };
+
+    const startMs = Date.parse(input.startAt);
+    const endAt = new Date(startMs + service.durationMinutes * 60_000).toISOString();
+    const endMs = Date.parse(endAt);
+    const contained = [...this.state.availabilityWindows.values()].some((window) =>
+      window.workspaceId === workspaceId && Date.parse(window.startsAt) <= startMs && Date.parse(window.endsAt) >= endMs);
+    if (!contained) return { status: "unavailable" };
+    const overlap = [...this.state.appointments.values()].some((appointment) =>
+      appointment.workspaceId === workspaceId && appointment.status === "confirmed" &&
+      Date.parse(appointment.startAt) < endMs && Date.parse(appointment.endAt) > startMs);
+    if (overlap || [...this.state.appointments.values()].some((appointment) => appointment.requestId === requestId)) {
+      return { status: "unavailable" };
+    }
+
+    const appointment: StoredAppointment = {
+      appointmentId: `ap-${randomBytes(16).toString("hex")}`,
+      workspaceId,
+      requestId,
+      serviceTitle: service.title,
+      clientName: request.clientName,
+      startAt: new Date(startMs).toISOString(),
+      endAt,
+      utcOffsetMinutes: input.utcOffsetMinutes,
+      status: "confirmed",
+      cancelledAt: null
+    };
+    this.state.appointments.set(appointment.appointmentId, appointment);
+    request.status = "confirmed";
+    request.revocationTokenHash = null;
+    return {
+      status: "confirmed",
+      appointment: {
+        appointmentId: appointment.appointmentId,
+        serviceTitle: appointment.serviceTitle,
+        clientName: appointment.clientName,
+        startAt: appointment.startAt,
+        endAt: appointment.endAt,
+        utcOffsetMinutes: appointment.utcOffsetMinutes,
+        status: appointment.status
+      }
+    };
+  }
+
+  async cancelAppointment(workspaceId: string, appointmentId: string, cancelledAt: string): Promise<boolean> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentId) || !Number.isFinite(Date.parse(cancelledAt))) return false;
+    return this.transaction(async () => {
+      const appointment = this.state.appointments.get(appointmentId);
+      if (appointment === undefined || appointment.workspaceId !== workspaceId || appointment.status !== "confirmed") {
+        return false;
+      }
+      appointment.status = "cancelled";
+      appointment.cancelledAt = new Date(cancelledAt).toISOString();
+      return true;
+    });
   }
 
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {

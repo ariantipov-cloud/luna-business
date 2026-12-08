@@ -2,6 +2,12 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { parseBookingDeepLink } from "./booking-links.ts";
 import {
+  parseAppointmentStartInput,
+  parseAvailabilityWindowInput,
+  validAppointmentId,
+  validAvailabilityWindowId
+} from "./appointments.ts";
+import {
   BOOKING_CONSENT_NOTICE,
   hashRevocationToken,
   newBookingRequestId,
@@ -355,6 +361,186 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, 200, { requests });
       } catch {
         sendJson(response, 503, { error: "booking_requests_unavailable" });
+      }
+      return;
+    }
+
+    const ownerBookingConfirmationMatch = request.method === "POST"
+      ? /^\/api\/owner\/booking-requests\/(br-[a-f0-9]{32})\/confirm$/.exec(pathname)
+      : null;
+    if (ownerBookingConfirmationMatch !== null) {
+      if (hasTenantSelectorQuery(requestUrl)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const requestId = ownerBookingConfirmationMatch[1] ?? "";
+      if (!validBookingRequestId(requestId)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseAppointmentStartInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_appointment_start" });
+          return;
+        }
+        const result = await repository.confirmBookingRequest(access.session.workspaceId, requestId, input);
+        if (result.status === "not_found") {
+          sendJson(response, 404, { error: "booking_request_not_found" });
+          return;
+        }
+        if (result.status === "unavailable") {
+          sendJson(response, 409, { error: "appointment_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { appointment: result.appointment });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "appointment_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (pathname === "/api/owner/availability-windows" && (request.method === "GET" || request.method === "POST")) {
+      if (hasTenantSelectorQuery(requestUrl) || (request.method === "GET" && hasRequestBody(request))) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      if (request.method === "GET") {
+        try {
+          sendJson(response, 200, { windows: await repository.listAvailabilityWindows(access.session.workspaceId) });
+        } catch {
+          sendJson(response, 503, { error: "availability_unavailable" });
+        }
+        return;
+      }
+      try {
+        const input = parseAvailabilityWindowInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_availability_window" });
+          return;
+        }
+        const window = await repository.transaction((transaction) =>
+          transaction.createAvailabilityWindow(access.session.workspaceId, input));
+        if (window === undefined) {
+          sendJson(response, 503, { error: "availability_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { window });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "availability_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const ownerAvailabilityWindowMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/availability-windows\/(av-[a-f0-9]{32})$/.exec(pathname)
+      : null;
+    if (ownerAvailabilityWindowMatch !== null) {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const windowId = ownerAvailabilityWindowMatch[1] ?? "";
+      if (!validAvailabilityWindowId(windowId)) {
+        sendJson(response, 400, { error: "invalid_availability_window_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const removed = await repository.transaction((transaction) =>
+          transaction.removeAvailabilityWindow(access.session.workspaceId, windowId));
+        if (!removed) {
+          sendJson(response, 404, { error: "availability_window_not_found" });
+          return;
+        }
+        sendJson(response, 200, { removed: true });
+      } catch {
+        sendJson(response, 503, { error: "availability_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/appointments") {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        sendJson(response, 200, { appointments: await repository.listAppointments(access.session.workspaceId) });
+      } catch {
+        sendJson(response, 503, { error: "appointments_unavailable" });
+      }
+      return;
+    }
+
+    const ownerAppointmentMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/appointments\/(ap-[a-f0-9]{32})$/.exec(pathname)
+      : null;
+    if (ownerAppointmentMatch !== null) {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const appointmentId = ownerAppointmentMatch[1] ?? "";
+      if (!validAppointmentId(appointmentId)) {
+        sendJson(response, 400, { error: "invalid_appointment_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const cancelledAt = new Date(Math.floor(nowSeconds()) * 1_000).toISOString();
+        const cancelled = await repository.cancelAppointment(access.session.workspaceId, appointmentId, cancelledAt);
+        if (!cancelled) {
+          sendJson(response, 404, { error: "appointment_not_found" });
+          return;
+        }
+        sendJson(response, 200, { cancelled: true });
+      } catch {
+        sendJson(response, 503, { error: "appointments_unavailable" });
       }
       return;
     }
