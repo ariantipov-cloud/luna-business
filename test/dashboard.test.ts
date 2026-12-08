@@ -54,6 +54,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="marketing-form"/);
     assert.match(htmlText, /id="marketing-profile-form"/);
     assert.match(htmlText, /id="marketing-save"/);
+    assert.match(htmlText, /id="marketing-visual-panel"/);
+    assert.match(htmlText, /id="marketing-visual-canvas"/);
+    assert.match(htmlText, /No image or customer information is sent anywhere/);
     assert.match(htmlText, /id="marketing-campaign-list"/);
     assert.match(htmlText, /id="marketing-example-status"/);
     assert.match(htmlText, /Only drafts marked Useful can be selected/);
@@ -79,6 +82,14 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /selectedMarketingExampleIds/);
     assert.match(scriptText, /campaignExampleIds: exampleIds/);
     assert.match(scriptText, /tone and structure only/);
+    assert.match(scriptText, /openMarketingVisuals/);
+    assert.match(scriptText, /createMarketingCardModel/);
+
+    const marketingVisualsScript = await fetch(`${origin}/marketing-visuals.js`);
+    assert.equal(marketingVisualsScript.status, 200);
+    assert.match(marketingVisualsScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(marketingVisualsScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    assert.match(await marketingVisualsScript.text(), /export function drawMarketingCard/);
 
     const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
     assert.equal(ledgerScript.status, 200);
@@ -92,7 +103,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const stylesheet = await fetch(`${origin}/owner-dashboard.css`);
     assert.equal(stylesheet.status, 200);
     assert.match(stylesheet.headers.get("content-type") ?? "", /^text\/css/);
-    assert.match(await stylesheet.text(), /@media \(max-width: 760px\)/);
+    const stylesheetText = await stylesheet.text();
+    assert.match(stylesheetText, /\.marketing-visual-panel\[hidden\]\s*\{\s*display:\s*none;/);
+    assert.match(stylesheetText, /@media \(max-width: 760px\)/);
 
     const health = await fetch(`${origin}/health`);
     assert.equal(health.headers.get("content-security-policy")?.startsWith(SECURITY_POLICY_PREFIX), true);

@@ -81,6 +81,7 @@ saved campaigns as optional style examples. See [Mission 015](docs/MISSION-015.m
 for owner-selected promotion discounts with deterministic price calculation.
 See [Mission 016](docs/MISSION-016.md) for optional owner-selected calendar
 periods in campaigns with client-free availability facts.
+See [Mission 017](docs/MISSION-017.md) for locally rendered branded campaign image cards.
 
 Run the project checks with:
 

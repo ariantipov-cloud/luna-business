@@ -156,6 +156,13 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .marketing-campaign-card { display: grid; gap: 8px; }
 .marketing-campaign-card h4, .marketing-campaign-card p { margin: 0; }
 .marketing-campaign-card .marketing-draft { max-height: 360px; overflow: auto; margin: 0; }
+.marketing-visual-panel { display: grid; gap: 12px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.marketing-visual-panel[hidden] { display: none; }
+.marketing-visual-panel h4 { margin: 0; }
+.marketing-visual-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.marketing-visual-controls label { display: grid; gap: 6px; color: #454c44; font-size: .78rem; font-weight: 700; }
+.marketing-visual-controls select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font: inherit; }
+#marketing-visual-canvas { display: block; width: min(100%, 520px); height: auto; border: 1px solid var(--line); border-radius: 8px; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .load-error { display: grid; justify-items: start; gap: 7px; padding: 13px; border: 1px solid #efd1cb; border-radius: 12px; color: #7b2e28; background: var(--red-pale); }
 .load-error p { margin: 0; font-size: .86rem; }
@@ -176,6 +183,7 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .page-footer span { padding: 0 5px; }
 
 @media (max-width: 760px) {
+  .marketing-visual-controls { grid-template-columns: 1fr; }
   .topbar { padding: 14px 17px; }
   .page-shell { padding: 11px 16px 34px; }
   .intro { margin: 23px 0 23px; }
