@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 export const BOOKING_CONSENT_NOTICE = {
-  version: "booking-request-v1",
+  version: "booking-request-v2",
   purpose: "To let the service owner review and respond to this booking request using the contact method you choose.",
   fieldsStored: [
     "The selected active service, referenced internally by its database ID and publicly by an opaque service ID.",
@@ -9,9 +9,10 @@ export const BOOKING_CONSENT_NOTICE = {
     "Your name.",
     "One contact method (email or phone) and its value.",
     "This consent notice version and the server-recorded time of consent.",
-    "Operational metadata: an opaque request ID, workspace reference, pending or revoked status, creation and revocation timestamps, and a SHA-256 hash of your one-time revocation token."
+    "Operational metadata: an opaque request ID, workspace reference, request status, creation and revocation timestamps, and a SHA-256 hash of your one-time revocation token while it remains usable.",
+    "If the owner confirms your request, the appointment service and calendar interval may remain after revocation so the owner can keep an anonymous operational calendar record."
   ],
-  howToRevoke: "Keep the one-time revocation token shown after submission. Submit it to POST /api/public/booking-requests/revoke. Revocation removes your name, contact method/value, selected service, and preferred date/time. The request then disappears from the owner's pending list. The request ID, workspace reference, status, consent version/time, and creation/revocation timestamps remain as non-identifying operational metadata. The revocation token itself is shown only once and is never sent by Luna Business through another channel."
+  howToRevoke: "Keep the one-time revocation token shown after submission. Submit it to POST /api/public/booking-requests/revoke. Revocation removes your name and contact method/value. It also removes the selected service and preferred date/time from a pending request, which disappears from the owner's pending list. If the owner already confirmed an appointment, its service and calendar interval may remain on the owner's calendar as non-identifying operational metadata, without your name or contact. The request ID, workspace reference, status, consent version/time, and creation/revocation timestamps remain as non-identifying operational metadata. The one-time token is stored only as a SHA-256 hash, shown only once, and invalid after use. Luna Business never sends it through another channel."
 } as const;
 
 export type BookingContactMethod = "email" | "phone";

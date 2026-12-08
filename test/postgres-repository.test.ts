@@ -39,7 +39,8 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       "0002_owner_sessions",
       "0003_service_catalog",
       "0004_booking_requests",
-      "0005_appointments"
+      "0005_appointments",
+      "0006_confirmed_revocation"
     ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
@@ -80,6 +81,66 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       );
       assert.deepEqual(columns.rows.map((row) => row.column_name), expected);
     }
+  } finally {
+    await pool.end();
+  }
+});
+
+test("migration 0006 preserves v1 pending and confirmed requests created under the prior schema", async () => {
+  const { pool } = createPostgresHarness();
+  const workspaceId = "legacy_consent_workspace";
+  const publicSlug = `ws-${"e".repeat(32)}`;
+  try {
+    await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
+    const repository = createPostgresTenantRepository(pool);
+    assert.equal(await repository.createWorkspace(workspaceId, publicSlug), true);
+    const service = await repository.createService(workspaceId, {
+      title: "Synthetic legacy consultation", description: "Synthetic", durationMinutes: 30,
+      priceMinor: 1_000, currency: "USD"
+    });
+    assert.ok(service !== undefined);
+    const publicService = (await repository.publicServicesForSlug(publicSlug))?.[0];
+    assert.ok(publicService !== undefined);
+    const makeLegacyRequest = (id: string) => ({
+      requestId: `br-${id.repeat(32)}`,
+      publicServiceId: publicService.publicServiceId,
+      preferredAt: "2027-03-15T02:30:00.000Z",
+      timezoneOffsetMinutes: 480,
+      clientName: "Synthetic Legacy Client",
+      contactMethod: "email" as const,
+      contactValue: "legacy@example.test",
+      consentVersion: "booking-request-v1",
+      consentedAtSeconds: 1_800_000_000,
+      revocationTokenHash: createHash("sha256").update(`synthetic-${id}`).digest("hex")
+    });
+    const pending = makeLegacyRequest("1");
+    const confirmed = makeLegacyRequest("2");
+    assert.equal(await repository.createBookingRequest(publicSlug, pending), true);
+    assert.equal(await repository.createBookingRequest(publicSlug, confirmed), true);
+    await pool.query(
+      "UPDATE booking_requests SET status = 'confirmed', revocation_token_hash = NULL WHERE request_id = $1",
+      [confirmed.requestId]
+    );
+    await pool.query(
+      `INSERT INTO appointments (appointment_id, workspace_id, request_id, service_id, start_at, end_at, utc_offset_minutes)
+       VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7)`,
+      [`ap-${"f".repeat(32)}`, workspaceId, confirmed.requestId, service.serviceId,
+        "2027-03-15T02:30:00Z", "2027-03-15T03:00:00Z", 480]
+    );
+
+    assert.deepEqual(await runMigrations(pool, "up"), ["0006_confirmed_revocation"]);
+    const pendingRequest = (await repository.listPendingBookingRequests(workspaceId))[0];
+    assert.equal(pendingRequest?.requestId, pending.requestId);
+    assert.equal(pendingRequest?.consentVersion, "booking-request-v1");
+    const confirmedRow = await pool.query<{ status: string; consent_version: string; revocation_token_hash: string | null }>(
+      "SELECT status, consent_version, revocation_token_hash FROM booking_requests WHERE request_id = $1",
+      [confirmed.requestId]
+    );
+    assert.deepEqual(confirmedRow.rows[0], {
+      status: "confirmed", consent_version: "booking-request-v1", revocation_token_hash: null
+    });
+    assert.equal((await repository.listAppointments(workspaceId))[0]?.clientName, "Synthetic Legacy Client");
   } finally {
     await pool.end();
   }
@@ -173,11 +234,14 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog", "0004_booking_requests", "0005_appointments"]);
+    assert.deepEqual(await runMigrations(pool, "up"), [
+      "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation"
+    ]);
     const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
       "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
     );
@@ -261,6 +325,7 @@ test("migration rollback removes only the latest migration and supports reapply"
       priceMinor: 2_500,
       currency: "USD"
     }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
@@ -274,7 +339,10 @@ test("migration rollback removes only the latest migration and supports reapply"
     );
     assert.equal(workspaceSlug.rows.length, 0);
     assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
-    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog", "0004_booking_requests", "0005_appointments"]);
+    assert.deepEqual(await runMigrations(pool, "up"), [
+      "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation"
+    ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
@@ -283,7 +351,10 @@ test("migration rollback removes only the latest migration and supports reapply"
       "SELECT to_regclass('public.workspaces') AS table_name"
     );
     assert.notEqual(tables.rows[0]?.table_name, null);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments"]);
+    assert.deepEqual(await runMigrations(pool, "up"), [
+      "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation"
+    ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
@@ -297,7 +368,8 @@ test("migration rollback removes only the latest migration and supports reapply"
       "0002_owner_sessions",
       "0003_service_catalog",
       "0004_booking_requests",
-      "0005_appointments"
+      "0005_appointments",
+      "0006_confirmed_revocation"
     ]);
   } finally {
     await pool.end();

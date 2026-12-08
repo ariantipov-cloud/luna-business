@@ -369,7 +369,7 @@ export class PostgresTenantRepository implements TenantRepository {
     const result = await this.queryable.query<{
       appointment_id: string;
       service_title: string;
-      client_name: string;
+      client_name: string | null;
       start_at: string;
       end_at: string;
       utc_offset_minutes: number;
@@ -379,7 +379,7 @@ export class PostgresTenantRepository implements TenantRepository {
               request.client_name, appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
               appointment.utc_offset_minutes, appointment.status
        FROM appointments AS appointment
-       JOIN booking_requests AS request
+       LEFT JOIN booking_requests AS request
          ON request.workspace_id = appointment.workspace_id AND request.request_id = appointment.request_id
        JOIN services AS service
          ON service.workspace_id = appointment.workspace_id AND service.service_id = appointment.service_id
@@ -390,7 +390,7 @@ export class PostgresTenantRepository implements TenantRepository {
     return result.rows.map((row) => ({
       appointmentId: row.appointment_id,
       serviceTitle: row.service_title,
-      clientName: row.client_name,
+      ...(row.client_name === null ? {} : { clientName: row.client_name }),
       startAt: new Date(row.start_at).toISOString(),
       endAt: new Date(row.end_at).toISOString(),
       utcOffsetMinutes: Number(row.utc_offset_minutes),
@@ -483,7 +483,7 @@ export class PostgresTenantRepository implements TenantRepository {
     if (appointment === undefined) return { status: "not_found" };
 
     const changed = await this.queryable.query<{ request_id: string }>(
-      `UPDATE booking_requests SET status = 'confirmed', revocation_token_hash = NULL
+      `UPDATE booking_requests SET status = 'confirmed'
        WHERE workspace_id = $1 AND request_id = $2 AND status = 'pending'
        RETURNING request_id`,
       [workspaceId, requestId]
@@ -525,14 +525,26 @@ export class PostgresTenantRepository implements TenantRepository {
 
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
     if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
+    const tokenOwner = await this.queryable.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM booking_requests
+       WHERE revocation_token_hash = $1 AND status IN ('pending', 'confirmed')`,
+      [tokenHash]
+    );
+    const workspaceId = tokenOwner.rows[0]?.workspace_id;
+    if (workspaceId === undefined) return false;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return false;
     const result = await this.queryable.query<{ request_id: string }>(
       `UPDATE booking_requests
        SET service_id = NULL, preferred_at = NULL, preferred_offset_minutes = NULL,
            client_name = NULL, contact_method = NULL, contact_value = NULL,
-           revocation_token_hash = NULL, status = 'revoked', revoked_at = to_timestamp($2)
-       WHERE revocation_token_hash = $1 AND status = 'pending'
+           revocation_token_hash = NULL, status = 'revoked', revoked_at = to_timestamp($3)
+       WHERE workspace_id = $2 AND revocation_token_hash = $1 AND status IN ('pending', 'confirmed')
        RETURNING request_id`,
-      [tokenHash, revokedAtSeconds]
+      [tokenHash, workspaceId, revokedAtSeconds]
     );
     return result.rows.length === 1;
   }

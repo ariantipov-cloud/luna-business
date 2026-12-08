@@ -5,7 +5,7 @@ implemented and tested with PGlite. A live PostgreSQL service, Telegram account
 and deployment have not been tested.
 Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI. Modular monolith initially.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
-1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Mission 004 adds consent-based client booking requests, token-based revocation, and owner review/removal. Mission 005 adds owner availability windows and atomic appointment confirmation/cancellation. Live Telegram and external PostgreSQL verification remain open.
+1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Live Telegram and external PostgreSQL verification remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days.
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
@@ -23,3 +23,18 @@ booking requests, consent, revocation, and retention, see
 [Mission 004](MISSION-004.md).
 For owner-managed availability and appointment confirmation, see
 [Mission 005](MISSION-005.md).
+For the consent version migration, concurrent revocation/confirmation behavior,
+local verification, and rollback notes, see
+[Mission 006](MISSION-006.md).
+The current booking consent notice is `booking-request-v2`. A submitted
+request stores the selected service, preferred date/time and offset, client
+name, one contact method/value, consent version/time, opaque request/workspace
+references, timestamps, and only a SHA-256 hash of the one-time revocation
+token. The raw token is returned once at submission. Confirmation retains the
+hash. Revocation clears the name and contact and invalidates the token. For a
+pending request, it also clears the selected service and preferred time. For a
+confirmed request, the appointment's service and calendar interval remain as
+non-identifying owner calendar metadata; its client name is omitted and no
+contact is exposed. Request identifiers and consent/operational timestamps
+remain. See [Mission 004](MISSION-004.md) and
+[Mission 005](MISSION-005.md) for the detailed retention behavior.

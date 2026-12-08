@@ -275,7 +275,8 @@ export class MemoryTenantRepository implements TenantRepository {
       .filter((appointment) => appointment.workspaceId === workspaceId)
       .sort((left, right) => left.startAt.localeCompare(right.startAt) || left.appointmentId.localeCompare(right.appointmentId))
       .map(({ appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status }) => ({
-        appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status
+        appointmentId, serviceTitle, ...(clientName === undefined ? {} : { clientName }),
+        startAt, endAt, utcOffsetMinutes, status
       }));
   }
 
@@ -331,13 +332,12 @@ export class MemoryTenantRepository implements TenantRepository {
     };
     this.state.appointments.set(appointment.appointmentId, appointment);
     request.status = "confirmed";
-    request.revocationTokenHash = null;
     return {
       status: "confirmed",
       appointment: {
         appointmentId: appointment.appointmentId,
         serviceTitle: appointment.serviceTitle,
-        clientName: appointment.clientName,
+        clientName: request.clientName,
         startAt: appointment.startAt,
         endAt: appointment.endAt,
         utcOffsetMinutes: appointment.utcOffsetMinutes,
@@ -362,7 +362,8 @@ export class MemoryTenantRepository implements TenantRepository {
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
     if (!/^[a-f0-9]{64}$/.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
     const request = [...this.state.bookingRequests.values()].find((candidate) =>
-      candidate.revocationTokenHash === tokenHash && candidate.status === "pending");
+      candidate.revocationTokenHash === tokenHash &&
+      (candidate.status === "pending" || candidate.status === "confirmed"));
     if (request === undefined) return false;
     request.serviceId = null;
     request.publicServiceId = null;
@@ -375,6 +376,9 @@ export class MemoryTenantRepository implements TenantRepository {
     request.revocationTokenHash = null;
     request.status = "revoked";
     request.revokedAt = new Date(revokedAtSeconds * 1_000).toISOString();
+    for (const appointment of this.state.appointments.values()) {
+      if (appointment.requestId === request.requestId) delete appointment.clientName;
+    }
     return true;
   }
 

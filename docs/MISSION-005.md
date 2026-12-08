@@ -43,7 +43,7 @@ overlap.
   `409` if the selected service is inactive, the interval does not fit in one
   availability window, or the interval overlaps a confirmed appointment.
 - `GET /api/owner/appointments` lists calendar fields only:
-  `appointmentId`, `serviceTitle`, `clientName`, `startAt`, `endAt`,
+  `appointmentId`, `serviceTitle`, optional `clientName`, `startAt`, `endAt`,
   `utcOffsetMinutes`, and `status`. Confirmed and cancelled records are
   included, ordered by start instant.
 - `DELETE /api/owner/appointments/{appointmentId}` changes a confirmed
@@ -63,6 +63,7 @@ available for another pending request.
 ```text
 booking request: pending ──owner confirmation──> confirmed
                  pending ──client revocation───> revoked
+                 confirmed ──client revocation─> revoked
                  pending ──owner removal────────> deleted
 
 appointment:     confirmed ──owner cancellation─> cancelled
@@ -73,8 +74,10 @@ with `SELECT … FOR UPDATE` before checking for overlaps, then locks the pendin
 request and selected service. It verifies the service is active, checks that
 the full service duration fits inside one availability window, checks
 half-open interval overlap against `status = 'confirmed'`, inserts the
-appointment, and changes the request to `confirmed` while clearing its
-revocation-token hash. Any failure rolls both writes back. All application
+appointment, and changes the request to `confirmed` while retaining its
+revocation-token hash. Any failure rolls both writes back. Revocation also
+locks the workspace before changing request state, so confirmation and
+revocation use the same lock order. All application
 appointment creation and cancellation paths take this workspace lock. Window
 creation and removal also take it, so they serialize with confirmation.
 
@@ -88,8 +91,11 @@ replace the guarded application path for overlap checks.
 
 - A confirmed request no longer appears in the pending-request list. Its
   request data remains available to render the owner's calendar entry under
-  Mission 004's consent purpose. Confirmation invalidates the one-time
-  revocation token.
+  Mission 004's consent purpose. Confirmation retains the one-time
+  revocation-token hash, so the client can revoke after confirmation. Revoking
+  removes the client's name and contact and clears request-level service/time
+  fields, while the appointment retains its service and calendar interval as
+  anonymous operational metadata. Its calendar response omits `clientName`.
 - Cancelling an appointment leaves the request and appointment history in
   place. The cancelled record remains in the owner calendar list. The unique
   request constraint prevents confirming that same request a second time.
@@ -102,14 +108,15 @@ replace the guarded application path for overlap checks.
   rescheduling, cancellation notification, expiry job, external calendar
   integration, or live PostgreSQL test in this mission.
 
-Rollback with `pnpm db:rollback` to remove migration `0005_appointments`.
-That rollback drops availability windows and appointments, deletes booking
-requests that were confirmed by this mission, and restores the Mission 004
-request state constraint. Back up a database before rollback.
+If migration 0006 is applied, roll it back first before rolling back
+`0005_appointments` with `pnpm db:rollback`. The 0005 rollback drops
+availability windows and appointments, deletes booking requests that were
+confirmed by this mission, and restores the Mission 004 request state
+constraint. Back up a database before rollback.
 
 ## Local verification and limits
 
-The local checks passed on 2026-12-08:
+The local checks recorded before Mission 006 passed on 2026-12-08:
 
 - `pnpm install --frozen-lockfile`: PASS.
 - `pnpm lint`: PASS.
@@ -125,6 +132,11 @@ overlapping confirmations where at most one succeeds. The concurrency test
 serializes PGlite transaction connections because PGlite is a single embedded
 session; it verifies the application result and SQL path, not PostgreSQL's
 behavior under multiple live server connections.
+
+Migration `0006_confirmed_revocation` adds the current consent version and
+allows confirmed requests to keep a token hash. Rolling it back first converts
+v2 consent versions to v1 and clears confirmed token hashes before restoring
+the previous constraints.
 
 No Telegram behavior changed, so this mission requires no Telegram research.
 No external PostgreSQL, customer data, paid API, live messaging, Railway

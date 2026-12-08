@@ -3,7 +3,7 @@
 ## Status and scope
 
 The local implementation accepts client-submitted booking requests after
-affirmative consent to the current notice, `booking-request-v1`. Requests are
+affirmative consent to the current notice, `booking-request-v2`. Requests are
 stored as pending review items. They are not appointments and do not check or
 reserve calendar availability. This mission does not read Telegram messages,
 send Telegram/email/SMS messages, confirm appointments, or create reminders.
@@ -22,6 +22,9 @@ identified by the public workspace slug.
 stored field list, and revocation instructions. The client must submit both
 `consent: true` and the exact current `consentVersion` to
 `POST /api/public/workspaces/{publicSlug}/booking-requests`.
+Migration `0004_booking_requests` initially constrained records to v1;
+`0006_confirmed_revocation` keeps v1 readable for existing requests while
+allowing new submissions to use v2.
 
 The purpose is to let the service owner review and respond to that request
 using the chosen contact method. The request stores:
@@ -32,9 +35,11 @@ using the chosen contact method. The request stores:
 - Client name.
 - One contact method (`email` or `phone`) and its value.
 - Consent notice version and server-recorded consent time.
-- Operational metadata: opaque request ID, workspace reference, pending or
-  revoked status, creation and revocation timestamps, and a SHA-256 hash of a
-  32-byte one-time revocation token.
+- Operational metadata: opaque request ID, workspace reference, request
+  status, creation and revocation timestamps, and a SHA-256 hash of a 32-byte
+  one-time revocation token while it remains usable.
+- If the owner confirms the request, its appointment service and calendar
+  interval may remain after revocation as non-identifying operational data.
 
 The endpoint validates input sizes and formats, explicit timestamp offsets,
 the current notice version, and the selected active service. It rejects
@@ -50,17 +55,21 @@ query string or removal body are rejected. Repository SQL scopes every owner
 read or deletion by that session workspace.
 
 On successful submission, the browser receives the revocation token once in
-the HTTP response. The database stores only its hash. Luna Business does not
-send it or any request message through Telegram, email, or SMS. The client can
-revoke with `POST /api/public/booking-requests/revoke` and
+the HTTP response. The database stores only its SHA-256 hash. Confirmation
+retains that hash so the client can still revoke. Luna Business does not send
+it or any request message through Telegram, email, or SMS. The client can
+revoke a pending or confirmed request with `POST /api/public/booking-requests/revoke` and
 `{ "revocationToken": "<token>" }`.
 
 Revocation sets `revoked_at` and status `revoked`, clears the token hash, and
 deletes the client name, contact method/value, selected service reference,
-preferred timestamp, and submitted offset. Revoked rows disappear from the
-owner pending list. The retained row contains only the opaque request ID,
-workspace reference, consent version/time, status, and creation/revocation
-timestamps. The one-time token cannot be reused after revocation.
+preferred timestamp, and submitted offset from the request. Revoked rows
+disappear from the owner pending list. If the request was already confirmed,
+its appointment remains on the owner's calendar with the service and calendar
+interval but without a client name or contact. The retained request row
+contains only the opaque request ID, workspace reference, consent version/time,
+status, and creation/revocation timestamps. The one-time token cannot be reused
+after revocation.
 
 Pending request name/contact and service/time details are retained until the
 owner removes the pending request or the client revokes consent. There is no
@@ -72,7 +81,7 @@ automatic expiry for those metadata rows is implemented.
 ## Local verification and limits
 
 Tests use synthetic values, PGlite, and a local loopback HTTP server. They
-cover consent rejection, current consent, opaque service IDs, invalid and
+cover consent rejection, current and legacy consent versions, opaque service IDs, invalid and
 cross-workspace services, timestamp/contact validation, token hashing,
 revocation minimization, owner tenant isolation, pending removal, and rollback
 after an injected post-insert failure. This does not verify an external

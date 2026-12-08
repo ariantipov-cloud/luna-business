@@ -10,7 +10,7 @@ export interface AvailabilityWindowRecord extends AvailabilityWindowInput {
 export interface AppointmentCalendarRecord {
   appointmentId: string;
   serviceTitle: string;
-  clientName: string;
+  clientName?: string;
   startAt: string;
   endAt: string;
   utcOffsetMinutes: number;

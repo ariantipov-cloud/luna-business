@@ -114,7 +114,8 @@ test("owner availability and appointments enforce containment, boundaries, isola
   const { pool } = createPostgresHarness();
   try {
     assert.deepEqual(await runMigrations(pool, "up"), [
-      "0001_tenant_persistence", "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments"
+      "0001_tenant_persistence", "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests",
+      "0005_appointments", "0006_confirmed_revocation"
     ]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(WORKSPACE_A, SLUG_A), true);
@@ -246,11 +247,147 @@ test("owner availability and appointments enforce containment, boundaries, isola
         windows: unknown[]
       }).windows.length, 0);
 
+      assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
       assert.equal((await pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM booking_requests WHERE workspace_id = $1 AND status = 'confirmed'",
         [WORKSPACE_A]
       )).rows[0]?.count, "0", "rollback removes requests whose appointment state it drops");
+    } finally {
+      await closeServer(server);
+    }
+  } finally {
+    await pool.end();
+  }
+});
+
+test("confirmed requests retain a one-time token until revocation and keep an anonymous calendar interval", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace(WORKSPACE_A, SLUG_A);
+    await seedOwner(repository, OWNER_A, WORKSPACE_A, TOKEN_A);
+    await repository.createService(WORKSPACE_A, {
+      title: "Synthetic revocable consultation", description: "Synthetic", durationMinutes: 45,
+      priceMinor: 3_500, currency: "USD"
+    });
+    const publicService = (await repository.publicServicesForSlug(SLUG_A))?.[0];
+    assert.ok(publicService !== undefined);
+    const { server, origin } = await startServer(repository);
+    const owner = { cookie: cookie(TOKEN_A) };
+    const pendingPath = `${origin}/api/public/workspaces/${SLUG_A}/booking-requests`;
+    const revokePath = `${origin}/api/public/booking-requests/revoke`;
+    const appointmentPath = `${origin}/api/owner/appointments`;
+    try {
+      await postJson(`${origin}/api/owner/availability-windows`, {
+        startsAt: "2027-03-15T10:00:00+08:00", endsAt: "2027-03-15T13:00:00+08:00"
+      }, owner);
+
+      const firstSubmission = await postJson(pendingPath, {
+        publicServiceId: publicService.publicServiceId,
+        preferredAt: "2027-03-15T10:30:00+08:00",
+        clientName: "Synthetic Confirmed Client",
+        contactMethod: "email",
+        contactValue: "confirmed@example.test",
+        consent: true,
+        consentVersion: BOOKING_CONSENT_NOTICE.version
+      });
+      assert.equal(firstSubmission.status, 201);
+      const firstSubmissionBody = await firstSubmission.json() as { revocationToken: string };
+      const firstToken = firstSubmissionBody.revocationToken;
+      const firstTokenHash = createHash("sha256").update(firstToken).digest("hex");
+      assert.deepEqual(Object.keys(firstSubmissionBody), ["status", "revocationToken"]);
+      const firstStored = await pool.query<{ request_id: string; revocation_token_hash: string }>(
+        "SELECT request_id, revocation_token_hash FROM booking_requests WHERE revocation_token_hash = $1",
+        [firstTokenHash]
+      );
+      assert.equal(firstStored.rows.length, 1);
+      assert.equal(firstStored.rows[0]?.revocation_token_hash, firstTokenHash);
+      assert.equal(JSON.stringify(firstStored.rows).includes(firstToken), false);
+      const firstRequestId = firstStored.rows[0]?.request_id;
+      assert.ok(firstRequestId !== undefined);
+
+      const firstConfirmation = await postJson(
+        `${origin}/api/owner/booking-requests/${firstRequestId}/confirm`,
+        { startAt: "2027-03-15T10:15:00+08:00" }, owner
+      );
+      assert.equal(firstConfirmation.status, 201);
+      const confirmed = (await firstConfirmation.json() as {
+        appointment: { appointmentId: string; clientName: string; startAt: string; endAt: string }
+      }).appointment;
+      assert.equal(confirmed.clientName, "Synthetic Confirmed Client");
+      assert.equal(JSON.stringify(confirmed).includes(firstToken), false);
+      const confirmedRequestState = await pool.query<{ revocation_token_hash: string | null; status: string }>(
+        "SELECT revocation_token_hash, status FROM booking_requests WHERE request_id = $1", [firstRequestId]
+      );
+      assert.deepEqual(confirmedRequestState.rows[0], { status: "confirmed", revocation_token_hash: firstTokenHash });
+
+      const firstRevocation = await postJson(revokePath, { revocationToken: firstToken });
+      assert.equal(firstRevocation.status, 200);
+      assert.equal((await postJson(revokePath, { revocationToken: firstToken })).status, 404);
+      const afterRevocation = (await (await fetch(appointmentPath, { headers: owner })).json() as {
+        appointments: Array<Record<string, unknown>>
+      }).appointments;
+      const retained = afterRevocation.find((appointment) => appointment.appointmentId === confirmed.appointmentId);
+      assert.ok(retained !== undefined);
+      assert.equal(retained.serviceTitle, "Synthetic revocable consultation");
+      assert.equal(retained.startAt, confirmed.startAt);
+      assert.equal(retained.endAt, confirmed.endAt);
+      assert.equal(Object.hasOwn(retained, "clientName"), false);
+      assert.equal(JSON.stringify(afterRevocation).includes("Synthetic Confirmed Client"), false);
+      assert.equal(JSON.stringify(afterRevocation).includes("confirmed@example.test"), false);
+      assert.equal(JSON.stringify(afterRevocation).includes(firstToken), false);
+      const firstRevokedRow = await pool.query<{
+        status: string; service_id: string | null; preferred_at: string | null; client_name: string | null;
+        contact_method: string | null; contact_value: string | null; revocation_token_hash: string | null;
+      }>(
+        `SELECT status, service_id::text AS service_id, preferred_at::text AS preferred_at,
+                client_name, contact_method, contact_value, revocation_token_hash
+         FROM booking_requests WHERE request_id = $1`, [firstRequestId]
+      );
+      assert.deepEqual(firstRevokedRow.rows[0], {
+        status: "revoked", service_id: null, preferred_at: null, client_name: null,
+        contact_method: null, contact_value: null, revocation_token_hash: null
+      });
+
+      const concurrentSubmission = await postJson(pendingPath, {
+        publicServiceId: publicService.publicServiceId,
+        preferredAt: "2027-03-15T11:30:00+08:00",
+        clientName: "Synthetic Concurrent Client",
+        contactMethod: "phone",
+        contactValue: "+1 (555) 010-3000",
+        consent: true,
+        consentVersion: BOOKING_CONSENT_NOTICE.version
+      });
+      assert.equal(concurrentSubmission.status, 201);
+      const concurrentToken = (await concurrentSubmission.json() as { revocationToken: string }).revocationToken;
+      const concurrentTokenHash = createHash("sha256").update(concurrentToken).digest("hex");
+      const concurrentRequest = await pool.query<{ request_id: string }>(
+        "SELECT request_id FROM booking_requests WHERE revocation_token_hash = $1", [concurrentTokenHash]
+      );
+      const concurrentRequestId = concurrentRequest.rows[0]?.request_id;
+      assert.ok(concurrentRequestId !== undefined);
+
+      const [concurrentConfirmation, concurrentRevocation] = await Promise.all([
+        postJson(`${origin}/api/owner/booking-requests/${concurrentRequestId}/confirm`, {
+          startAt: "2027-03-15T11:00:00+08:00"
+        }, owner),
+        postJson(revokePath, { revocationToken: concurrentToken })
+      ]);
+      assert.ok([201, 404].includes(concurrentConfirmation.status));
+      assert.equal(concurrentRevocation.status, 200);
+      assert.equal((await postJson(revokePath, { revocationToken: concurrentToken })).status, 404);
+      const concurrentState = await pool.query<{ status: string; revocation_token_hash: string | null; client_name: string | null }>(
+        "SELECT status, revocation_token_hash, client_name FROM booking_requests WHERE request_id = $1",
+        [concurrentRequestId]
+      );
+      assert.deepEqual(concurrentState.rows[0], { status: "revoked", revocation_token_hash: null, client_name: null });
+      const concurrentAppointments = (await (await fetch(appointmentPath, { headers: owner })).json() as {
+        appointments: Array<Record<string, unknown>>
+      }).appointments.filter((appointment) => appointment.startAt === "2027-03-15T03:00:00.000Z");
+      assert.equal(concurrentAppointments.length, concurrentConfirmation.status === 201 ? 1 : 0);
+      assert.ok(concurrentAppointments.every((appointment) => !Object.hasOwn(appointment, "clientName")));
     } finally {
       await closeServer(server);
     }
