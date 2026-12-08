@@ -1,6 +1,6 @@
 # Mission 017 — Branded campaign image cards
 
-Status: implemented and locally verified; Railway development deployment is pending.
+Status: implemented, locally verified, and deployed to Railway `development`.
 
 ## Outcome
 
@@ -47,8 +47,13 @@ Local checks passed:
 - `git diff --check`: PASS.
 - Secret-pattern scan of changed files: no matches.
 
-Railway development deployment is pending. `AI_LIVE_REQUESTS_ENABLED` was
-explicitly set to `false` before deployment; no paid AI request was made.
+Railway development deployment `f93cafa6-654b-4023-9710-55128af6274b`
+succeeded from feature commit `96c522c7c4e7d8930e8155188416ca47b6fd5149`.
+Direct HTTP checks returned 200 for `/health`, `/owner`,
+`/owner-dashboard.js`, and `/marketing-visuals.js`; the owner page includes the
+Luna Business product title. `AI_LIVE_REQUESTS_ENABLED` was explicitly set to
+`false` before deployment. No paid AI request was made. Railway returned only
+variable names to this connected client, so secret values were not inspected.
 
 The visual is a simple, editable-by-code template with three palettes; it does
 not generate images or copy. Russian copy and additional aspect ratios remain
