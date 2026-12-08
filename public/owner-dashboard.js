@@ -741,13 +741,28 @@ async function createMarketingDraft(event) {
     return;
   }
   const exampleIds = provider === "mock" ? [] : [...selectedMarketingExampleIds];
+  const discountText = formValue(form, "discountPercent");
   if (provider !== "mock") {
     const providerName = provider === "openai" ? "OpenAI" : "Grok";
+    const discountPercent = discountText === "" ? undefined : Number(discountText);
+    const promotionDetails = discountPercent === undefined ? "" : services
+      .filter((service) => serviceIds.includes(String(service.serviceId)) && service.isActive)
+      .map((service) => {
+        const discountedPriceMinor = Math.floor(
+          (service.priceMinor * (100 - discountPercent) + 50) / 100
+        );
+        return `${service.title}: ${formatMinorCurrency(service.priceMinor, service.currency)} → ` +
+          `${formatMinorCurrency(discountedPriceMinor, service.currency)} (${discountPercent}% off)`;
+      })
+      .join("\n");
+    const promotionDisclosure = promotionDetails
+      ? `\n\nCalculated prices from your current catalog:\n${promotionDetails}`
+      : "";
     const exampleDisclosure = exampleIds.length > 0
       ? ` It will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
       : "";
     if (!window.confirm(
-      `This sends your saved business profile, selected service details, and campaign brief to ${providerName} and uses paid API credits.${exampleDisclosure} Continue?`
+      `This sends your saved business profile, selected service details, and campaign brief to ${providerName} and uses paid API credits.${promotionDisclosure}${exampleDisclosure}\n\nContinue?`
     )) return;
     selectedMarketingExampleIds.clear();
     renderMarketingCampaigns();
@@ -759,6 +774,7 @@ async function createMarketingDraft(event) {
       body: JSON.stringify({
         provider,
         serviceIds,
+        ...(discountText === "" ? {} : { discountPercent: Number(discountText) }),
         goal: formValue(form, "goal"),
         audience: formValue(form, "audience"),
         brandVoice: formValue(form, "brandVoice"),
