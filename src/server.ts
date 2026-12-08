@@ -14,7 +14,8 @@ const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
   ...(pool === undefined ? {} : { repository: createPostgresTenantRepository(pool) }),
-  ...(botToken === undefined ? {} : { botToken })
+  ...(botToken === undefined ? {} : { botToken }),
+  sessionPersistenceAvailable: pool !== undefined
 });
 
 if (pool !== undefined) {

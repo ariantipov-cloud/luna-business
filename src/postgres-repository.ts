@@ -1,4 +1,4 @@
-import type { TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
   rows: Row[];
@@ -23,6 +23,7 @@ export interface SqlPool extends SqlQueryable {
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
+const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
 
 function firstValue<Row extends Record<string, unknown>>(result: SqlQueryResult<Row>, key: keyof Row): unknown {
   return result.rows[0]?.[key];
@@ -40,15 +41,11 @@ export class PostgresTenantRepository implements TenantRepository {
 
   async createWorkspace(workspaceId: string): Promise<boolean> {
     if (!IDENTIFIER_PATTERN.test(workspaceId)) return false;
-    await this.queryable.query(
-      "INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING",
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      "INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING RETURNING workspace_id",
       [workspaceId]
     );
-    const result = await this.queryable.query<{ present: boolean }>(
-      "SELECT EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $1) AS present",
-      [workspaceId]
-    );
-    return firstValue(result, "present") === true;
+    return result.rows.length === 1;
   }
 
   async workspaceExists(workspaceId: string): Promise<boolean> {
@@ -132,6 +129,59 @@ export class PostgresTenantRepository implements TenantRepository {
 
   async forgetProcessedUpdate(updateId: number): Promise<void> {
     await this.queryable.query("DELETE FROM processed_updates WHERE update_id = $1", [updateId]);
+  }
+
+  async issueSession(
+    tokenHash: string,
+    telegramUserId: string,
+    workspaceId: string,
+    expiresAtSeconds: number
+  ): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
+        !IDENTIFIER_PATTERN.test(workspaceId) || !Number.isSafeInteger(expiresAtSeconds)) return false;
+    const result = await this.queryable.query<{ token_hash: string }>(
+      `INSERT INTO owner_sessions (token_hash, telegram_user_id, workspace_id, expires_at)
+       SELECT $1, owner.telegram_user_id, owner.workspace_id, to_timestamp($4)
+       FROM telegram_owner_bindings AS owner
+       WHERE owner.telegram_user_id = $2 AND owner.workspace_id = $3
+       ON CONFLICT (token_hash) DO NOTHING
+       RETURNING token_hash`,
+      [tokenHash, telegramUserId, workspaceId, expiresAtSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async sessionForTokenHash(tokenHash: string, nowSeconds: number): Promise<OwnerSession | undefined> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isFinite(nowSeconds)) return undefined;
+    const result = await this.queryable.query<{
+      telegram_user_id: string;
+      workspace_id: string;
+      expires_at_seconds: number;
+    }>(
+      `SELECT telegram_user_id, workspace_id,
+              EXTRACT(EPOCH FROM expires_at)::double precision AS expires_at_seconds
+       FROM owner_sessions
+       WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > to_timestamp($2)`,
+      [tokenHash, nowSeconds]
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      telegramUserId: row.telegram_user_id,
+      workspaceId: row.workspace_id,
+      expiresAtSeconds: Number(row.expires_at_seconds)
+    };
+  }
+
+  async revokeSession(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isFinite(revokedAtSeconds)) return false;
+    const result = await this.queryable.query<{ token_hash: string }>(
+      `UPDATE owner_sessions SET revoked_at = to_timestamp($2)
+       WHERE token_hash = $1 AND revoked_at IS NULL
+       RETURNING token_hash`,
+      [tokenHash, revokedAtSeconds]
+    );
+    return result.rows.length === 1;
   }
 
   async transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T> {

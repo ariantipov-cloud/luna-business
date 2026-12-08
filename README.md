@@ -4,8 +4,9 @@ Personal AI business office for independent professionals.
 ## Local foundation
 
 This repository contains a synthetic-only Telegram foundation with optional
-tenant-scoped PostgreSQL persistence. It does not store business message text,
-send messages, call AI APIs, or connect to Telegram during tests.
+tenant-scoped PostgreSQL persistence and an authenticated Mini App owner
+session flow. It does not store business message text, send messages, call AI
+APIs, or connect to Telegram during tests.
 
 Requirements: Node.js 22.18 or newer and pnpm 11.25.0.
 
@@ -19,7 +20,9 @@ without credentials. Telegram webhook and Mini App validation routes remain
 unavailable until their environment values are set. `.env.example` documents
 the private environment variable names; it contains no credentials and is not
 loaded by the server. With no `DATABASE_URL`, the server uses the in-memory
-adapter. Set `DATABASE_URL` in the private process environment to use PostgreSQL.
+adapter, keeps the initData validation route available, and disables login
+because sessions would not persist. Set `DATABASE_URL` in the private process
+environment for persistent login and workspace bootstrap.
 
 ## PostgreSQL setup
 
@@ -45,6 +48,9 @@ parameterized queries with synthetic values; they are not a connection test
 against an external PostgreSQL server. See [Mission 001](docs/MISSION-001.md)
 for storage fields, test limits, and remaining integration blockers.
 
+See [Mission 002](docs/MISSION-002.md) for owner login routes, cookie/session
+behavior, private setup, threat limits, and local-only verification evidence.
+
 Run the project checks with:
 
 ```sh
@@ -54,5 +60,5 @@ pnpm test
 ```
 
 See [Mission 000](docs/MISSION-000.md) for initial official Telegram findings
-and consent boundaries, and [Mission 001](docs/MISSION-001.md) for PostgreSQL
-setup, migrations, routing guarantees and database limitations.
+and consent boundaries, [Mission 001](docs/MISSION-001.md) for PostgreSQL
+foundation details, and [Mission 002](docs/MISSION-002.md) for owner sessions.

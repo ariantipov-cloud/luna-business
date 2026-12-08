@@ -25,11 +25,29 @@ export interface ProcessedUpdateRepository {
   forgetProcessedUpdate(updateId: number): Promise<void>;
 }
 
+export interface OwnerSession {
+  telegramUserId: string;
+  workspaceId: string;
+  expiresAtSeconds: number;
+}
+
+export interface OwnerSessionRepository {
+  issueSession(
+    tokenHash: string,
+    telegramUserId: string,
+    workspaceId: string,
+    expiresAtSeconds: number
+  ): Promise<boolean>;
+  sessionForTokenHash(tokenHash: string, nowSeconds: number): Promise<OwnerSession | undefined>;
+  revokeSession(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
+}
+
 export interface TenantRepositorySession extends
   WorkspaceRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
-  ProcessedUpdateRepository {}
+  ProcessedUpdateRepository,
+  OwnerSessionRepository {}
 
 export interface TenantRepository extends TenantRepositorySession {
   transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T>;

@@ -45,15 +45,25 @@ export function validateTelegramInitData(
   }
 
   const suppliedHash = fields.get("hash");
-  const authDateValue = fields.get("auth_date");
-  const userValue = fields.get("user");
   if (suppliedHash === undefined || !/^[a-fA-F0-9]{64}$/.test(suppliedHash)) {
     return reject("invalid_hash");
   }
+  const dataCheckString = [...fields.entries()]
+    .filter(([key]) => key !== "hash")
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const expectedHash = createHmac("sha256", secretKey).update(dataCheckString).digest();
+  const actualHash = Buffer.from(suppliedHash, "hex");
+  if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) {
+    return reject("invalid_signature");
+  }
+
+  const authDateValue = fields.get("auth_date");
   if (authDateValue === undefined || !/^[0-9]+$/.test(authDateValue)) {
     return reject("invalid_auth_date");
   }
-
   const authDate = Number(authDateValue);
   const nowSeconds = options.nowSeconds ?? Math.floor(Date.now() / 1000);
   const maxAgeSeconds = options.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
@@ -65,6 +75,7 @@ export function validateTelegramInitData(
     return reject("expired_auth_data");
   }
 
+  const userValue = fields.get("user");
   if (userValue === undefined) {
     return reject("missing_user");
   }
@@ -78,18 +89,6 @@ export function validateTelegramInitData(
   if (!isRecord(parsedUser) || typeof parsedUser.id !== "number" ||
       !Number.isSafeInteger(parsedUser.id) || parsedUser.id < 1) {
     return reject("invalid_user");
-  }
-
-  const dataCheckString = [...fields.entries()]
-    .filter(([key]) => key !== "hash")
-    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-    .map(([key, value]) => `${key}=${value}`)
-    .join("\n");
-  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
-  const expectedHash = createHmac("sha256", secretKey).update(dataCheckString).digest();
-  const actualHash = Buffer.from(suppliedHash, "hex");
-  if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) {
-    return reject("invalid_signature");
   }
 
   return { valid: true, telegramUserId: String(parsedUser.id), authDate };
