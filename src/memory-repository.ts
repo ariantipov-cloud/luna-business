@@ -17,6 +17,17 @@ import {
   type LedgerPeriod,
   type LedgerSummaryRecord
 } from "./ledger.ts";
+import {
+  newMarketingCampaignId,
+  validMarketingCampaignId,
+  type MarketingBrandProfile,
+  type MarketingBrandProfileInput,
+  type MarketingCampaignFeedback,
+  type MarketingCampaignFeedbackInput,
+  type MarketingCampaignInput,
+  type MarketingCampaignListOptions,
+  type MarketingCampaignRecord
+} from "./marketing.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
@@ -57,6 +68,10 @@ interface StoredLedgerEntry extends LedgerEntryRecord {
   createdAt: string;
 }
 
+interface StoredMarketingCampaign extends MarketingCampaignRecord {
+  workspaceId: string;
+}
+
 interface ConnectionRecord {
   telegramUserId: string;
   workspaceId: string;
@@ -77,6 +92,8 @@ interface MemoryState {
   availabilityWindows: Map<string, AvailabilityWindowRecord & { workspaceId: string }>;
   appointments: Map<string, StoredAppointment>;
   ledgerEntries: Map<string, StoredLedgerEntry>;
+  marketingBrandProfiles: Map<string, MarketingBrandProfile>;
+  marketingCampaigns: Map<string, StoredMarketingCampaign>;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -117,7 +134,9 @@ function emptyState(): MemoryState {
     bookingRequests: new Map(),
     availabilityWindows: new Map(),
     appointments: new Map(),
-    ledgerEntries: new Map()
+    ledgerEntries: new Map(),
+    marketingBrandProfiles: new Map(),
+    marketingCampaigns: new Map()
   };
 }
 
@@ -135,7 +154,13 @@ function cloneState(state: MemoryState): MemoryState {
     bookingRequests: new Map([...state.bookingRequests].map(([id, record]) => [id, { ...record }])),
     availabilityWindows: new Map([...state.availabilityWindows].map(([id, record]) => [id, { ...record }])),
     appointments: new Map([...state.appointments].map(([id, record]) => [id, { ...record }])),
-    ledgerEntries: new Map([...state.ledgerEntries].map(([id, record]) => [id, { ...record }]))
+    ledgerEntries: new Map([...state.ledgerEntries].map(([id, record]) => [id, { ...record }])),
+    marketingBrandProfiles: new Map([...state.marketingBrandProfiles].map(([id, record]) => [id, { ...record }])),
+    marketingCampaigns: new Map([...state.marketingCampaigns].map(([id, record]) => [id, {
+      ...record,
+      brief: { ...record.brief, services: record.brief.services.map((service) => ({ ...service })) },
+      feedback: record.feedback === null ? null : { ...record.feedback }
+    }]))
   };
 }
 
@@ -155,6 +180,92 @@ export class MemoryTenantRepository implements TenantRepository {
 
   async workspaceExists(workspaceId: string): Promise<boolean> {
     return this.state.workspaces.has(workspaceId);
+  }
+
+  async getMarketingBrandProfile(workspaceId: string): Promise<MarketingBrandProfile | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    return this.state.marketingBrandProfiles.get(workspaceId) ?? {
+      businessName: "",
+      businessSummary: "",
+      defaultAudience: "",
+      brandVoice: "",
+      constraints: "",
+      updatedAt: null
+    };
+  }
+
+  async saveMarketingBrandProfile(
+    workspaceId: string,
+    input: MarketingBrandProfileInput
+  ): Promise<MarketingBrandProfile | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const profile: MarketingBrandProfile = { ...input, updatedAt: new Date().toISOString() };
+    this.state.marketingBrandProfiles.set(workspaceId, profile);
+    return { ...profile };
+  }
+
+  async createMarketingCampaign(
+    workspaceId: string,
+    input: MarketingCampaignInput
+  ): Promise<MarketingCampaignRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const campaign: StoredMarketingCampaign = {
+      campaignId: newMarketingCampaignId(),
+      workspaceId,
+      provider: input.provider,
+      brief: { ...input.brief, services: input.brief.services.map((service) => ({ ...service })) },
+      draft: input.draft,
+      createdAt: new Date().toISOString(),
+      feedback: null
+    };
+    this.state.marketingCampaigns.set(campaign.campaignId, campaign);
+    return this.publicMarketingCampaign(campaign);
+  }
+
+  async listMarketingCampaigns(
+    workspaceId: string,
+    options: MarketingCampaignListOptions
+  ): Promise<MarketingCampaignRecord[]> {
+    return [...this.state.marketingCampaigns.values()]
+      .filter((campaign) => campaign.workspaceId === workspaceId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) ||
+        right.campaignId.localeCompare(left.campaignId))
+      .slice(options.offset, options.offset + options.limit)
+      .map((campaign) => this.publicMarketingCampaign(campaign));
+  }
+
+  async updateMarketingCampaignFeedback(
+    workspaceId: string,
+    campaignId: string,
+    input: MarketingCampaignFeedbackInput
+  ): Promise<MarketingCampaignFeedback | undefined> {
+    if (!validMarketingCampaignId(campaignId)) return undefined;
+    const campaign = this.state.marketingCampaigns.get(campaignId);
+    if (campaign === undefined || campaign.workspaceId !== workspaceId) return undefined;
+    const feedback: MarketingCampaignFeedback = {
+      ...input,
+      updatedAt: new Date().toISOString()
+    };
+    campaign.feedback = feedback;
+    return { ...feedback };
+  }
+
+  async removeMarketingCampaign(workspaceId: string, campaignId: string): Promise<boolean> {
+    if (!validMarketingCampaignId(campaignId)) return false;
+    const campaign = this.state.marketingCampaigns.get(campaignId);
+    if (campaign === undefined || campaign.workspaceId !== workspaceId) return false;
+    return this.state.marketingCampaigns.delete(campaignId);
+  }
+
+  private publicMarketingCampaign(campaign: StoredMarketingCampaign): MarketingCampaignRecord {
+    return {
+      campaignId: campaign.campaignId,
+      provider: campaign.provider,
+      brief: { ...campaign.brief, services: campaign.brief.services.map((service) => ({ ...service })) },
+      draft: campaign.draft,
+      createdAt: campaign.createdAt,
+      feedback: campaign.feedback === null ? null : { ...campaign.feedback }
+    };
   }
 
   async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {

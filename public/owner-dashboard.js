@@ -24,12 +24,16 @@ const ledgerEntryList = document.getElementById("ledger-entry-list");
 const ledgerFormSummary = document.getElementById("ledger-form-summary");
 const ledgerCancelEditButton = document.getElementById("ledger-cancel-edit");
 const marketingForm = document.getElementById("marketing-form");
+const marketingProfileForm = document.getElementById("marketing-profile-form");
 const marketingServiceOptions = document.getElementById("marketing-service-options");
 const marketingProviderStatus = document.getElementById("marketing-provider-status");
 const marketingProviderHint = document.getElementById("marketing-provider-hint");
 const marketingResult = document.getElementById("marketing-result");
 const marketingDraft = document.getElementById("marketing-draft");
+const marketingSaveButton = document.getElementById("marketing-save");
 const marketingCopyButton = document.getElementById("marketing-copy");
+const marketingCampaignList = document.getElementById("marketing-campaign-list");
+const marketingHistoryMoreButton = document.getElementById("marketing-history-more");
 
 let authenticated = false;
 let sessionExpired = false;
@@ -38,6 +42,10 @@ let requests = [];
 let availabilityWindows = [];
 let appointments = [];
 let marketingStatus = null;
+let marketingProfile = null;
+let marketingCampaigns = [];
+let marketingCampaignsHaveMore = false;
+let currentMarketingCampaign = null;
 const dirtyForms = new Set();
 
 class ApiError extends Error {
@@ -132,6 +140,7 @@ function clearDirty(form) {
 }
 
 function hasDirtyForms() {
+  if (currentMarketingCampaign !== null) return true;
   for (const form of dirtyForms) {
     if (form.isConnected && form.dataset.dirty === "true") return true;
     dirtyForms.delete(form);
@@ -477,11 +486,211 @@ async function loadMarketingStatus() {
   }
 }
 
+function setFormFieldValue(form, name, value) {
+  const field = form.elements.namedItem(name);
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.value = value;
+}
+
+function applyMarketingProfileDefaults(profile) {
+  if (marketingForm.dataset.dirty === "true") return;
+  if (!formValue(marketingForm, "audience")) {
+    setFormFieldValue(marketingForm, "audience", profile.defaultAudience);
+  }
+  if (!formValue(marketingForm, "brandVoice")) {
+    setFormFieldValue(marketingForm, "brandVoice", profile.brandVoice);
+  }
+}
+
+async function loadMarketingProfile() {
+  try {
+    const result = await requestJson("/api/owner/marketing/profile");
+    marketingProfile = result.profile;
+    if (marketingProfileForm.dataset.dirty !== "true") {
+      setFormFieldValue(marketingProfileForm, "businessName", marketingProfile.businessName);
+      setFormFieldValue(marketingProfileForm, "businessSummary", marketingProfile.businessSummary);
+      setFormFieldValue(marketingProfileForm, "defaultAudience", marketingProfile.defaultAudience);
+      setFormFieldValue(marketingProfileForm, "brandVoice", marketingProfile.brandVoice);
+      setFormFieldValue(marketingProfileForm, "constraints", marketingProfile.constraints);
+    }
+    applyMarketingProfileDefaults(marketingProfile);
+  } catch (error) {
+    showApiFailure("Loading the business profile", error);
+  }
+}
+
+async function saveMarketingProfile(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = marketingProfileForm;
+  setBusy(form, true);
+  try {
+    const result = await requestJson("/api/owner/marketing/profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        businessName: formValue(form, "businessName"),
+        businessSummary: formValue(form, "businessSummary"),
+        defaultAudience: formValue(form, "defaultAudience"),
+        brandVoice: formValue(form, "brandVoice"),
+        constraints: formValue(form, "constraints")
+      })
+    });
+    marketingProfile = result.profile;
+    clearDirty(form);
+    applyMarketingProfileDefaults(marketingProfile);
+    setNotice("Business marketing profile saved in this workspace.", "success");
+  } catch (error) {
+    showApiFailure("Saving the business profile", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+function marketingCampaignCard(campaign) {
+  const card = document.createElement("article");
+  card.className = "item-card marketing-campaign-card";
+  const savedAt = new Date(campaign.createdAt);
+  const savedLabel = Number.isNaN(savedAt.getTime()) ? "Saved campaign" : savedAt.toLocaleString();
+  const providerLabel = campaign.provider === "openai" ? "OpenAI" : campaign.provider === "xai" ? "Grok" : "Preview";
+  card.append(textElement("h4", campaign.brief.businessName || "Campaign draft"));
+  card.append(textElement("p", providerLabel + " · " + savedLabel, "muted"));
+  card.append(textElement("p", "Goal: " + campaign.brief.goal));
+  card.append(textElement("p", "Audience: " + campaign.brief.audience));
+  const draft = textElement("pre", campaign.draft, "marketing-draft");
+  card.append(draft);
+
+  const noteLabel = textElement("label", "Optional improvement note (no customer information)");
+  const note = document.createElement("textarea");
+  note.rows = 2;
+  note.maxLength = 500;
+  note.placeholder = "What should change in future drafts?";
+  note.value = campaign.feedback?.note || "";
+  noteLabel.append(note);
+  card.append(noteLabel);
+
+  const feedbackStatus = textElement(
+    "p",
+    campaign.feedback
+      ? "Feedback saved. It is not sent to an AI provider."
+      : "Feedback stays in this workspace and is not sent to an AI provider.",
+    "field-hint"
+  );
+  card.append(feedbackStatus);
+
+  const actions = document.createElement("div");
+  actions.className = "button-row";
+  const useful = makeButton(
+    campaign.feedback?.rating === "helpful" ? "Marked useful" : "Useful",
+    "button button-quiet button-small",
+    () => { void saveMarketingCampaignFeedback(campaign, "helpful", note.value); }
+  );
+  const needsChanges = makeButton(
+    campaign.feedback?.rating === "needs_changes" ? "Changes needed" : "Needs changes",
+    "button button-quiet button-small",
+    () => { void saveMarketingCampaignFeedback(campaign, "needs_changes", note.value); }
+  );
+  const copy = makeButton("Copy", "button button-quiet button-small", () => { void copySavedMarketingCampaign(campaign); });
+  const remove = makeButton("Delete", "button button-danger button-small", () => { void deleteMarketingCampaign(campaign); });
+  actions.append(useful, needsChanges, copy, remove);
+  card.append(actions);
+  return card;
+}
+
+function renderMarketingCampaigns() {
+  marketingCampaignList.replaceChildren();
+  if (marketingCampaigns.length === 0) {
+    marketingCampaignList.append(emptyState("No campaign drafts saved yet."));
+  } else {
+    for (const campaign of marketingCampaigns) {
+      marketingCampaignList.append(marketingCampaignCard(campaign));
+    }
+  }
+  marketingHistoryMoreButton.hidden = !marketingCampaignsHaveMore;
+}
+
+async function loadMarketingCampaigns(append = false) {
+  const offset = append ? marketingCampaigns.length : 0;
+  try {
+    const result = await requestJson("/api/owner/marketing/campaigns?offset=" + String(offset));
+    marketingCampaigns = append ? marketingCampaigns.concat(result.campaigns) : result.campaigns;
+    marketingCampaignsHaveMore = result.hasMore === true;
+    renderMarketingCampaigns();
+  } catch (error) {
+    if (!append) renderLoadError(marketingCampaignList, "Could not load saved campaigns.", () => {
+      void loadMarketingCampaigns(false);
+    });
+    showApiFailure("Loading saved campaigns", error);
+  }
+}
+
+async function saveMarketingCampaign() {
+  if (!requireActiveSession() || currentMarketingCampaign === null) return;
+  marketingSaveButton.disabled = true;
+  try {
+    const result = await requestJson("/api/owner/marketing/campaigns", {
+      method: "POST",
+      body: JSON.stringify(currentMarketingCampaign)
+    });
+    currentMarketingCampaign = null;
+    marketingSaveButton.textContent = "Saved to history";
+    marketingCampaigns = [result.campaign, ...marketingCampaigns].slice(0, 25);
+    marketingCampaignsHaveMore = marketingCampaignsHaveMore || marketingCampaigns.length === 25;
+    renderMarketingCampaigns();
+    setNotice("Campaign draft saved in this workspace.", "success");
+  } catch (error) {
+    marketingSaveButton.disabled = false;
+    showApiFailure("Saving the campaign draft", error);
+  }
+}
+
+async function saveMarketingCampaignFeedback(campaign, rating, noteText) {
+  if (!requireActiveSession()) return;
+  const note = noteText.trim();
+  if (note.length > 500) {
+    setNotice("Keep the feedback note under 500 characters.", "error");
+    return;
+  }
+  try {
+    const result = await requestJson(
+      "/api/owner/marketing/campaigns/" + encodeURIComponent(campaign.campaignId) + "/feedback",
+      { method: "PATCH", body: JSON.stringify({ rating, note }) }
+    );
+    marketingCampaigns = marketingCampaigns.map((item) =>
+      item.campaignId === campaign.campaignId ? { ...item, feedback: result.feedback } : item
+    );
+    renderMarketingCampaigns();
+    setNotice("Campaign feedback saved in this workspace.", "success");
+  } catch (error) {
+    showApiFailure("Saving campaign feedback", error);
+  }
+}
+
+async function deleteMarketingCampaign(campaign) {
+  if (!requireActiveSession() || !window.confirm("Delete this saved campaign draft and its feedback?")) return;
+  try {
+    await requestJson("/api/owner/marketing/campaigns/" + encodeURIComponent(campaign.campaignId), {
+      method: "DELETE"
+    });
+    await loadMarketingCampaigns(false);
+    setNotice("Saved campaign draft deleted.", "success");
+  } catch (error) {
+    showApiFailure("Deleting the saved campaign", error);
+  }
+}
+
+async function copySavedMarketingCampaign(campaign) {
+  try {
+    await navigator.clipboard.writeText(campaign.draft);
+    setNotice("Saved campaign draft copied.", "success");
+  } catch {
+    setNotice("Could not copy the draft. Select its text and copy it manually.", "error");
+  }
+}
+
 function updateMarketingProviderHint() {
   const provider = formValue(marketingForm, "provider");
   marketingProviderHint.textContent = provider === "mock"
     ? "Preview mode does not use OpenAI, Grok, or API credits."
-    : "This sends selected service details and your campaign brief to the chosen provider, using its API credits. The feature does not read Telegram chats or client booking records.";
+    : "This sends your saved marketing profile, selected service details, and campaign brief to the chosen provider, using its API credits. The feature does not read Telegram chats or client booking records.";
 }
 
 async function createMarketingDraft(event) {
@@ -512,6 +721,9 @@ async function createMarketingDraft(event) {
     marketingDraft.textContent = result.draft;
     marketingResult.hidden = false;
     marketingDraft.dataset.provider = result.provider;
+    currentMarketingCampaign = { provider: result.provider, brief: result.brief, draft: result.draft };
+    marketingSaveButton.disabled = false;
+    marketingSaveButton.textContent = "Save to history";
     setNotice(result.provider === "mock" ? "Preview draft created without an AI API call." : "Campaign draft created.", "success");
   } catch (error) {
     showApiFailure("Creating the campaign draft", error);
@@ -873,7 +1085,10 @@ async function deleteLedgerEntry(entry) {
 }
 
 async function loadDashboard() {
-  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(), loadMarketingStatus()]);
+  await Promise.all([
+    loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
+    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false)
+  ]);
 }
 
 async function createService(event) {
@@ -945,7 +1160,20 @@ async function logout() {
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
     clearDirty(ledgerEntryForm);
+    clearDirty(marketingProfileForm);
+    clearDirty(marketingForm);
     clearLedgerEntryForm();
+    marketingProfileForm.reset();
+    marketingForm.reset();
+    marketingProfile = null;
+    marketingCampaigns = [];
+    marketingCampaignsHaveMore = false;
+    currentMarketingCampaign = null;
+    marketingDraft.textContent = "";
+    marketingResult.hidden = true;
+    marketingSaveButton.disabled = true;
+    marketingSaveButton.textContent = "Save to history";
+    renderMarketingCampaigns();
     authenticated = false;
     sessionExpired = false;
     clearNotice();
@@ -962,6 +1190,7 @@ async function initialize() {
   watchForm(availabilityForm);
   watchForm(ledgerEntryForm);
   watchForm(marketingForm);
+  watchForm(marketingProfileForm);
   marketingForm.addEventListener("change", updateMarketingProviderHint);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
@@ -971,7 +1200,10 @@ async function initialize() {
   });
   ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
   marketingForm.addEventListener("submit", (event) => { void createMarketingDraft(event); });
+  marketingProfileForm.addEventListener("submit", (event) => { void saveMarketingProfile(event); });
+  marketingSaveButton.addEventListener("click", () => { void saveMarketingCampaign(); });
   marketingCopyButton.addEventListener("click", () => { void copyMarketingDraft(); });
+  marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {

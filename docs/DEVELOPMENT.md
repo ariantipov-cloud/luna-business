@@ -10,7 +10,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
 5. Assistant, retention and marketing: structured outputs, tool permissions, confirmation, token budgets, shareable templates; no autoposting.
-   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. Persistent brand preferences, campaign history, owner feedback learning, generated images, and the other planned AI services remain open.
+   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. Feedback is not automatically sent to providers or used to change future prompts. Opt-in learning from selected successful drafts, generated images, and the other planned AI services remain open.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
@@ -30,6 +30,7 @@ local verification, and rollback notes, see
 For the manual income and expense ledger, see [Mission 008](MISSION-008.md).
 For the responsive owner dashboard ledger interface, see [Mission 009](MISSION-009.md).
 For the first AI marketing campaign draft flow, provider configuration and live-call gates, see [Mission 012](MISSION-012.md).
+For reusable marketing profiles, saved campaign history, owner feedback, and workspace isolation, see [Mission 013](MISSION-013.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace

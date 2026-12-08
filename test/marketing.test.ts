@@ -5,6 +5,9 @@ import {
   MarketingCampaignGenerator,
   MarketingProviderError,
   createMarketingCampaignGeneratorFromEnvironment,
+  parseMarketingBrandProfile,
+  parseMarketingCampaignFeedbackInput,
+  parseMarketingCampaignInput,
   parseMarketingGenerationRequest
 } from "../src/marketing.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
@@ -18,6 +21,8 @@ import {
 const NOW_SECONDS = 1_800_000_000;
 
 const brief = {
+  businessName: "",
+  businessSummary: "",
   goal: "Introduce a new service",
   audience: "Independent professionals",
   brandVoice: "Warm and clear",
@@ -64,6 +69,34 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     serviceIds: ["1"],
     telegramMessages: ["must not be accepted"]
   }), undefined);
+});
+
+test("marketing profile, campaign and feedback parsers accept bounded owner data only", () => {
+  assert.deepEqual(parseMarketingBrandProfile({
+    businessName: "  Synthetic Studio  ",
+    businessSummary: " Synthetic facts ",
+    defaultAudience: "Synthetic audience",
+    brandVoice: "Warm",
+    constraints: "No guarantees"
+  }), {
+    businessName: "Synthetic Studio",
+    businessSummary: "Synthetic facts",
+    defaultAudience: "Synthetic audience",
+    brandVoice: "Warm",
+    constraints: "No guarantees"
+  });
+  assert.equal(parseMarketingBrandProfile({ businessName: "Studio", workspaceId: "tenant_other" }), undefined);
+  assert.equal(parseMarketingBrandProfile({ businessSummary: "x".repeat(1_001) }), undefined);
+
+  const campaign = { provider: "mock", brief, draft: "Synthetic saved draft" };
+  assert.deepEqual(parseMarketingCampaignInput(campaign), campaign);
+  assert.equal(parseMarketingCampaignInput({ ...campaign, telegramMessages: ["private chat"] }), undefined);
+  assert.deepEqual(parseMarketingCampaignFeedbackInput({ rating: "helpful", note: "Use a shorter opening" }), {
+    rating: "helpful",
+    note: "Use a shorter opening"
+  });
+  assert.equal(parseMarketingCampaignFeedbackInput({ rating: "helpful", workspaceId: "tenant_other" }), undefined);
+  assert.equal(parseMarketingCampaignFeedbackInput({ rating: "needs_changes", note: "x".repeat(501) }), undefined);
 });
 
 test("mock marketing draft never calls a provider", async () => {
@@ -193,6 +226,10 @@ test("marketing API requires the owner session and only sends that tenant's sele
   try {
     const unauthorized = await fetch(`${origin}/api/owner/marketing/status`);
     assert.equal(unauthorized.status, 401);
+    const unauthorizedProfile = await fetch(origin + "/api/owner/marketing/profile");
+    assert.equal(unauthorizedProfile.status, 401);
+    const unauthorizedHistory = await fetch(origin + "/api/owner/marketing/campaigns");
+    assert.equal(unauthorizedHistory.status, 401);
 
     const login = await fetch(`${origin}/api/mini-app/login`, {
       method: "POST",
@@ -207,6 +244,32 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(status.status, 200);
     assert.deepEqual(await status.json(), generator.status());
 
+    const profileResponse = await fetch(origin + "/api/owner/marketing/profile", { headers: { cookie } });
+    assert.equal(profileResponse.status, 200);
+    assert.deepEqual((await profileResponse.json() as { profile: unknown }).profile, {
+      businessName: "",
+      businessSummary: "",
+      defaultAudience: "",
+      brandVoice: "",
+      constraints: "",
+      updatedAt: null
+    });
+    const profileSave = await fetch(origin + "/api/owner/marketing/profile", {
+      method: "PUT",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        businessName: "Synthetic Studio",
+        businessSummary: "A fictional independent service business",
+        defaultAudience: "Synthetic independent professionals",
+        brandVoice: "Warm and clear",
+        constraints: "Do not promise results"
+      })
+    });
+    assert.equal(profileSave.status, 200);
+    const savedProfile = await profileSave.json() as { profile: { businessName: string; updatedAt: string | null } };
+    assert.equal(savedProfile.profile.businessName, "Synthetic Studio");
+    assert.ok(savedProfile.profile.updatedAt);
+
     const response = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -218,10 +281,51 @@ test("marketing API requires the owner session and only sends that tenant's sele
       })
     });
     assert.equal(response.status, 200);
-    const result = await response.json() as { provider: string; draft: string };
+    const result = await response.json() as {
+      provider: string;
+      draft: string;
+      brief: { businessName: string; businessSummary: string; brandVoice: string; constraints: string };
+    };
     assert.equal(result.provider, "mock");
     assert.match(result.draft, /Synthetic consultation/);
     assert.doesNotMatch(result.draft, /Other tenant private offer/);
+    assert.equal(result.brief.businessName, "Synthetic Studio");
+    assert.equal(result.brief.businessSummary, "A fictional independent service business");
+    assert.equal(result.brief.brandVoice, "Warm and clear");
+    assert.match(result.brief.constraints, /Do not promise results/);
+
+    const saveCampaign = await fetch(origin + "/api/owner/marketing/campaigns", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: result.provider, brief: result.brief, draft: result.draft })
+    });
+    assert.equal(saveCampaign.status, 201);
+    const savedCampaign = await saveCampaign.json() as {
+      campaign: { campaignId: string; draft: string; feedback: unknown };
+    };
+    assert.match(savedCampaign.campaign.campaignId, /^mc-[a-f0-9]{32}$/);
+    assert.equal(savedCampaign.campaign.draft, result.draft);
+    assert.equal(savedCampaign.campaign.feedback, null);
+
+    const history = await fetch(origin + "/api/owner/marketing/campaigns", { headers: { cookie } });
+    assert.equal(history.status, 200);
+    const historyBody = await history.json() as { campaigns: Array<{ campaignId: string }>; hasMore: boolean };
+    assert.equal(historyBody.campaigns[0]?.campaignId, savedCampaign.campaign.campaignId);
+    assert.equal(historyBody.hasMore, false);
+
+    const feedbackResponse = await fetch(
+      origin + "/api/owner/marketing/campaigns/" + savedCampaign.campaign.campaignId + "/feedback",
+      {
+        method: "PATCH",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ rating: "helpful", note: "Keep the concise opening" })
+      }
+    );
+    assert.equal(feedbackResponse.status, 200);
+    const feedbackBody = await feedbackResponse.json() as { feedback: { rating: string; note: string; updatedAt: string } };
+    assert.equal(feedbackBody.feedback.rating, "helpful");
+    assert.equal(feedbackBody.feedback.note, "Keep the concise opening");
+    assert.ok(feedbackBody.feedback.updatedAt);
 
     const crossTenant = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
@@ -236,6 +340,19 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(crossTenant.status, 400);
     assert.deepEqual(await crossTenant.json(), { error: "invalid_service_selection" });
 
+    const otherCampaign = await repository.createMarketingCampaign(otherWorkspaceId, {
+      provider: "mock",
+      brief,
+      draft: "Other tenant saved draft"
+    });
+    assert.ok(otherCampaign);
+    const crossTenantDelete = await fetch(
+      origin + "/api/owner/marketing/campaigns/" + otherCampaign.campaignId,
+      { method: "DELETE", headers: { cookie } }
+    );
+    assert.equal(crossTenantDelete.status, 404);
+    assert.equal((await repository.listMarketingCampaigns(otherWorkspaceId, { limit: 25, offset: 0 })).length, 1);
+
     const paidDisabled = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -248,6 +365,16 @@ test("marketing API requires the owner session and only sends that tenant's sele
     });
     assert.equal(paidDisabled.status, 409);
     assert.deepEqual(await paidDisabled.json(), { error: "live_generation_disabled" });
+
+    const invalidOffset = await fetch(origin + "/api/owner/marketing/campaigns?offset=-1", { headers: { cookie } });
+    assert.equal(invalidOffset.status, 400);
+    const deletedCampaign = await fetch(
+      origin + "/api/owner/marketing/campaigns/" + savedCampaign.campaign.campaignId,
+      { method: "DELETE", headers: { cookie } }
+    );
+    assert.equal(deletedCampaign.status, 200);
+    const emptyHistory = await fetch(origin + "/api/owner/marketing/campaigns", { headers: { cookie } });
+    assert.deepEqual(await emptyHistory.json(), { campaigns: [], hasMore: false, offset: 0 });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
