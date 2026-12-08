@@ -223,7 +223,7 @@ $issueData
         $lastMessagePath = Join-Path $ResultsRoot "$runId-last-message.md"
         $logPath = Join-Path $ResultsRoot "$runId-codex.jsonl"
 
-        $prompt | & $Codex exec --cd $worktree --sandbox workspace-write --approve-for-me --ephemeral --json --output-last-message $lastMessagePath - 2>&1 |
+        $prompt | & $Codex exec --cd $worktree --approve-for-me --ephemeral --json --output-last-message $lastMessagePath - 2>&1 |
             Out-File -LiteralPath $logPath -Encoding utf8
         $codexExit = $LASTEXITCODE
         if ($codexExit -ne 0) { throw "Codex exited with code $codexExit. Local log saved outside the repository." }
