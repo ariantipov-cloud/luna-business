@@ -1,0 +1,7 @@
+# Mission 000 — Telegram feasibility and local foundation
+Goal: prove the core integration path before committing to an architecture. Work in a dedicated branch.
+1. Consult current official Telegram Bot API, Mini Apps and business bot docs and terms. Record exact supported connection scopes, management entry, message updates, history and sending constraints, consent/data processing and notification requirements. Do not assume a custom button in personal chats.
+2. Scaffold minimal TypeScript app with local health endpoint, webhook verification, synthetic business connection and message event fixtures, tenant mapping, deduplication, no external AI calls. Validate Mini App initData server-side; include negative tests. Use a minimal public booking deep-link parsing prototype with safe identifiers.
+3. Provide .env.example with placeholders, safe gitignore, CI with least permissions and tests. No real secrets, no real chat content. Do not deploy until credential requirements and local tests are documented.
+4. Document manual test steps for two synthetic/test Telegram accounts, BotFather settings, Railway deployment requirements and exact blockers. Separate supported-by-docs, local-tested and live-tested claims. If official terms restrict AI chat analysis, stop that path and propose a compliant manual CRM alternative.
+5. Report branch/commit, commands/results, unresolved issues and next mission proposal. Do not build all modules in this mission.
