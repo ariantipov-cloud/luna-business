@@ -3,6 +3,7 @@ import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from ".
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
@@ -485,6 +486,13 @@ export class MemoryTenantRepository implements TenantRepository {
         appointmentId, serviceTitle, ...(clientName === undefined ? {} : { clientName }),
         startAt, endAt, utcOffsetMinutes, status
       }));
+  }
+
+  async listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]> {
+    return [...this.state.appointments.values()]
+      .filter((appointment) => appointment.workspaceId === workspaceId && appointment.status === "confirmed")
+      .sort((left, right) => left.startAt.localeCompare(right.startAt) || left.appointmentId.localeCompare(right.appointmentId))
+      .map(({ startAt, endAt }) => ({ startAt, endAt }));
   }
 
   async confirmBookingRequest(

@@ -79,6 +79,8 @@ campaign history, owner feedback, workspace isolation, and deletion behavior.
 See [Mission 014](docs/MISSION-014.md) for explicit, one-request use of helpful
 saved campaigns as optional style examples. See [Mission 015](docs/MISSION-015.md)
 for owner-selected promotion discounts with deterministic price calculation.
+See [Mission 016](docs/MISSION-016.md) for optional owner-selected calendar
+periods in campaigns with client-free availability facts.
 
 Run the project checks with:
 

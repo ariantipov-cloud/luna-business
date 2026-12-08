@@ -11,6 +11,7 @@ import {
   parseMarketingCampaignInput,
   parseMarketingGenerationRequest
 } from "../src/marketing.ts";
+import { calculateOpenMarketingWindows } from "../src/marketing-availability.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import {
   buildSignedInitData,
@@ -44,6 +45,7 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     brandVoice: "",
     constraints: "",
     serviceIds: ["1"],
+    availabilityWindowIds: [],
     campaignExampleIds: []
   });
   assert.equal(parseMarketingGenerationRequest({
@@ -68,6 +70,27 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     audience: "Audience",
     serviceIds: ["1"]
   }), undefined);
+  const availabilityWindowId = `av-${"a".repeat(32)}`;
+  assert.deepEqual(parseMarketingGenerationRequest({
+    provider: "mock",
+    goal: "Promote a service",
+    audience: "Synthetic audience",
+    serviceIds: ["1"],
+    availabilityWindowIds: [availabilityWindowId]
+  })?.availabilityWindowIds, [availabilityWindowId]);
+  for (const availabilityWindowIds of [
+    ["unsafe-window-id"],
+    [availabilityWindowId, availabilityWindowId],
+    Array.from({ length: 4 }, (_, index) => `av-${index.toString(16).padStart(32, "0")}`)
+  ]) {
+    assert.equal(parseMarketingGenerationRequest({
+      provider: "mock",
+      goal: "Promote a service",
+      audience: "Synthetic audience",
+      serviceIds: ["1"],
+      availabilityWindowIds
+    }), undefined);
+  }
   assert.equal(parseMarketingGenerationRequest({
     provider: "xai",
     goal: "Goal",
@@ -92,6 +115,14 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     goal: "Goal",
     audience: "Audience",
     serviceIds: ["1"],
+    campaignExampleIds: ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  }), undefined);
+  assert.deepEqual(parseMarketingGenerationRequest({
+    provider: "openai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    approvedBriefHash: "a".repeat(64),
     campaignExampleIds: ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
   })?.campaignExampleIds, ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]);
   assert.equal(parseMarketingGenerationRequest({
@@ -154,6 +185,27 @@ test("marketing profile, campaign and feedback parsers accept bounded owner data
     }
   };
   assert.deepEqual(parseMarketingCampaignInput(promotionalCampaign), promotionalCampaign);
+  const availabilityCampaign = {
+    ...campaign,
+    brief: {
+      ...brief,
+      availabilityWindows: [{
+        startsAt: "2027-01-15T09:00:00.000Z",
+        endsAt: "2027-01-15T12:00:00.000Z"
+      }]
+    }
+  };
+  assert.deepEqual(parseMarketingCampaignInput(availabilityCampaign), availabilityCampaign);
+  assert.equal(parseMarketingCampaignInput({
+    ...availabilityCampaign,
+    brief: {
+      ...availabilityCampaign.brief,
+      availabilityWindows: [{
+        startsAt: "2027-01-15T12:00:00.000Z",
+        endsAt: "2027-01-15T09:00:00.000Z"
+      }]
+    }
+  }), undefined);
   assert.equal(parseMarketingCampaignInput({
     ...promotionalCampaign,
     brief: {
@@ -184,6 +236,47 @@ test("promotion price calculation rounds exact minor units and rejects invalid i
   assert.equal(calculateDiscountedPriceMinor(Number.MAX_SAFE_INTEGER + 1, 15), undefined);
 });
 
+test("marketing openings subtract confirmed time only and exclude client fields", () => {
+  const now = NOW_SECONDS * 1_000;
+  const instant = (offsetHours: number) => new Date(now + offsetHours * 60 * 60 * 1_000).toISOString();
+  const windowId = `av-${"b".repeat(32)}`;
+  const ownerWindow = { windowId, startsAt: instant(1), endsAt: instant(8) };
+  const appointment = {
+    appointmentId: `ap-${"c".repeat(32)}`,
+    serviceTitle: "Private service name",
+    clientName: "Synthetic Client Name",
+    startAt: instant(3),
+    endAt: instant(4),
+    utcOffsetMinutes: 0,
+    status: "confirmed" as const
+  };
+  const result = calculateOpenMarketingWindows(
+    [windowId],
+    [ownerWindow],
+    [appointment],
+    60,
+    now
+  );
+  assert.deepEqual(result, [
+    { startsAt: instant(1), endsAt: instant(3) },
+    { startsAt: instant(4), endsAt: instant(8) }
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /Synthetic Client Name|Private service name|appointmentId/);
+  const adjacentWindowId = `av-${"d".repeat(32)}`;
+  assert.deepEqual(calculateOpenMarketingWindows(
+    [windowId, adjacentWindowId],
+    [
+      { windowId, startsAt: instant(1), endsAt: instant(1.5) },
+      { windowId: adjacentWindowId, startsAt: instant(1.5), endsAt: instant(2) }
+    ],
+    [],
+    45,
+    now
+  ), [{ startsAt: instant(1), endsAt: instant(2) }]);
+  assert.equal(calculateOpenMarketingWindows([windowId], [], [], 60, now), undefined);
+  assert.equal(calculateOpenMarketingWindows([windowId], [ownerWindow], [], 60, now + 61 * 24 * 60 * 60 * 1_000), undefined);
+});
+
 test("mock marketing draft never calls a provider", async () => {
   let calls = 0;
   const generator = new MarketingCampaignGenerator({
@@ -196,9 +289,17 @@ test("mock marketing draft never calls a provider", async () => {
     }
   });
 
-  const draft = await generator.generate("mock", brief, [{ draft: "Synthetic style example" }]);
+  const draft = await generator.generate("mock", {
+    ...brief,
+    availabilityWindows: [{
+      startsAt: "2027-01-15T09:00:00.000Z",
+      endsAt: "2027-01-15T12:00:00.000Z"
+    }]
+  }, [{ draft: "Synthetic style example" }]);
   assert.match(draft, /Preview draft — no AI provider was called/);
   assert.match(draft, /Synthetic consultation/);
+  assert.match(draft, /Owner-selected calendar openings \(UTC; confirm again before booking\)/);
+  assert.match(draft, /2027-01-15T09:00:00\.000Z — 2027-01-15T12:00:00\.000Z/);
   assert.equal(calls, 0);
   assert.deepEqual(generator.status(), {
     liveRequestsEnabled: false,
@@ -313,8 +414,20 @@ test("marketing API requires the owner session and only sends that tenant's sele
     priceMinor: 2_500,
     currency: "USD"
   });
+  const openingStart = new Date((NOW_SECONDS + 60 * 60) * 1_000).toISOString();
+  const openingEnd = new Date((NOW_SECONDS + 3 * 60 * 60) * 1_000).toISOString();
+  const ownerWindow = await repository.createAvailabilityWindow(SYNTHETIC_TENANT_ID, {
+    startsAt: openingStart,
+    endsAt: openingEnd
+  });
+  const otherWindow = await repository.createAvailabilityWindow(otherWorkspaceId, {
+    startsAt: openingStart,
+    endsAt: openingEnd
+  });
   assert.ok(ownerService);
   assert.ok(otherService);
+  assert.ok(ownerWindow);
+  assert.ok(otherWindow);
   const generator = new MarketingCampaignGenerator({ liveRequestsEnabled: false });
   const server = createAppServer({
     webhookSecret: "synthetic-marketing-test-only",
@@ -387,7 +500,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
         goal: "Introduce a synthetic service",
         audience: "Synthetic independent professionals",
         discountPercent: 15,
-        serviceIds: [ownerService?.serviceId]
+        serviceIds: [ownerService.serviceId],
+        availabilityWindowIds: [ownerWindow.windowId]
       })
     });
     assert.equal(response.status, 200);
@@ -400,7 +514,9 @@ test("marketing API requires the owner session and only sends that tenant's sele
         brandVoice: string;
         constraints: string;
         services: Array<{ title: string; description: string; price: string; discountPercent?: number; discountedPrice?: string }>;
+        availabilityWindows?: Array<{ startsAt: string; endsAt: string }>;
       };
+      briefHash: string;
     };
     assert.equal(result.provider, "mock");
     assert.match(result.draft, /Synthetic consultation/);
@@ -416,7 +532,27 @@ test("marketing API requires the owner session and only sends that tenant's sele
       discountPercent: 15,
       discountedPrice: "$38.25"
     });
+    assert.deepEqual(result.brief.availabilityWindows, [{ startsAt: openingStart, endsAt: openingEnd }]);
+    assert.match(result.briefHash, /^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(result.brief), /windowId|appointmentId|clientName|Synthetic Client Name/);
     assert.match(result.draft, /Synthetic consultation: \$45\.00 → \$38\.25 \(15% off\)/);
+    assert.ok(result.draft.includes(`${openingStart} — ${openingEnd}`));
+
+    const staleConfirmation = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "openai",
+        goal: "Introduce a synthetic service",
+        audience: "Synthetic independent professionals",
+        discountPercent: 15,
+        serviceIds: [ownerService.serviceId],
+        availabilityWindowIds: [ownerWindow.windowId],
+        approvedBriefHash: "0".repeat(64)
+      })
+    });
+    assert.equal(staleConfirmation.status, 409);
+    assert.deepEqual(await staleConfirmation.json(), { error: "marketing_facts_changed" });
 
     const saveCampaign = await fetch(origin + "/api/owner/marketing/campaigns", {
       method: "POST",
@@ -469,6 +605,20 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(crossTenant.status, 400);
     assert.deepEqual(await crossTenant.json(), { error: "invalid_service_selection" });
 
+    const crossTenantWindow = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "mock",
+        goal: "Promote an opening",
+        audience: "Synthetic independent professionals",
+        serviceIds: [ownerService.serviceId],
+        availabilityWindowIds: [otherWindow.windowId]
+      })
+    });
+    assert.equal(crossTenantWindow.status, 400);
+    assert.deepEqual(await crossTenantWindow.json(), { error: "invalid_marketing_availability_selection" });
+
     const otherCampaign = await repository.createMarketingCampaign(otherWorkspaceId, {
       provider: "mock",
       brief,
@@ -489,7 +639,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(crossTenantDelete.status, 404);
     assert.equal((await repository.listMarketingCampaigns(otherWorkspaceId, { limit: 25, offset: 0 })).length, 1);
 
-    const paidDisabled = await fetch(`${origin}/api/owner/marketing/generate`, {
+    const unconfirmedLiveRequest = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({
@@ -499,8 +649,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
         serviceIds: [ownerService?.serviceId]
       })
     });
-    assert.equal(paidDisabled.status, 409);
-    assert.deepEqual(await paidDisabled.json(), { error: "live_generation_disabled" });
+    assert.equal(unconfirmedLiveRequest.status, 400);
+    assert.deepEqual(await unconfirmedLiveRequest.json(), { error: "invalid_marketing_request" });
 
     const providerBodies: Array<Record<string, unknown>> = [];
     const liveServer = createAppServer({
@@ -526,6 +676,20 @@ test("marketing API requires the owner session and only sends that tenant's sele
     if (liveAddress === null || typeof liveAddress === "string") throw new Error("Expected a live test listener");
     const liveOrigin = `http://127.0.0.1:${liveAddress.port}`;
     try {
+      const confirmationPreview = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "mock",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId]
+        })
+      });
+      assert.equal(confirmationPreview.status, 200);
+      const approvedBriefHash = (await confirmationPreview.json() as { briefHash: string }).briefHash;
+      assert.match(approvedBriefHash, /^[a-f0-9]{64}$/);
+
       const liveResponse = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
         method: "POST",
         headers: { cookie, "content-type": "application/json" },
@@ -534,6 +698,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
           goal: "Introduce a synthetic service",
           audience: "Synthetic independent professionals",
           serviceIds: [ownerService?.serviceId],
+          approvedBriefHash,
           campaignExampleIds: [savedCampaign.campaign.campaignId]
         })
       });
@@ -554,7 +719,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
           provider: "openai",
           goal: "Introduce a synthetic service",
           audience: "Synthetic independent professionals",
-          serviceIds: [ownerService?.serviceId]
+          serviceIds: [ownerService?.serviceId],
+          approvedBriefHash
         })
       });
       assert.equal(withoutExamples.status, 200);
@@ -569,6 +735,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
           goal: "Introduce a synthetic service",
           audience: "Synthetic independent professionals",
           serviceIds: [ownerService?.serviceId],
+          approvedBriefHash,
           campaignExampleIds: [otherCampaign.campaignId]
         })
       });
