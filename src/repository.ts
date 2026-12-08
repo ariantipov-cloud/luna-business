@@ -7,6 +7,14 @@ import type {
   AvailabilityWindowInput,
   AvailabilityWindowRecord
 } from "./appointments.ts";
+import type {
+  LedgerEntryInput,
+  LedgerEntryListOptions,
+  LedgerEntryPatch,
+  LedgerEntryRecord,
+  LedgerPeriod,
+  LedgerSummaryRecord
+} from "./ledger.ts";
 
 export type TelegramEventType =
   | "business_connection"
@@ -39,6 +47,14 @@ export interface AvailabilityRepository {
   listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]>;
   removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean>;
   listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]>;
+}
+
+export interface LedgerRepository {
+  createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined>;
+  listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]>;
+  updateLedgerEntry(workspaceId: string, entryId: string, patch: LedgerEntryPatch): Promise<LedgerEntryRecord | undefined>;
+  removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean>;
+  summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]>;
 }
 
 export interface TelegramOwnerBindingRepository {
@@ -79,6 +95,7 @@ export interface TenantRepositorySession extends
   ServiceCatalogRepository,
   BookingRequestRepository,
   AvailabilityRepository,
+  LedgerRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
   ProcessedUpdateRepository,

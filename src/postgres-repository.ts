@@ -8,6 +8,16 @@ import type {
   AvailabilityWindowInput,
   AvailabilityWindowRecord
 } from "./appointments.ts";
+import {
+  newLedgerEntryId,
+  validLedgerEntryId,
+  type LedgerEntryInput,
+  type LedgerEntryListOptions,
+  type LedgerEntryPatch,
+  type LedgerEntryRecord,
+  type LedgerPeriod,
+  type LedgerSummaryRecord
+} from "./ledger.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
@@ -56,6 +66,28 @@ function availabilityWindowId(): string {
 function appointmentId(): string {
   return `ap-${randomBytes(16).toString("hex")}`;
 }
+
+function ledgerEntryFromRow(row: {
+  entry_id: string;
+  amount_minor: number | string;
+  currency: string;
+  kind: "income" | "expense";
+  category: string;
+  description: string | null;
+  business_date: string;
+}): LedgerEntryRecord {
+  return {
+    entryId: row.entry_id,
+    amountMinor: Number(row.amount_minor),
+    currency: row.currency,
+    kind: row.kind,
+    category: row.category,
+    ...(row.description === null ? {} : { description: row.description }),
+    businessDate: row.business_date
+  };
+}
+
+const LEDGER_ENTRY_SELECT = `entry_id, amount_minor, currency, kind, category, description, business_date::text AS business_date`;
 
 function serviceFromRow(row: {
   service_id: string;
@@ -188,6 +220,117 @@ export class PostgresTenantRepository implements TenantRepository {
       [workspaceId]
     );
     return result.rows.map(serviceFromRow);
+  }
+
+  async createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined> {
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `INSERT INTO ledger_entries (entry_id, workspace_id, amount_minor, currency, kind, category, description, business_date)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8::date
+       WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $2)
+       RETURNING ${LEDGER_ENTRY_SELECT}`,
+      [newLedgerEntryId(), workspaceId, input.amountMinor, input.currency, input.kind, input.category,
+        input.description ?? null, input.businessDate]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : ledgerEntryFromRow(row);
+  }
+
+  async listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]> {
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `SELECT ${LEDGER_ENTRY_SELECT}
+       FROM ledger_entries
+       WHERE workspace_id = $1
+         AND ($2::date IS NULL OR business_date >= $2::date)
+         AND ($3::date IS NULL OR business_date <= $3::date)
+       ORDER BY business_date DESC, created_at DESC, entry_id DESC
+       LIMIT $4 OFFSET $5`,
+      [workspaceId, options.fromDate ?? null, options.toDate ?? null, options.limit, options.offset]
+    );
+    return result.rows.map(ledgerEntryFromRow);
+  }
+
+  async updateLedgerEntry(
+    workspaceId: string,
+    entryId: string,
+    patch: LedgerEntryPatch
+  ): Promise<LedgerEntryRecord | undefined> {
+    if (!validLedgerEntryId(entryId)) return undefined;
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `UPDATE ledger_entries
+       SET amount_minor = CASE WHEN $3::boolean THEN $4::integer ELSE amount_minor END,
+           currency = CASE WHEN $5::boolean THEN $6::text ELSE currency END,
+           kind = CASE WHEN $7::boolean THEN $8::text ELSE kind END,
+           category = CASE WHEN $9::boolean THEN $10::text ELSE category END,
+           description = CASE WHEN $11::boolean THEN $12::text ELSE description END,
+           business_date = CASE WHEN $13::boolean THEN $14::date ELSE business_date END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE workspace_id = $1 AND entry_id = $2
+       RETURNING ${LEDGER_ENTRY_SELECT}`,
+      [workspaceId, entryId,
+        Object.hasOwn(patch, "amountMinor"), patch.amountMinor ?? null,
+        Object.hasOwn(patch, "currency"), patch.currency ?? null,
+        Object.hasOwn(patch, "kind"), patch.kind ?? null,
+        Object.hasOwn(patch, "category"), patch.category ?? null,
+        Object.hasOwn(patch, "description"), patch.description ?? null,
+        Object.hasOwn(patch, "businessDate"), patch.businessDate ?? null]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : ledgerEntryFromRow(row);
+  }
+
+  async removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean> {
+    if (!validLedgerEntryId(entryId)) return false;
+    const result = await this.queryable.query<{ entry_id: string }>(
+      "DELETE FROM ledger_entries WHERE workspace_id = $1 AND entry_id = $2 RETURNING entry_id",
+      [workspaceId, entryId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]> {
+    const result = await this.queryable.query<{
+      currency: string;
+      kind: "income" | "expense";
+      entry_count: string;
+      amount_minor: string;
+    }>(
+      `SELECT currency, kind, COUNT(*)::text AS entry_count, SUM(amount_minor::numeric)::text AS amount_minor
+       FROM ledger_entries
+       WHERE workspace_id = $1 AND business_date >= $2::date AND business_date <= $3::date
+       GROUP BY currency, kind
+       ORDER BY currency, kind`,
+      [workspaceId, period.fromDate, period.toDate]
+    );
+    return result.rows.map((row) => ({
+      currency: row.currency,
+      kind: row.kind,
+      entryCount: Number(row.entry_count),
+      amountMinor: row.amount_minor
+    }));
   }
 
   async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {

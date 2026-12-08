@@ -115,7 +115,7 @@ test("owner availability and appointments enforce containment, boundaries, isola
   try {
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0001_tenant_persistence", "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests",
-      "0005_appointments", "0006_confirmed_revocation"
+      "0005_appointments", "0006_confirmed_revocation", "0007_manual_ledger"
     ]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(WORKSPACE_A, SLUG_A), true);
@@ -247,6 +247,7 @@ test("owner availability and appointments enforce containment, boundaries, isola
         windows: unknown[]
       }).windows.length, 0);
 
+      assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
       assert.equal((await pool.query<{ count: string }>(

@@ -6,10 +6,11 @@ Personal AI business office for independent professionals.
 This repository contains a synthetic-only Telegram foundation with optional
 tenant-scoped PostgreSQL persistence, an authenticated Mini App owner session
 flow, an owner-managed service catalog, consent-based pending booking requests,
-an owner-managed availability flow with atomic appointment confirmation, and a
-mobile-first owner dashboard served by the local Node server. It does not store
-business message text, send messages, call AI APIs, or connect to Telegram
-during tests.
+an owner-managed availability flow with atomic appointment confirmation, a
+manual tenant-scoped income and expense ledger, and a mobile-first owner
+dashboard served by the local Node server. Ledger entries are manual records,
+not payment processing. The repository does not store business message text,
+send messages, call AI APIs, or connect to Telegram during tests.
 
 Requirements: Node.js 22.18 or newer and pnpm 11.25.0.
 
@@ -70,6 +71,8 @@ limitations.
 See [Mission 004](docs/MISSION-004.md) for client-submitted request consent and
 revocation. See [Mission 005](docs/MISSION-005.md) for availability routes,
 appointment state transitions, conflict handling, and its concurrency limits.
+See [Mission 008](docs/MISSION-008.md) for the manual ledger schema, owner API,
+validation rules, currency-separated summaries, and rollback behavior.
 
 Run the project checks with:
 

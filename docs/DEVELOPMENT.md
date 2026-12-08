@@ -1,11 +1,11 @@
 # Development plan v0.2
 Status: the local tenant-scoped PostgreSQL foundation, authenticated owner
-sessions, services, booking requests, and appointment confirmation are
-implemented and tested with PGlite. A live PostgreSQL service, Telegram account
-and deployment have not been tested.
+sessions, services, booking requests, appointment confirmation, and manual
+income and expense ledger are implemented and tested with PGlite. A live
+PostgreSQL service, Telegram account and deployment have not been tested.
 Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI. Modular monolith initially.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
-1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Live Telegram and external PostgreSQL verification remain open.
+1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days.
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
@@ -26,6 +26,7 @@ For owner-managed availability and appointment confirmation, see
 For the consent version migration, concurrent revocation/confirmation behavior,
 local verification, and rollback notes, see
 [Mission 006](MISSION-006.md).
+For the manual income and expense ledger, see [Mission 008](MISSION-008.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace

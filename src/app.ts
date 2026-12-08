@@ -17,6 +17,13 @@ import {
   validBookingRequestId
 } from "./booking-requests.ts";
 import { parseServiceInput, parseServicePatch } from "./catalog.ts";
+import {
+  parseLedgerEntryInput,
+  parseLedgerEntryListQuery,
+  parseLedgerEntryPatch,
+  parseLedgerSummaryPeriod,
+  validLedgerEntryId
+} from "./ledger.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
@@ -353,6 +360,179 @@ export function createAppServer(options: AppOptions): Server {
           error: statusCode === 413 ? "payload_too_large"
             : statusCode === 503 ? "booking_request_unavailable" : "invalid_request"
         });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/ledger-entries") {
+      if (hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const query = parseLedgerEntryListQuery(requestUrl.searchParams);
+      if (query === undefined) {
+        sendJson(response, 400, { error: "invalid_ledger_query" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const result = await repository.listLedgerEntries(access.session.workspaceId, query);
+        const hasMore = result.length > query.pageSize;
+        sendJson(response, 200, {
+          entries: hasMore ? result.slice(0, query.pageSize) : result,
+          page: query.page,
+          pageSize: query.pageSize,
+          hasMore
+        });
+      } catch {
+        sendJson(response, 503, { error: "ledger_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/ledger-summary") {
+      if (hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const period = parseLedgerSummaryPeriod(requestUrl.searchParams);
+      if (period === undefined) {
+        sendJson(response, 400, { error: "invalid_ledger_period" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        sendJson(response, 200, {
+          fromDate: period.fromDate,
+          toDate: period.toDate,
+          summaries: await repository.summarizeLedgerEntries(access.session.workspaceId, period)
+        });
+      } catch {
+        sendJson(response, 503, { error: "ledger_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/ledger-entries") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseLedgerEntryInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_ledger_entry" });
+          return;
+        }
+        const entry = await repository.createLedgerEntry(access.session.workspaceId, input);
+        if (entry === undefined) {
+          sendJson(response, 503, { error: "ledger_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { entry });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "ledger_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const ownerLedgerEntryPatchMatch = request.method === "PATCH"
+      ? /^\/api\/owner\/ledger-entries\/([^/]+)$/.exec(pathname)
+      : null;
+    if (ownerLedgerEntryPatchMatch !== null) {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const entryId = ownerLedgerEntryPatchMatch[1] ?? "";
+      if (!validLedgerEntryId(entryId)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_ledger_entry_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const patch = parseLedgerEntryPatch(await readJson(request));
+        if (patch === undefined) {
+          sendJson(response, 400, { error: "invalid_ledger_entry" });
+          return;
+        }
+        const entry = await repository.updateLedgerEntry(access.session.workspaceId, entryId, patch);
+        if (entry === undefined) {
+          sendJson(response, 404, { error: "ledger_entry_not_found" });
+          return;
+        }
+        sendJson(response, 200, { entry });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "ledger_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const ownerLedgerEntryDeleteMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/ledger-entries\/([^/]+)$/.exec(pathname)
+      : null;
+    if (ownerLedgerEntryDeleteMatch !== null) {
+      if (requestUrl.search.length > 0 || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const entryId = ownerLedgerEntryDeleteMatch[1] ?? "";
+      if (!validLedgerEntryId(entryId)) {
+        sendJson(response, 400, { error: "invalid_ledger_entry_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const removed = await repository.removeLedgerEntry(access.session.workspaceId, entryId);
+        if (!removed) {
+          sendJson(response, 404, { error: "ledger_entry_not_found" });
+          return;
+        }
+        sendJson(response, 200, { removed: true });
+      } catch {
+        sendJson(response, 503, { error: "ledger_unavailable" });
       }
       return;
     }

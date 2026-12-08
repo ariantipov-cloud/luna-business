@@ -8,6 +8,15 @@ import type {
   AvailabilityWindowRecord
 } from "./appointments.ts";
 import { BOOKING_CONSENT_NOTICE, type BookingRequestInput, type BookingRequestOwnerRecord } from "./booking-requests.ts";
+import {
+  newLedgerEntryId,
+  type LedgerEntryInput,
+  type LedgerEntryListOptions,
+  type LedgerEntryPatch,
+  type LedgerEntryRecord,
+  type LedgerPeriod,
+  type LedgerSummaryRecord
+} from "./ledger.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
@@ -43,6 +52,11 @@ interface StoredAppointment extends AppointmentCalendarRecord {
   cancelledAt: string | null;
 }
 
+interface StoredLedgerEntry extends LedgerEntryRecord {
+  workspaceId: string;
+  createdAt: string;
+}
+
 interface ConnectionRecord {
   telegramUserId: string;
   workspaceId: string;
@@ -62,6 +76,7 @@ interface MemoryState {
   bookingRequests: Map<string, StoredBookingRequest>;
   availabilityWindows: Map<string, AvailabilityWindowRecord & { workspaceId: string }>;
   appointments: Map<string, StoredAppointment>;
+  ledgerEntries: Map<string, StoredLedgerEntry>;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -73,6 +88,18 @@ function serviceRecord(service: ServiceRecord & { workspaceId: string }): Servic
     priceMinor: service.priceMinor,
     currency: service.currency,
     isActive: service.isActive
+  };
+}
+
+function publicLedgerEntry(entry: StoredLedgerEntry): LedgerEntryRecord {
+  return {
+    entryId: entry.entryId,
+    amountMinor: entry.amountMinor,
+    currency: entry.currency,
+    kind: entry.kind,
+    category: entry.category,
+    ...(entry.description === undefined ? {} : { description: entry.description }),
+    businessDate: entry.businessDate
   };
 }
 
@@ -89,7 +116,8 @@ function emptyState(): MemoryState {
     ownerSessions: new Map(),
     bookingRequests: new Map(),
     availabilityWindows: new Map(),
-    appointments: new Map()
+    appointments: new Map(),
+    ledgerEntries: new Map()
   };
 }
 
@@ -106,7 +134,8 @@ function cloneState(state: MemoryState): MemoryState {
     ownerSessions: new Map([...state.ownerSessions].map(([id, record]) => [id, { ...record }])),
     bookingRequests: new Map([...state.bookingRequests].map(([id, record]) => [id, { ...record }])),
     availabilityWindows: new Map([...state.availabilityWindows].map(([id, record]) => [id, { ...record }])),
-    appointments: new Map([...state.appointments].map(([id, record]) => [id, { ...record }]))
+    appointments: new Map([...state.appointments].map(([id, record]) => [id, { ...record }])),
+    ledgerEntries: new Map([...state.ledgerEntries].map(([id, record]) => [id, { ...record }]))
   };
 }
 
@@ -130,6 +159,61 @@ export class MemoryTenantRepository implements TenantRepository {
 
   async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {
     return this.state.publicSlugByWorkspace.get(workspaceId);
+  }
+
+  async createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const entry: StoredLedgerEntry = { entryId: newLedgerEntryId(), ...input, workspaceId, createdAt: new Date().toISOString() };
+    this.state.ledgerEntries.set(entry.entryId, entry);
+    return publicLedgerEntry(entry);
+  }
+
+  async listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]> {
+    return [...this.state.ledgerEntries.values()]
+      .filter((entry) => entry.workspaceId === workspaceId &&
+        (options.fromDate === undefined || entry.businessDate >= options.fromDate) &&
+        (options.toDate === undefined || entry.businessDate <= options.toDate))
+      .sort((left, right) => right.businessDate.localeCompare(left.businessDate) ||
+        right.createdAt.localeCompare(left.createdAt) || right.entryId.localeCompare(left.entryId))
+      .slice(options.offset, options.offset + options.limit)
+      .map(publicLedgerEntry);
+  }
+
+  async updateLedgerEntry(
+    workspaceId: string,
+    entryId: string,
+    patch: LedgerEntryPatch
+  ): Promise<LedgerEntryRecord | undefined> {
+    const entry = this.state.ledgerEntries.get(entryId);
+    if (entry === undefined || entry.workspaceId !== workspaceId) return undefined;
+    const { description, ...fields } = patch;
+    Object.assign(entry, fields);
+    if (Object.hasOwn(patch, "description")) {
+      if (description === null) delete entry.description;
+      else if (description !== undefined) entry.description = description;
+    }
+    return publicLedgerEntry(entry);
+  }
+
+  async removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean> {
+    const entry = this.state.ledgerEntries.get(entryId);
+    if (entry === undefined || entry.workspaceId !== workspaceId) return false;
+    return this.state.ledgerEntries.delete(entryId);
+  }
+
+  async summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]> {
+    const summary = new Map<string, { currency: string; kind: "income" | "expense"; entryCount: number; amountMinor: bigint }>();
+    for (const entry of this.state.ledgerEntries.values()) {
+      if (entry.workspaceId !== workspaceId || entry.businessDate < period.fromDate || entry.businessDate > period.toDate) continue;
+      const key = `${entry.currency}:${entry.kind}`;
+      const current = summary.get(key) ?? { currency: entry.currency, kind: entry.kind, entryCount: 0, amountMinor: 0n };
+      current.entryCount += 1;
+      current.amountMinor += BigInt(entry.amountMinor);
+      summary.set(key, current);
+    }
+    return [...summary.values()]
+      .sort((left, right) => left.currency.localeCompare(right.currency) || left.kind.localeCompare(right.kind))
+      .map((row) => ({ ...row, amountMinor: row.amountMinor.toString() }));
   }
 
   async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {
