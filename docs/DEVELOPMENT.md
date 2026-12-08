@@ -27,6 +27,7 @@ For the consent version migration, concurrent revocation/confirmation behavior,
 local verification, and rollback notes, see
 [Mission 006](MISSION-006.md).
 For the manual income and expense ledger, see [Mission 008](MISSION-008.md).
+For the responsive owner dashboard ledger interface, see [Mission 009](MISSION-009.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace

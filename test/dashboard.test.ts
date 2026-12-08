@@ -47,8 +47,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.equal(html.headers.get("referrer-policy"), "no-referrer");
     const htmlText = await html.text();
     assert.match(htmlText, /https:\/\/telegram\.org\/js\/telegram-web-app\.js\?65/);
-    assert.match(htmlText, /src="\/owner-dashboard\.js"/);
+    assert.match(htmlText, /type="module" src="\/owner-dashboard\.js"/);
     assert.match(htmlText, /href="\/owner-dashboard\.css"/);
+    assert.match(htmlText, /id="finance-title">Manual ledger/);
+    assert.match(htmlText, /do not mean a payment was processed/);
     assert.doesNotMatch(htmlText, /<script(?:\s[^>]*?)?>\s*[^<]/i);
     assert.doesNotMatch(htmlText, /\son[a-z]+\s*=/i);
 
@@ -60,6 +62,15 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
     assert.doesNotMatch(scriptText, /\.innerHTML\b/);
     assert.match(scriptText, /credentials:\s*"same-origin"/);
+
+    const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
+    assert.equal(ledgerScript.status, 200);
+    assert.match(ledgerScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(ledgerScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const ledgerScriptText = await ledgerScript.text();
+    assert.doesNotMatch(ledgerScriptText, /\b(?:localStorage|sessionStorage)\b/);
+    assert.doesNotMatch(ledgerScriptText, /\.innerHTML\b/);
+    assert.match(ledgerScriptText, /element\.textContent = String\(value\)/);
 
     const stylesheet = await fetch(`${origin}/owner-dashboard.css`);
     assert.equal(stylesheet.status, 200);

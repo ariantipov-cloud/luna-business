@@ -60,7 +60,8 @@ checks schema application and rollback/reapply, PostgreSQL integer and
 positive-value constraints, parser limits, CRUD and tenant isolation,
 authenticated API access, pagination, and summary grouping. PGlite is an
 embedded PostgreSQL WASM engine; this is not verification against an external
-PostgreSQL service. The owner dashboard has not been wired to this API; that is
-the next mission. No Telegram behavior changed, so no Telegram research or
-live test was needed. No customer data, payment provider, paid API, Railway
-resource, deployment, merge, or push was used.
+PostgreSQL service. The owner dashboard ledger interface is documented in
+[Mission 009](MISSION-009.md). No Telegram behavior changed, so no Telegram
+research or live test was needed for this API mission. No customer data,
+payment provider, paid API, Railway resource, deployment, merge, or push was
+used.

@@ -7,7 +7,7 @@
     <title>Luna Business — Owner dashboard</title>
     <link rel="stylesheet" href="/owner-dashboard.css">
     <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
-    <script src="/owner-dashboard.js" defer></script>
+    <script type="module" src="/owner-dashboard.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -94,6 +94,59 @@
                 <button class="button button-primary" type="submit">Add window</button>
               </form>
             </details>
+          </section>
+
+          <section class="panel finance-panel" aria-labelledby="finance-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">OWNER-RECORDED FINANCES</p>
+                <h2 id="finance-title">Manual ledger</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">¤</span>
+            </div>
+            <p class="field-hint">These are manual income and expense records. They do not mean a payment was processed.</p>
+
+            <form id="ledger-period-form" class="form-stack ledger-period-form" aria-label="Ledger date period">
+              <div class="field-row">
+                <label for="ledger-from">From<input id="ledger-from" name="from" type="date" required></label>
+                <label for="ledger-to">Through<input id="ledger-to" name="to" type="date" required></label>
+              </div>
+              <button class="button button-quiet" type="submit">Show this period</button>
+            </form>
+
+            <section class="ledger-summaries" aria-labelledby="ledger-summary-title">
+              <h3 id="ledger-summary-title" class="subsection-title">Period totals</h3>
+              <div id="ledger-summary-list" class="stack-list" aria-live="polite">
+                <p class="muted">Loading ledger totals…</p>
+              </div>
+            </section>
+
+            <details class="form-disclosure" open>
+              <summary id="ledger-form-summary">Add a manual entry</summary>
+              <form id="ledger-entry-form" class="form-stack">
+                <input name="entryId" type="hidden" value="">
+                <label>Amount<input name="amountText" type="text" inputmode="decimal" maxlength="32" placeholder="0.00" required autocomplete="off" aria-describedby="ledger-amount-hint"></label>
+                <p id="ledger-amount-hint" class="field-hint">Enter a positive decimal amount using a period or comma. The selected currency controls allowed decimal places.</p>
+                <div class="field-row">
+                  <label>Currency code<input name="currency" type="text" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" value="USD" required autocapitalize="characters" autocomplete="off"></label>
+                  <label>Kind<select name="kind" required><option value="income">Income</option><option value="expense">Expense</option></select></label>
+                </div>
+                <label>Category<input name="category" type="text" maxlength="80" required autocomplete="off"></label>
+                <label>Description <span class="muted">(optional)</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
+                <label>Business date<input name="businessDate" type="date" required></label>
+                <div class="card-actions">
+                  <button class="button button-primary" type="submit">Save manual entry</button>
+                  <button id="ledger-cancel-edit" class="button button-quiet" type="button" hidden>Cancel edit</button>
+                </div>
+              </form>
+            </details>
+
+            <section class="ledger-entries" aria-labelledby="ledger-entries-title">
+              <h3 id="ledger-entries-title" class="subsection-title">Entries</h3>
+              <div id="ledger-entry-list" class="stack-list" aria-live="polite">
+                <p class="muted">Loading ledger entries…</p>
+              </div>
+            </section>
           </section>
 
           <section class="panel calendar-panel" aria-labelledby="calendar-title">

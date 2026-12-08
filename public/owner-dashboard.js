@@ -1,4 +1,10 @@
-"use strict";
+import {
+  createLedgerActions,
+  createLedgerEntryCard,
+  formatMinorCurrency,
+  isBoundedLedgerPeriod,
+  minorUnitsToDecimalText
+} from "./ledger-dashboard.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -11,6 +17,12 @@ const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
+const ledgerPeriodForm = document.getElementById("ledger-period-form");
+const ledgerEntryForm = document.getElementById("ledger-entry-form");
+const ledgerSummaryList = document.getElementById("ledger-summary-list");
+const ledgerEntryList = document.getElementById("ledger-entry-list");
+const ledgerFormSummary = document.getElementById("ledger-form-summary");
+const ledgerCancelEditButton = document.getElementById("ledger-cancel-edit");
 
 let authenticated = false;
 let sessionExpired = false;
@@ -598,8 +610,144 @@ async function cancelAppointment(appointment, card, status) {
   }
 }
 
+function localIsoDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function initializeLedgerDates() {
+  const today = new Date();
+  const firstDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
+  ledgerPeriodForm.elements.namedItem("from").value = firstDay;
+  ledgerPeriodForm.elements.namedItem("to").value = localIsoDate(today);
+  ledgerEntryForm.elements.namedItem("businessDate").value = localIsoDate(today);
+}
+
+function renderLedger(state) {
+  ledgerSummaryList.replaceChildren();
+  if (state.summaries.length === 0) {
+    ledgerSummaryList.append(emptyState("No manual income or expense records for this period."));
+  } else {
+    for (const summary of state.summaries) {
+      const item = document.createElement("article");
+      item.className = "ledger-summary-card";
+      const kind = summary.kind === "income" ? "Income" : "Expense";
+      item.append(textElement("h4", `${kind} · ${summary.currency}`, "ledger-summary-label"));
+      item.append(textElement("p", formatMinorCurrency(summary.amountMinor, summary.currency), "ledger-summary-amount"));
+      item.append(textElement("p", `${summary.entryCount} manual ${summary.entryCount === 1 ? "entry" : "entries"}`, "ledger-summary-count"));
+      ledgerSummaryList.append(item);
+    }
+  }
+
+  ledgerEntryList.replaceChildren();
+  if (state.entries.length === 0) {
+    ledgerEntryList.append(emptyState("No manual entries for this period."));
+  } else {
+    for (const entry of state.entries) {
+      ledgerEntryList.append(createLedgerEntryCard(document, entry, {
+        onEdit: beginLedgerEdit,
+        onDelete: (selectedEntry) => { void deleteLedgerEntry(selectedEntry); }
+      }));
+    }
+  }
+  if (state.hasMore) {
+    ledgerEntryList.append(makeButton("Load more entries", "button button-quiet", () => { void loadLedger(true); }));
+  }
+}
+
+const ledgerActions = createLedgerActions({
+  requestJson,
+  api,
+  confirm: (message) => window.confirm(message),
+  onState: renderLedger,
+  onError: showApiFailure,
+  onInputError: (message) => setNotice(message, "error")
+});
+
+async function loadLedger(append = false) {
+  const from = formValue(ledgerPeriodForm, "from");
+  const to = formValue(ledgerPeriodForm, "to");
+  if (!isBoundedLedgerPeriod(from, to)) {
+    setNotice("Choose a real date range of no more than 366 calendar dates.", "error");
+    return false;
+  }
+  return ledgerActions.load(from, to, { append });
+}
+
+function beginLedgerEdit(entry) {
+  if (ledgerEntryForm.dataset.dirty === "true" &&
+      !window.confirm("Discard the unsaved ledger form values and edit this entry?")) return;
+  clearDirty(ledgerEntryForm);
+  try {
+    ledgerEntryForm.elements.namedItem("entryId").value = entry.entryId;
+    ledgerEntryForm.elements.namedItem("amountText").value = minorUnitsToDecimalText(entry.amountMinor, entry.currency);
+    ledgerEntryForm.elements.namedItem("currency").value = entry.currency;
+    ledgerEntryForm.elements.namedItem("kind").value = entry.kind;
+    ledgerEntryForm.elements.namedItem("category").value = entry.category;
+    ledgerEntryForm.elements.namedItem("description").value = entry.description ?? "";
+    ledgerEntryForm.elements.namedItem("businessDate").value = entry.businessDate;
+    ledgerFormSummary.textContent = "Edit a manual entry";
+    ledgerEntryForm.querySelector("button[type='submit']").textContent = "Save changes";
+    ledgerCancelEditButton.hidden = false;
+    ledgerEntryForm.closest("details").open = true;
+    markDirty(ledgerEntryForm);
+    ledgerEntryForm.elements.namedItem("amountText").focus();
+  } catch {
+    setNotice("This ledger entry could not be opened for editing.", "error");
+  }
+}
+
+function clearLedgerEntryForm() {
+  ledgerEntryForm.reset();
+  ledgerEntryForm.elements.namedItem("entryId").value = "";
+  ledgerEntryForm.elements.namedItem("businessDate").value = localIsoDate();
+  ledgerFormSummary.textContent = "Add a manual entry";
+  ledgerEntryForm.querySelector("button[type='submit']").textContent = "Save manual entry";
+  ledgerCancelEditButton.hidden = true;
+}
+
+function cancelLedgerEdit() {
+  if (ledgerEntryForm.elements.namedItem("entryId").value &&
+      !window.confirm("Discard the current ledger entry changes?")) return;
+  clearDirty(ledgerEntryForm);
+  clearLedgerEntryForm();
+}
+
+async function saveLedgerEntry(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = ledgerEntryForm;
+  const input = {
+    entryId: formValue(form, "entryId"),
+    amountText: formValue(form, "amountText"),
+    currency: formValue(form, "currency"),
+    kind: formValue(form, "kind"),
+    category: formValue(form, "category"),
+    description: formValue(form, "description"),
+    businessDate: formValue(form, "businessDate")
+  };
+  setBusy(form, true);
+  try {
+    const saved = await ledgerActions.save(input);
+    if (!saved) return;
+    clearDirty(form);
+    clearLedgerEntryForm();
+    setNotice(input.entryId ? "Manual ledger entry updated." : "Manual ledger entry saved.", "success");
+    await loadLedger();
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function deleteLedgerEntry(entry) {
+  if (!requireActiveSession()) return;
+  const removed = await ledgerActions.remove(entry);
+  if (!removed) return;
+  setNotice("Manual ledger entry deleted.", "success");
+  await loadLedger();
+}
+
 async function loadDashboard() {
-  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments()]);
+  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger()]);
 }
 
 async function createService(event) {
@@ -669,6 +817,8 @@ async function logout() {
     await api("/api/mini-app/logout", { method: "POST" });
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
+    clearDirty(ledgerEntryForm);
+    clearLedgerEntryForm();
     authenticated = false;
     sessionExpired = false;
     clearNotice();
@@ -679,11 +829,19 @@ async function logout() {
 }
 
 async function initialize() {
+  initializeLedgerDates();
   initializeOffsetSelects();
   watchForm(serviceCreateForm);
   watchForm(availabilityForm);
+  watchForm(ledgerEntryForm);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
+  ledgerPeriodForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void loadLedger();
+  });
+  ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
+  ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {
     if (!hasDirtyForms()) return;

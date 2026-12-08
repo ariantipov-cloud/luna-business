@@ -132,6 +132,17 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .field-hint { margin: -3px 0 0; color: var(--ink-soft); font-size: .77rem; line-height: 1.5; }
 .offset-select { font-variant-numeric: tabular-nums; }
+.subsection-title { margin: 17px 0 10px; color: var(--green-deep); font-size: .9rem; font-weight: 750; }
+.ledger-summaries, .ledger-entries { margin-top: 18px; }
+.ledger-summaries .stack-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ledger-summary-card { min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 13px; background: #fff; }
+.ledger-summary-label { overflow-wrap: anywhere; margin: 0 0 7px; font-size: .8rem; font-weight: 750; }
+.ledger-summary-amount { overflow-wrap: anywhere; margin: 0 0 4px; color: var(--green-deep); font-size: 1.02rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ledger-summary-count { margin: 0; color: var(--ink-soft); font-size: .75rem; }
+.ledger-amount { color: var(--ink) !important; font-size: 1rem !important; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ledger-date { font-size: .8rem !important; font-variant-numeric: tabular-nums; }
+.ledger-period-form { margin-top: 15px; }
+.ledger-entry [aria-label] { white-space: normal; }
 .checkbox-label { grid-template-columns: auto 1fr; align-items: center; }
 .checkbox-label input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
 .load-error { display: grid; justify-items: start; gap: 7px; padding: 13px; border: 1px solid #efd1cb; border-radius: 12px; color: #7b2e28; background: var(--red-pale); }
@@ -163,6 +174,7 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 
 @media (max-width: 390px) {
   .field-row { grid-template-columns: 1fr; }
+  .ledger-summaries .stack-list { grid-template-columns: 1fr; }
   .panel { padding: 16px; }
   .topbar { padding-right: 13px; padding-left: 13px; }
 }
