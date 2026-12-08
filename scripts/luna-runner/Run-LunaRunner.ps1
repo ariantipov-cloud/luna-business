@@ -120,7 +120,7 @@ function Add-MissionToBuildPullRequest {
     $buildPr = Get-BuildPullRequest
     $body = Invoke-Gh -GhArgs @('pr', 'view', "$($buildPr.number)", '--repo', $RepositoryFullName, '--json', 'body', '--jq', '.body')
     if ($body -notmatch '(?m)^## Missions\s*$') { $body += "`n`n## Missions`n" }
-    if ($body -notmatch "(?im)^Closes #$Number\s*$") { $body += "`nCloses #$Number" }
+    if ($body -notmatch "(?im)^(?:- )?Closes #$Number\s*$") { $body += "`n- Closes #$Number" }
 
     $bodyPath = Join-Path $ResultsRoot "build-pr-$($buildPr.number)-body.md"
     [IO.File]::WriteAllText($bodyPath, $body.Trim() + "`n", [Text.UTF8Encoding]::new($false))
@@ -168,6 +168,18 @@ function Find-SecretSignals {
 }
 
 function Get-ReadyIssue {
+    $blockedJson = Invoke-Gh -GhArgs @(
+        'issue', 'list', '--repo', $RepositoryFullName, '--state', 'open',
+        '--limit', '100', '--label', 'codex:blocked', '--json', 'number,title,author'
+    )
+    $blockedIssues = @()
+    if (-not [string]::IsNullOrWhiteSpace($blockedJson)) { $blockedIssues = @($blockedJson | ConvertFrom-Json) }
+    $blockingIssue = @($blockedIssues | Where-Object { $_.author.login -eq $Owner } | Sort-Object number | Select-Object -First 1)
+    if ($blockingIssue.Count -gt 0) {
+        Write-Warning "Queue paused until blocked mission #$($blockingIssue[0].number) is reviewed."
+        return $null
+    }
+
     $json = Invoke-Gh -GhArgs @(
         'issue', 'list', '--repo', $RepositoryFullName, '--state', 'open',
         '--limit', '100', '--label', 'codex:ready',
