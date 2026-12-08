@@ -1,0 +1,888 @@
+import {
+  createLedgerActions,
+  createLedgerEntryCard,
+  formatMinorCurrency,
+  isBoundedLedgerPeriod,
+  minorUnitsToDecimalText
+} from "./ledger-dashboard.js";
+
+const launchPanel = document.getElementById("launch-panel");
+const launchMessage = document.getElementById("launch-message");
+const dashboard = document.getElementById("dashboard");
+const notice = document.getElementById("notice");
+const logoutButton = document.getElementById("logout-button");
+const serviceList = document.getElementById("service-list");
+const requestList = document.getElementById("request-list");
+const availabilityList = document.getElementById("availability-list");
+const appointmentList = document.getElementById("appointment-list");
+const serviceCreateForm = document.getElementById("service-create-form");
+const availabilityForm = document.getElementById("availability-form");
+const ledgerPeriodForm = document.getElementById("ledger-period-form");
+const ledgerEntryForm = document.getElementById("ledger-entry-form");
+const ledgerSummaryList = document.getElementById("ledger-summary-list");
+const ledgerEntryList = document.getElementById("ledger-entry-list");
+const ledgerFormSummary = document.getElementById("ledger-form-summary");
+const ledgerCancelEditButton = document.getElementById("ledger-cancel-edit");
+
+let authenticated = false;
+let sessionExpired = false;
+let services = [];
+let requests = [];
+let availabilityWindows = [];
+let appointments = [];
+const dirtyForms = new Set();
+
+class ApiError extends Error {
+  constructor(status) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+function setNotice(message, kind = "info") {
+  notice.textContent = message;
+  notice.dataset.kind = kind;
+  notice.hidden = false;
+}
+
+function clearNotice() {
+  notice.textContent = "";
+  notice.hidden = true;
+}
+
+function showLaunch(message) {
+  launchMessage.textContent = message;
+  launchPanel.hidden = false;
+  dashboard.hidden = true;
+  logoutButton.hidden = true;
+}
+
+function showDashboard() {
+  launchPanel.hidden = true;
+  dashboard.hidden = false;
+  logoutButton.hidden = false;
+}
+
+function markSessionExpired() {
+  if (!authenticated || sessionExpired) return;
+  sessionExpired = true;
+  setNotice("Your owner session has expired. Reopen this page from your Telegram Mini App. Current form entries are still on this page.", "error");
+}
+
+function requireActiveSession() {
+  if (authenticated && !sessionExpired) return true;
+  const message = sessionExpired
+    ? "Your owner session has expired. Reopen this page from your Telegram Mini App. Current form entries are still on this page; no changes were sent."
+    : "Open this dashboard from your Telegram Mini App before making changes.";
+  setNotice(message, "error");
+  return false;
+}
+
+async function api(path, options = {}) {
+  const target = new URL(path, window.location.href);
+  if (target.origin !== window.location.origin || !target.pathname.startsWith("/api/")) {
+    throw new Error("Only same-origin API requests are allowed.");
+  }
+
+  const headers = new Headers(options.headers || {});
+  if (options.body !== undefined) headers.set("content-type", "application/json");
+  const response = await fetch(`${target.pathname}${target.search}`, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store"
+  });
+  if (response.status === 401) markSessionExpired();
+  if (!response.ok) throw new ApiError(response.status);
+  return response;
+}
+
+async function requestJson(path, options) {
+  const response = await api(path, options);
+  return response.json();
+}
+
+function showApiFailure(action, error) {
+  if (error instanceof ApiError && error.status === 401) {
+    markSessionExpired();
+    return;
+  }
+  const detail = error instanceof ApiError ? ` (HTTP ${error.status})` : "";
+  setNotice(`${action} failed${detail}. Your current form entries are still on this page. Try again when the service is available.`, "error");
+}
+
+function markDirty(form) {
+  if (!(form instanceof HTMLFormElement)) return;
+  form.dataset.dirty = "true";
+  dirtyForms.add(form);
+}
+
+function clearDirty(form) {
+  if (!(form instanceof HTMLFormElement)) return;
+  delete form.dataset.dirty;
+  dirtyForms.delete(form);
+}
+
+function hasDirtyForms() {
+  for (const form of dirtyForms) {
+    if (form.isConnected && form.dataset.dirty === "true") return true;
+    dirtyForms.delete(form);
+  }
+  return false;
+}
+
+function watchForm(form) {
+  form.addEventListener("input", () => markDirty(form));
+  form.addEventListener("change", () => markDirty(form));
+}
+
+function setBusy(form, busy) {
+  const submit = form.querySelector("button[type='submit']");
+  if (submit instanceof HTMLButtonElement) submit.disabled = busy;
+}
+
+function formValue(form, name) {
+  const value = new FormData(form).get(name);
+  return typeof value === "string" ? value : "";
+}
+
+function textElement(tagName, value, className = "") {
+  const element = document.createElement(tagName);
+  element.textContent = value;
+  if (className) element.className = className;
+  return element;
+}
+
+function emptyState(message) {
+  return textElement("p", message, "empty-state");
+}
+
+function renderLoadError(container, message, retry) {
+  const state = document.createElement("div");
+  state.className = "load-error";
+  state.append(textElement("p", message));
+  state.append(makeButton("Retry loading", "button button-quiet button-small", () => {
+    if (hasDirtyForms() && !window.confirm("Reloading this section may replace unsaved form entries. Continue?")) return;
+    void retry();
+  }));
+  container.replaceChildren(state);
+}
+
+function makeButton(label, className, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = label;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function formatOffset(offsetMinutes) {
+  const offset = Number(offsetMinutes);
+  const sign = offset < 0 ? "-" : "+";
+  const magnitude = Math.abs(offset);
+  const hours = String(Math.floor(magnitude / 60)).padStart(2, "0");
+  const minutes = String(magnitude % 60).padStart(2, "0");
+  return `${sign}${hours}:${minutes}`;
+}
+
+function offsetLabel(offsetMinutes) {
+  const offset = Number(offsetMinutes);
+  return offset === 0 ? "UTC" : `UTC${formatOffset(offset)}`;
+}
+
+function setOffsetOptions(select, selectedOffset) {
+  select.replaceChildren();
+  for (let offset = -720; offset <= 840; offset += 15) {
+    const option = document.createElement("option");
+    option.value = String(offset);
+    option.textContent = offsetLabel(offset);
+    option.selected = offset === Number(selectedOffset);
+    select.append(option);
+  }
+}
+
+function initializeOffsetSelects() {
+  const localOffset = -new Date().getTimezoneOffset();
+  for (const select of document.querySelectorAll("select.offset-select")) {
+    setOffsetOptions(select, localOffset);
+  }
+}
+
+function localDateTimeWithOffset(instant, offsetMinutes) {
+  const date = new Date(Date.parse(instant) + Number(offsetMinutes) * 60_000);
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toISOString().slice(0, 16);
+}
+
+function offsetDateTimeInput(localDateTime, offsetMinutes) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localDateTime)) return "";
+  return `${localDateTime}:00${formatOffset(offsetMinutes)}`;
+}
+
+function formatAtOffset(instant, offsetMinutes) {
+  const date = new Date(Date.parse(instant) + Number(offsetMinutes) * 60_000);
+  if (!Number.isFinite(date.getTime())) return "Time unavailable";
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} ${offsetLabel(offsetMinutes)}`;
+}
+
+function formatUtc(instant) {
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) return "Time unavailable";
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+function formatPrice(service) {
+  try {
+    const fractionDigits = new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: service.currency
+    }).resolvedOptions().maximumFractionDigits;
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: service.currency
+    }).format(service.priceMinor / (10 ** fractionDigits));
+  } catch {
+    return `${service.priceMinor} ${service.currency} minor units`;
+  }
+}
+
+function serviceEditor(service, card) {
+  const form = document.createElement("form");
+  form.className = "form-stack edit-form";
+  const titleLabel = textElement("label", "Service name");
+  const titleInput = document.createElement("input");
+  titleInput.name = "title";
+  titleInput.type = "text";
+  titleInput.maxLength = 120;
+  titleInput.required = true;
+  titleInput.value = service.title;
+  titleLabel.append(titleInput);
+
+  const descriptionLabel = textElement("label", "Description");
+  const descriptionInput = document.createElement("textarea");
+  descriptionInput.name = "description";
+  descriptionInput.rows = 3;
+  descriptionInput.maxLength = 2000;
+  descriptionInput.value = service.description;
+  descriptionLabel.append(descriptionInput);
+
+  const durationLabel = textElement("label", "Duration in minutes");
+  const durationInput = document.createElement("input");
+  durationInput.name = "durationMinutes";
+  durationInput.type = "number";
+  durationInput.min = "1";
+  durationInput.max = "1440";
+  durationInput.step = "1";
+  durationInput.required = true;
+  durationInput.value = String(service.durationMinutes);
+  durationLabel.append(durationInput);
+
+  const priceLabel = textElement("label", "Price in minor units");
+  const priceInput = document.createElement("input");
+  priceInput.name = "priceMinor";
+  priceInput.type = "number";
+  priceInput.min = "0";
+  priceInput.max = "2147483647";
+  priceInput.step = "1";
+  priceInput.required = true;
+  priceInput.value = String(service.priceMinor);
+  priceLabel.append(priceInput);
+
+  const currencyLabel = textElement("label", "Currency code");
+  const currencyInput = document.createElement("input");
+  currencyInput.name = "currency";
+  currencyInput.type = "text";
+  currencyInput.minLength = 3;
+  currencyInput.maxLength = 3;
+  currencyInput.pattern = "[A-Za-z]{3}";
+  currencyInput.required = true;
+  currencyInput.value = service.currency;
+  currencyLabel.append(currencyInput);
+
+  const activeLabel = document.createElement("label");
+  activeLabel.className = "checkbox-label";
+  const activeInput = document.createElement("input");
+  activeInput.name = "isActive";
+  activeInput.type = "checkbox";
+  activeInput.checked = service.isActive;
+  activeLabel.append(activeInput, document.createTextNode(" Available for new requests"));
+
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.className = "button button-primary button-small";
+  save.textContent = "Save changes";
+  const cancel = makeButton("Discard edits", "button button-quiet button-small", () => {
+    if (form.dataset.dirty === "true" && !window.confirm("Discard these unsaved service edits?")) return;
+    clearDirty(form);
+    card.replaceWith(serviceCard(service));
+  });
+  actions.append(save, cancel);
+  form.append(titleLabel, descriptionLabel, durationLabel, priceLabel, currencyLabel, activeLabel, actions);
+  watchForm(form);
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void updateService(form, service, card);
+  });
+  return form;
+}
+
+function serviceCard(service) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  const title = textElement("h3", service.title);
+  card.append(title);
+  if (service.description) card.append(textElement("p", service.description));
+  card.append(textElement("p", `${service.durationMinutes} minutes · ${formatPrice(service)}`));
+  const meta = document.createElement("div");
+  meta.className = "item-meta";
+  meta.append(textElement("span", service.isActive ? "Active" : "Inactive", "pill"));
+  card.append(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  const editPanel = document.createElement("div");
+  editPanel.hidden = true;
+  const editor = serviceEditor(service, card);
+  const editButton = makeButton("Edit service", "button button-quiet button-small", () => {
+    editPanel.hidden = !editPanel.hidden;
+    if (!editPanel.hidden) editor.querySelector("input[name='title']").focus();
+  });
+  actions.append(editButton);
+  card.append(actions, editPanel);
+  editPanel.append(editor);
+  return card;
+}
+
+function renderServices() {
+  serviceList.replaceChildren();
+  if (services.length === 0) {
+    serviceList.append(emptyState("No services yet. Add the first one below."));
+    return;
+  }
+  for (const service of services) serviceList.append(serviceCard(service));
+}
+
+async function updateService(form, service, card) {
+  if (!requireActiveSession()) return;
+  setBusy(form, true);
+  const body = {
+    title: formValue(form, "title"),
+    description: formValue(form, "description"),
+    durationMinutes: Number(formValue(form, "durationMinutes")),
+    priceMinor: Number(formValue(form, "priceMinor")),
+    currency: formValue(form, "currency").toUpperCase(),
+    isActive: new FormData(form).get("isActive") === "on"
+  };
+  try {
+    const result = await requestJson(`/api/owner/services/${encodeURIComponent(service.serviceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body)
+    });
+    clearDirty(form);
+    const updated = result.service;
+    services = services.map((item) => item.serviceId === updated.serviceId ? updated : item);
+    card.replaceWith(serviceCard(updated));
+    setNotice("Service updated.", "success");
+  } catch (error) {
+    showApiFailure("Saving the service", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function loadServices() {
+  try {
+    const result = await requestJson("/api/owner/services");
+    services = result.services;
+    renderServices();
+  } catch (error) {
+    renderLoadError(serviceList, "Could not load services.", loadServices);
+    showApiFailure("Loading services", error);
+  }
+}
+
+function requestCard(request) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  card.append(textElement("h3", request.clientName));
+  card.append(textElement("p", request.serviceTitle));
+  card.append(textElement("p", `${request.contactMethod === "phone" ? "Phone" : "Email"}: ${request.contactValue}`));
+  card.append(textElement("p", `Requested time: ${formatAtOffset(request.preferredAt, request.timezoneOffsetMinutes)}`));
+
+  const form = document.createElement("form");
+  form.className = "form-stack confirm-form";
+  const timeLabel = textElement("label", "Appointment start time");
+  const timeInput = document.createElement("input");
+  timeInput.name = "startAt";
+  timeInput.type = "datetime-local";
+  timeInput.required = true;
+  timeInput.value = localDateTimeWithOffset(request.preferredAt, request.timezoneOffsetMinutes);
+  timeLabel.append(timeInput);
+  const offsetLabel = textElement("label", "UTC offset for selected time");
+  const offsetSelect = document.createElement("select");
+  offsetSelect.name = "utcOffset";
+  offsetSelect.required = true;
+  setOffsetOptions(offsetSelect, request.timezoneOffsetMinutes);
+  offsetLabel.append(offsetSelect);
+  form.append(timeLabel, offsetLabel);
+  form.append(textElement("p", "Confirming checks this time against your saved availability and other appointments.", "field-hint"));
+  const confirmButton = document.createElement("button");
+  confirmButton.type = "submit";
+  confirmButton.className = "button button-primary button-small";
+  confirmButton.textContent = "Confirm appointment";
+  form.append(confirmButton);
+  watchForm(form);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void confirmRequest(form, request, card);
+  });
+  card.append(form);
+  return card;
+}
+
+function renderRequests() {
+  requestList.replaceChildren();
+  if (requests.length === 0) {
+    requestList.append(emptyState("No pending requests."));
+    return;
+  }
+  for (const request of requests) requestList.append(requestCard(request));
+}
+
+async function loadRequests() {
+  try {
+    const result = await requestJson("/api/owner/booking-requests");
+    requests = result.requests;
+    renderRequests();
+  } catch (error) {
+    renderLoadError(requestList, "Could not load pending requests.", loadRequests);
+    showApiFailure("Loading requests", error);
+  }
+}
+
+async function confirmRequest(form, request, card) {
+  if (!requireActiveSession()) return;
+  const startAt = offsetDateTimeInput(formValue(form, "startAt"), Number(formValue(form, "utcOffset")));
+  if (!startAt) {
+    setNotice("Choose a valid appointment time and UTC offset.", "error");
+    return;
+  }
+  setBusy(form, true);
+  try {
+    await requestJson(`/api/owner/booking-requests/${encodeURIComponent(request.requestId)}/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ startAt })
+    });
+    clearDirty(form);
+    requests = requests.filter((item) => item.requestId !== request.requestId);
+    card.remove();
+    if (requests.length === 0) requestList.replaceChildren(emptyState("No pending requests."));
+    setNotice("Appointment confirmed.", "success");
+    await loadAppointments();
+  } catch (error) {
+    showApiFailure("Confirming the appointment", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+function availabilityCard(windowRecord) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  card.append(textElement("h3", "One-time availability"));
+  card.append(textElement("p", `${formatUtc(windowRecord.startsAt)} — ${formatUtc(windowRecord.endsAt)}`));
+  card.append(makeButton("Remove window", "button button-danger button-small", () => {
+    if (!window.confirm("Remove this availability window? Existing appointments will remain on the calendar.")) return;
+    void removeAvailabilityWindow(windowRecord, card);
+  }));
+  return card;
+}
+
+function renderAvailability() {
+  availabilityList.replaceChildren();
+  if (availabilityWindows.length === 0) {
+    availabilityList.append(emptyState("No availability windows added yet."));
+    return;
+  }
+  for (const windowRecord of availabilityWindows) availabilityList.append(availabilityCard(windowRecord));
+}
+
+async function loadAvailability() {
+  try {
+    const result = await requestJson("/api/owner/availability-windows");
+    availabilityWindows = result.windows;
+    renderAvailability();
+  } catch (error) {
+    renderLoadError(availabilityList, "Could not load availability windows.", loadAvailability);
+    showApiFailure("Loading availability", error);
+  }
+}
+
+async function removeAvailabilityWindow(windowRecord, card) {
+  if (!requireActiveSession()) return;
+  try {
+    await api(`/api/owner/availability-windows/${encodeURIComponent(windowRecord.windowId)}`, { method: "DELETE" });
+    availabilityWindows = availabilityWindows.filter((item) => item.windowId !== windowRecord.windowId);
+    card.remove();
+    if (availabilityWindows.length === 0) availabilityList.replaceChildren(emptyState("No availability windows added yet."));
+    setNotice("Availability window removed.", "success");
+  } catch (error) {
+    showApiFailure("Removing the availability window", error);
+  }
+}
+
+function appointmentCard(appointment) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  const title = textElement("h4", appointment.serviceTitle);
+  const status = textElement("span", appointment.status === "confirmed" ? "Confirmed" : "Cancelled",
+    appointment.status === "confirmed" ? "pill" : "pill pill-cancelled");
+  card.append(title, status);
+  if (appointment.clientName) card.append(textElement("p", `Client: ${appointment.clientName}`));
+  card.append(textElement("p", `${formatAtOffset(appointment.startAt, appointment.utcOffsetMinutes)} — ${formatAtOffset(appointment.endAt, appointment.utcOffsetMinutes)}`));
+  if (appointment.status === "confirmed") {
+    card.append(makeButton("Cancel appointment", "button button-danger button-small", () => {
+      if (!window.confirm("Cancel this appointment? The appointment will remain in the calendar as cancelled.")) return;
+      void cancelAppointment(appointment, card, status);
+    }));
+  }
+  return card;
+}
+
+function renderAppointments() {
+  appointmentList.replaceChildren();
+  if (appointments.length === 0) {
+    appointmentList.append(emptyState("No appointments yet."));
+    return;
+  }
+  const byDay = new Map();
+  for (const appointment of appointments) {
+    const localStart = new Date(Date.parse(appointment.startAt) + Number(appointment.utcOffsetMinutes) * 60_000);
+    const day = Number.isFinite(localStart.getTime()) ? localStart.toISOString().slice(0, 10) : "unknown-date";
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(appointment);
+  }
+  for (const [day, dayAppointments] of [...byDay.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    const group = document.createElement("section");
+    group.className = "calendar-day";
+    group.append(textElement("h3", formatCalendarDate(day), "calendar-date"));
+    for (const appointment of dayAppointments) group.append(appointmentCard(appointment));
+    appointmentList.append(group);
+  }
+}
+
+function formatCalendarDate(day) {
+  if (day === "unknown-date") return "Date unavailable";
+  const date = new Date(`${day}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })
+    : "Date unavailable";
+}
+
+async function loadAppointments() {
+  try {
+    const result = await requestJson("/api/owner/appointments");
+    appointments = result.appointments;
+    renderAppointments();
+  } catch (error) {
+    renderLoadError(appointmentList, "Could not load appointments.", loadAppointments);
+    showApiFailure("Loading appointments", error);
+  }
+}
+
+async function cancelAppointment(appointment, card, status) {
+  if (!requireActiveSession()) return;
+  try {
+    await api(`/api/owner/appointments/${encodeURIComponent(appointment.appointmentId)}`, { method: "DELETE" });
+    appointment.status = "cancelled";
+    appointments = appointments.map((item) => item.appointmentId === appointment.appointmentId ? appointment : item);
+    status.textContent = "Cancelled";
+    status.className = "pill pill-cancelled";
+    const cancelButton = [...card.querySelectorAll("button")].find((button) => button.textContent === "Cancel appointment");
+    cancelButton?.remove();
+    setNotice("Appointment cancelled.", "success");
+  } catch (error) {
+    showApiFailure("Cancelling the appointment", error);
+  }
+}
+
+function localIsoDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function initializeLedgerDates() {
+  const today = new Date();
+  const firstDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
+  ledgerPeriodForm.elements.namedItem("from").value = firstDay;
+  ledgerPeriodForm.elements.namedItem("to").value = localIsoDate(today);
+  ledgerEntryForm.elements.namedItem("businessDate").value = localIsoDate(today);
+}
+
+function renderLedger(state) {
+  ledgerSummaryList.replaceChildren();
+  if (state.summaries.length === 0) {
+    ledgerSummaryList.append(emptyState("No manual income or expense records for this period."));
+  } else {
+    for (const summary of state.summaries) {
+      const item = document.createElement("article");
+      item.className = "ledger-summary-card";
+      const kind = summary.kind === "income" ? "Income" : "Expense";
+      item.append(textElement("h4", `${kind} · ${summary.currency}`, "ledger-summary-label"));
+      item.append(textElement("p", formatMinorCurrency(summary.amountMinor, summary.currency), "ledger-summary-amount"));
+      item.append(textElement("p", `${summary.entryCount} manual ${summary.entryCount === 1 ? "entry" : "entries"}`, "ledger-summary-count"));
+      ledgerSummaryList.append(item);
+    }
+  }
+
+  ledgerEntryList.replaceChildren();
+  if (state.entries.length === 0) {
+    ledgerEntryList.append(emptyState("No manual entries for this period."));
+  } else {
+    for (const entry of state.entries) {
+      ledgerEntryList.append(createLedgerEntryCard(document, entry, {
+        onEdit: beginLedgerEdit,
+        onDelete: (selectedEntry) => { void deleteLedgerEntry(selectedEntry); }
+      }));
+    }
+  }
+  if (state.hasMore) {
+    ledgerEntryList.append(makeButton("Load more entries", "button button-quiet", () => { void loadLedger(true); }));
+  }
+}
+
+const ledgerActions = createLedgerActions({
+  requestJson,
+  api,
+  confirm: (message) => window.confirm(message),
+  onState: renderLedger,
+  onError: showApiFailure,
+  onInputError: (message) => setNotice(message, "error")
+});
+
+async function loadLedger(append = false) {
+  const from = formValue(ledgerPeriodForm, "from");
+  const to = formValue(ledgerPeriodForm, "to");
+  if (!isBoundedLedgerPeriod(from, to)) {
+    setNotice("Choose a real date range of no more than 366 calendar dates.", "error");
+    return false;
+  }
+  return ledgerActions.load(from, to, { append });
+}
+
+function beginLedgerEdit(entry) {
+  if (ledgerEntryForm.dataset.dirty === "true" &&
+      !window.confirm("Discard the unsaved ledger form values and edit this entry?")) return;
+  clearDirty(ledgerEntryForm);
+  try {
+    ledgerEntryForm.elements.namedItem("entryId").value = entry.entryId;
+    ledgerEntryForm.elements.namedItem("amountText").value = minorUnitsToDecimalText(entry.amountMinor, entry.currency);
+    ledgerEntryForm.elements.namedItem("currency").value = entry.currency;
+    ledgerEntryForm.elements.namedItem("kind").value = entry.kind;
+    ledgerEntryForm.elements.namedItem("category").value = entry.category;
+    ledgerEntryForm.elements.namedItem("description").value = entry.description ?? "";
+    ledgerEntryForm.elements.namedItem("businessDate").value = entry.businessDate;
+    ledgerFormSummary.textContent = "Edit a manual entry";
+    ledgerEntryForm.querySelector("button[type='submit']").textContent = "Save changes";
+    ledgerCancelEditButton.hidden = false;
+    ledgerEntryForm.closest("details").open = true;
+    markDirty(ledgerEntryForm);
+    ledgerEntryForm.elements.namedItem("amountText").focus();
+  } catch {
+    setNotice("This ledger entry could not be opened for editing.", "error");
+  }
+}
+
+function clearLedgerEntryForm() {
+  ledgerEntryForm.reset();
+  ledgerEntryForm.elements.namedItem("entryId").value = "";
+  ledgerEntryForm.elements.namedItem("businessDate").value = localIsoDate();
+  ledgerFormSummary.textContent = "Add a manual entry";
+  ledgerEntryForm.querySelector("button[type='submit']").textContent = "Save manual entry";
+  ledgerCancelEditButton.hidden = true;
+}
+
+function cancelLedgerEdit() {
+  if (ledgerEntryForm.elements.namedItem("entryId").value &&
+      !window.confirm("Discard the current ledger entry changes?")) return;
+  clearDirty(ledgerEntryForm);
+  clearLedgerEntryForm();
+}
+
+async function saveLedgerEntry(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = ledgerEntryForm;
+  const input = {
+    entryId: formValue(form, "entryId"),
+    amountText: formValue(form, "amountText"),
+    currency: formValue(form, "currency"),
+    kind: formValue(form, "kind"),
+    category: formValue(form, "category"),
+    description: formValue(form, "description"),
+    businessDate: formValue(form, "businessDate")
+  };
+  setBusy(form, true);
+  try {
+    const saved = await ledgerActions.save(input);
+    if (!saved) return;
+    clearDirty(form);
+    clearLedgerEntryForm();
+    setNotice(input.entryId ? "Manual ledger entry updated." : "Manual ledger entry saved.", "success");
+    await loadLedger();
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function deleteLedgerEntry(entry) {
+  if (!requireActiveSession()) return;
+  const removed = await ledgerActions.remove(entry);
+  if (!removed) return;
+  setNotice("Manual ledger entry deleted.", "success");
+  await loadLedger();
+}
+
+async function loadDashboard() {
+  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger()]);
+}
+
+async function createService(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = serviceCreateForm;
+  setBusy(form, true);
+  const body = {
+    title: formValue(form, "title"),
+    description: formValue(form, "description"),
+    durationMinutes: Number(formValue(form, "durationMinutes")),
+    priceMinor: Number(formValue(form, "priceMinor")),
+    currency: formValue(form, "currency").toUpperCase()
+  };
+  try {
+    const result = await requestJson("/api/owner/services", { method: "POST", body: JSON.stringify(body) });
+    clearDirty(form);
+    form.reset();
+    services.push(result.service);
+    if (services.length === 1) serviceList.replaceChildren();
+    serviceList.append(serviceCard(result.service));
+    setNotice("Service created.", "success");
+  } catch (error) {
+    showApiFailure("Creating the service", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+function formTimeWithSelectedOffset(form, fieldName) {
+  return offsetDateTimeInput(formValue(form, fieldName), Number(formValue(form, "utcOffset")));
+}
+
+async function createAvailability(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = availabilityForm;
+  const startsAt = formTimeWithSelectedOffset(form, "startsAt");
+  const endsAt = formTimeWithSelectedOffset(form, "endsAt");
+  if (!startsAt || !endsAt) {
+    setNotice("Choose valid start and end times with an explicit UTC offset.", "error");
+    return;
+  }
+  setBusy(form, true);
+  try {
+    const result = await requestJson("/api/owner/availability-windows", {
+      method: "POST",
+      body: JSON.stringify({ startsAt, endsAt })
+    });
+    clearDirty(form);
+    form.reset();
+    setOffsetOptions(form.querySelector("select[name='utcOffset']"), -new Date().getTimezoneOffset());
+    availabilityWindows.push(result.window);
+    if (availabilityWindows.length === 1) availabilityList.replaceChildren();
+    availabilityList.append(availabilityCard(result.window));
+    setNotice("Availability window added.", "success");
+  } catch (error) {
+    showApiFailure("Adding the availability window", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function logout() {
+  if (hasDirtyForms() && !window.confirm("You have unsaved form entries. Log out and discard them?")) return;
+  try {
+    await api("/api/mini-app/logout", { method: "POST" });
+    clearDirty(serviceCreateForm);
+    clearDirty(availabilityForm);
+    clearDirty(ledgerEntryForm);
+    clearLedgerEntryForm();
+    authenticated = false;
+    sessionExpired = false;
+    clearNotice();
+    showLaunch("You have logged out. Open this dashboard from your Telegram Mini App to sign in again.");
+  } catch (error) {
+    showApiFailure("Logging out", error);
+  }
+}
+
+async function initialize() {
+  initializeLedgerDates();
+  initializeOffsetSelects();
+  watchForm(serviceCreateForm);
+  watchForm(availabilityForm);
+  watchForm(ledgerEntryForm);
+  serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
+  availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
+  ledgerPeriodForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void loadLedger();
+  });
+  ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
+  ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
+  logoutButton.addEventListener("click", () => { void logout(); });
+  window.addEventListener("beforeunload", (event) => {
+    if (!hasDirtyForms()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+
+  const telegram = window.Telegram?.WebApp;
+  if (typeof telegram?.ready === "function") telegram.ready();
+
+  try {
+    const session = await requestJson("/api/mini-app/session");
+    if (session.authenticated === true) {
+      authenticated = true;
+      showDashboard();
+      await loadDashboard();
+      return;
+    }
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) {
+      showLaunch("The owner session could not be checked. If you do not have a valid session, open this dashboard from your Telegram Mini App, then try again.");
+      return;
+    }
+  }
+
+  const initData = telegram?.initData;
+  if (typeof initData !== "string" || initData.length === 0) {
+    showLaunch("This dashboard needs your owner session. Open it from your Telegram Mini App to continue.");
+    return;
+  }
+
+  try {
+    await requestJson("/api/mini-app/login", { method: "POST", body: JSON.stringify({ initData }) });
+    sessionExpired = false;
+    authenticated = true;
+    showDashboard();
+    await loadDashboard();
+  } catch (error) {
+    const detail = error instanceof ApiError ? ` (HTTP ${error.status})` : "";
+    showLaunch(`Could not start your owner session${detail}. Reopen the dashboard from Telegram and try again.`);
+  }
+}
+
+void initialize();

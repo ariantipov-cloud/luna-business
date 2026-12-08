@@ -1,0 +1,571 @@
+import { randomBytes } from "node:crypto";
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
+import { BOOKING_CONSENT_NOTICE, type BookingRequestInput, type BookingRequestOwnerRecord } from "./booking-requests.ts";
+import {
+  newLedgerEntryId,
+  type LedgerEntryInput,
+  type LedgerEntryListOptions,
+  type LedgerEntryPatch,
+  type LedgerEntryRecord,
+  type LedgerPeriod,
+  type LedgerSummaryRecord
+} from "./ledger.ts";
+import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+
+const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
+const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
+const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
+const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
+
+interface StoredBookingRequest {
+  requestId: string;
+  workspaceId: string;
+  serviceId: string | null;
+  publicServiceId: string | null;
+  serviceTitle: string | null;
+  preferredAt: string | null;
+  timezoneOffsetMinutes: number | null;
+  clientName: string | null;
+  contactMethod: "email" | "phone" | null;
+  contactValue: string | null;
+  consentVersion: string;
+  consentedAt: string;
+  revokedAt: string | null;
+  createdAt: string;
+  status: "pending" | "revoked" | "confirmed";
+  revocationTokenHash: string | null;
+}
+
+interface StoredAppointment extends AppointmentCalendarRecord {
+  workspaceId: string;
+  requestId: string;
+  cancelledAt: string | null;
+}
+
+interface StoredLedgerEntry extends LedgerEntryRecord {
+  workspaceId: string;
+  createdAt: string;
+}
+
+interface ConnectionRecord {
+  telegramUserId: string;
+  workspaceId: string;
+  enabled: boolean;
+}
+
+interface MemoryState {
+  workspaces: Set<string>;
+  publicSlugByWorkspace: Map<string, string>;
+  workspaceByPublicSlug: Map<string, string>;
+  services: Map<string, ServiceRecord & { workspaceId: string; publicServiceId: string }>;
+  nextServiceId: number;
+  workspaceByOwner: Map<string, string>;
+  connectionById: Map<string, ConnectionRecord>;
+  processedUpdates: Map<number, { eventType: TelegramEventType; connectionId: string }>;
+  ownerSessions: Map<string, OwnerSession & { revokedAtSeconds?: number }>;
+  bookingRequests: Map<string, StoredBookingRequest>;
+  availabilityWindows: Map<string, AvailabilityWindowRecord & { workspaceId: string }>;
+  appointments: Map<string, StoredAppointment>;
+  ledgerEntries: Map<string, StoredLedgerEntry>;
+}
+
+function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
+  return {
+    serviceId: service.serviceId,
+    title: service.title,
+    description: service.description,
+    durationMinutes: service.durationMinutes,
+    priceMinor: service.priceMinor,
+    currency: service.currency,
+    isActive: service.isActive
+  };
+}
+
+function publicLedgerEntry(entry: StoredLedgerEntry): LedgerEntryRecord {
+  return {
+    entryId: entry.entryId,
+    amountMinor: entry.amountMinor,
+    currency: entry.currency,
+    kind: entry.kind,
+    category: entry.category,
+    ...(entry.description === undefined ? {} : { description: entry.description }),
+    businessDate: entry.businessDate
+  };
+}
+
+function emptyState(): MemoryState {
+  return {
+    workspaces: new Set(),
+    publicSlugByWorkspace: new Map(),
+    workspaceByPublicSlug: new Map(),
+    services: new Map(),
+    nextServiceId: 1,
+    workspaceByOwner: new Map(),
+    connectionById: new Map(),
+    processedUpdates: new Map(),
+    ownerSessions: new Map(),
+    bookingRequests: new Map(),
+    availabilityWindows: new Map(),
+    appointments: new Map(),
+    ledgerEntries: new Map()
+  };
+}
+
+function cloneState(state: MemoryState): MemoryState {
+  return {
+    workspaces: new Set(state.workspaces),
+    publicSlugByWorkspace: new Map(state.publicSlugByWorkspace),
+    workspaceByPublicSlug: new Map(state.workspaceByPublicSlug),
+    services: new Map([...state.services].map(([id, record]) => [id, { ...record }])),
+    nextServiceId: state.nextServiceId,
+    workspaceByOwner: new Map(state.workspaceByOwner),
+    connectionById: new Map([...state.connectionById].map(([id, record]) => [id, { ...record }])),
+    processedUpdates: new Map([...state.processedUpdates].map(([id, record]) => [id, { ...record }])),
+    ownerSessions: new Map([...state.ownerSessions].map(([id, record]) => [id, { ...record }])),
+    bookingRequests: new Map([...state.bookingRequests].map(([id, record]) => [id, { ...record }])),
+    availabilityWindows: new Map([...state.availabilityWindows].map(([id, record]) => [id, { ...record }])),
+    appointments: new Map([...state.appointments].map(([id, record]) => [id, { ...record }])),
+    ledgerEntries: new Map([...state.ledgerEntries].map(([id, record]) => [id, { ...record }]))
+  };
+}
+
+/** Fast in-memory repository for tests and explicitly synthetic local runs. */
+export class MemoryTenantRepository implements TenantRepository {
+  private state = emptyState();
+  private transactionTail: Promise<void> = Promise.resolve();
+
+  async createWorkspace(workspaceId: string, publicSlug = `ws-${randomBytes(16).toString("hex")}`): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(publicSlug) ||
+        this.state.workspaces.has(workspaceId) || this.state.workspaceByPublicSlug.has(publicSlug)) return false;
+    this.state.workspaces.add(workspaceId);
+    this.state.publicSlugByWorkspace.set(workspaceId, publicSlug);
+    this.state.workspaceByPublicSlug.set(publicSlug, workspaceId);
+    return true;
+  }
+
+  async workspaceExists(workspaceId: string): Promise<boolean> {
+    return this.state.workspaces.has(workspaceId);
+  }
+
+  async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {
+    return this.state.publicSlugByWorkspace.get(workspaceId);
+  }
+
+  async createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const entry: StoredLedgerEntry = { entryId: newLedgerEntryId(), ...input, workspaceId, createdAt: new Date().toISOString() };
+    this.state.ledgerEntries.set(entry.entryId, entry);
+    return publicLedgerEntry(entry);
+  }
+
+  async listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]> {
+    return [...this.state.ledgerEntries.values()]
+      .filter((entry) => entry.workspaceId === workspaceId &&
+        (options.fromDate === undefined || entry.businessDate >= options.fromDate) &&
+        (options.toDate === undefined || entry.businessDate <= options.toDate))
+      .sort((left, right) => right.businessDate.localeCompare(left.businessDate) ||
+        right.createdAt.localeCompare(left.createdAt) || right.entryId.localeCompare(left.entryId))
+      .slice(options.offset, options.offset + options.limit)
+      .map(publicLedgerEntry);
+  }
+
+  async updateLedgerEntry(
+    workspaceId: string,
+    entryId: string,
+    patch: LedgerEntryPatch
+  ): Promise<LedgerEntryRecord | undefined> {
+    const entry = this.state.ledgerEntries.get(entryId);
+    if (entry === undefined || entry.workspaceId !== workspaceId) return undefined;
+    const { description, ...fields } = patch;
+    Object.assign(entry, fields);
+    if (Object.hasOwn(patch, "description")) {
+      if (description === null) delete entry.description;
+      else if (description !== undefined) entry.description = description;
+    }
+    return publicLedgerEntry(entry);
+  }
+
+  async removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean> {
+    const entry = this.state.ledgerEntries.get(entryId);
+    if (entry === undefined || entry.workspaceId !== workspaceId) return false;
+    return this.state.ledgerEntries.delete(entryId);
+  }
+
+  async summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]> {
+    const summary = new Map<string, { currency: string; kind: "income" | "expense"; entryCount: number; amountMinor: bigint }>();
+    for (const entry of this.state.ledgerEntries.values()) {
+      if (entry.workspaceId !== workspaceId || entry.businessDate < period.fromDate || entry.businessDate > period.toDate) continue;
+      const key = `${entry.currency}:${entry.kind}`;
+      const current = summary.get(key) ?? { currency: entry.currency, kind: entry.kind, entryCount: 0, amountMinor: 0n };
+      current.entryCount += 1;
+      current.amountMinor += BigInt(entry.amountMinor);
+      summary.set(key, current);
+    }
+    return [...summary.values()]
+      .sort((left, right) => left.currency.localeCompare(right.currency) || left.kind.localeCompare(right.kind))
+      .map((row) => ({ ...row, amountMinor: row.amountMinor.toString() }));
+  }
+
+  async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const serviceId = String(this.state.nextServiceId++);
+    const service = {
+      serviceId,
+      ...input,
+      isActive: true,
+      workspaceId,
+      publicServiceId: `ps-${randomBytes(16).toString("hex")}`
+    };
+    this.state.services.set(serviceId, service);
+    return { serviceId, ...input, isActive: true };
+  }
+
+  async updateService(
+    workspaceId: string,
+    serviceId: string,
+    patch: ServicePatch
+  ): Promise<ServiceRecord | undefined> {
+    const service = this.state.services.get(serviceId);
+    if (service === undefined || service.workspaceId !== workspaceId) return undefined;
+    Object.assign(service, patch);
+    return serviceRecord(service);
+  }
+
+  async listServices(workspaceId: string): Promise<ServiceRecord[]> {
+    return [...this.state.services.values()]
+      .filter((service) => service.workspaceId === workspaceId)
+      .sort((left, right) => Number(left.serviceId) - Number(right.serviceId))
+      .map(serviceRecord);
+  }
+
+  async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {
+    const workspaceId = this.state.workspaceByPublicSlug.get(publicSlug);
+    if (workspaceId === undefined) return undefined;
+    return [...this.state.services.values()]
+      .filter((service) => service.workspaceId === workspaceId && service.isActive)
+      .sort((left, right) => Number(left.serviceId) - Number(right.serviceId))
+      .map(({ publicServiceId, title, description, durationMinutes, priceMinor, currency }) => ({
+        publicServiceId,
+        title,
+        description,
+        durationMinutes,
+        priceMinor,
+        currency
+      }));
+  }
+
+  async createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean> {
+    const workspaceId = this.state.workspaceByPublicSlug.get(publicSlug);
+    const service = [...this.state.services.values()].find((candidate) =>
+      candidate.workspaceId === workspaceId && candidate.publicServiceId === input.publicServiceId && candidate.isActive);
+    if (workspaceId === undefined || service === undefined || !REQUEST_ID_PATTERN.test(input.requestId) ||
+        !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !/^[a-f0-9]{64}$/.test(input.revocationTokenHash) ||
+        input.consentVersion !== BOOKING_CONSENT_NOTICE.version ||
+        this.state.bookingRequests.has(input.requestId)) return false;
+    const createdAt = new Date(input.consentedAtSeconds * 1_000).toISOString();
+    this.state.bookingRequests.set(input.requestId, {
+      requestId: input.requestId,
+      workspaceId,
+      serviceId: service.serviceId,
+      publicServiceId: service.publicServiceId,
+      serviceTitle: service.title,
+      preferredAt: input.preferredAt,
+      timezoneOffsetMinutes: input.timezoneOffsetMinutes,
+      clientName: input.clientName,
+      contactMethod: input.contactMethod,
+      contactValue: input.contactValue,
+      consentVersion: input.consentVersion,
+      consentedAt: createdAt,
+      revokedAt: null,
+      createdAt,
+      status: "pending",
+      revocationTokenHash: input.revocationTokenHash
+    });
+    return true;
+  }
+
+  async listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]> {
+    return [...this.state.bookingRequests.values()]
+      .filter((request) => request.workspaceId === workspaceId && request.status === "pending")
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.requestId.localeCompare(right.requestId))
+      .flatMap((request) => request.publicServiceId === null || request.serviceTitle === null ||
+          request.preferredAt === null || request.timezoneOffsetMinutes === null || request.clientName === null ||
+          request.contactMethod === null || request.contactValue === null
+        ? []
+        : [{
+            requestId: request.requestId,
+            publicServiceId: request.publicServiceId,
+            serviceTitle: request.serviceTitle,
+            preferredAt: request.preferredAt,
+            timezoneOffsetMinutes: request.timezoneOffsetMinutes,
+            clientName: request.clientName,
+            contactMethod: request.contactMethod,
+            contactValue: request.contactValue,
+            consentVersion: request.consentVersion,
+            consentedAt: request.consentedAt,
+            createdAt: request.createdAt,
+            status: "pending"
+          }]);
+  }
+
+  async removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean> {
+    const request = this.state.bookingRequests.get(requestId);
+    if (request === undefined || request.workspaceId !== workspaceId || request.status !== "pending") return false;
+    this.state.bookingRequests.delete(requestId);
+    return true;
+  }
+
+  async createAvailabilityWindow(
+    workspaceId: string,
+    input: AvailabilityWindowInput
+  ): Promise<AvailabilityWindowRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId) || !Number.isFinite(Date.parse(input.startsAt)) ||
+        !Number.isFinite(Date.parse(input.endsAt)) || Date.parse(input.startsAt) >= Date.parse(input.endsAt)) return undefined;
+    const window = {
+      windowId: `av-${randomBytes(16).toString("hex")}`,
+      workspaceId,
+      startsAt: new Date(input.startsAt).toISOString(),
+      endsAt: new Date(input.endsAt).toISOString()
+    };
+    this.state.availabilityWindows.set(window.windowId, window);
+    return { windowId: window.windowId, startsAt: window.startsAt, endsAt: window.endsAt };
+  }
+
+  async listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]> {
+    return [...this.state.availabilityWindows.values()]
+      .filter((window) => window.workspaceId === workspaceId)
+      .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.windowId.localeCompare(right.windowId))
+      .map(({ windowId, startsAt, endsAt }) => ({ windowId, startsAt, endsAt }));
+  }
+
+  async removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean> {
+    const window = this.state.availabilityWindows.get(windowId);
+    if (window === undefined || window.workspaceId !== workspaceId) return false;
+    return this.state.availabilityWindows.delete(windowId);
+  }
+
+  async listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]> {
+    return [...this.state.appointments.values()]
+      .filter((appointment) => appointment.workspaceId === workspaceId)
+      .sort((left, right) => left.startAt.localeCompare(right.startAt) || left.appointmentId.localeCompare(right.appointmentId))
+      .map(({ appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status }) => ({
+        appointmentId, serviceTitle, ...(clientName === undefined ? {} : { clientName }),
+        startAt, endAt, utcOffsetMinutes, status
+      }));
+  }
+
+  async confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    if (!REQUEST_ID_PATTERN.test(requestId) || !Number.isFinite(Date.parse(input.startAt)) ||
+        !Number.isInteger(input.utcOffsetMinutes) || input.utcOffsetMinutes < -1439 || input.utcOffsetMinutes > 1439) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async () => this.confirmBookingRequestInTransaction(workspaceId, requestId, input));
+  }
+
+  private async confirmBookingRequestInTransaction(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    const request = this.state.bookingRequests.get(requestId);
+    if (request === undefined || request.workspaceId !== workspaceId || request.status !== "pending") {
+      return { status: "not_found" };
+    }
+    const service = request.serviceId === null ? undefined : this.state.services.get(request.serviceId);
+    if (service === undefined || service.workspaceId !== workspaceId || !service.isActive ||
+        request.serviceTitle === null || request.clientName === null) return { status: "unavailable" };
+
+    const startMs = Date.parse(input.startAt);
+    const endAt = new Date(startMs + service.durationMinutes * 60_000).toISOString();
+    const endMs = Date.parse(endAt);
+    const contained = [...this.state.availabilityWindows.values()].some((window) =>
+      window.workspaceId === workspaceId && Date.parse(window.startsAt) <= startMs && Date.parse(window.endsAt) >= endMs);
+    if (!contained) return { status: "unavailable" };
+    const overlap = [...this.state.appointments.values()].some((appointment) =>
+      appointment.workspaceId === workspaceId && appointment.status === "confirmed" &&
+      Date.parse(appointment.startAt) < endMs && Date.parse(appointment.endAt) > startMs);
+    if (overlap || [...this.state.appointments.values()].some((appointment) => appointment.requestId === requestId)) {
+      return { status: "unavailable" };
+    }
+
+    const appointment: StoredAppointment = {
+      appointmentId: `ap-${randomBytes(16).toString("hex")}`,
+      workspaceId,
+      requestId,
+      serviceTitle: service.title,
+      clientName: request.clientName,
+      startAt: new Date(startMs).toISOString(),
+      endAt,
+      utcOffsetMinutes: input.utcOffsetMinutes,
+      status: "confirmed",
+      cancelledAt: null
+    };
+    this.state.appointments.set(appointment.appointmentId, appointment);
+    request.status = "confirmed";
+    return {
+      status: "confirmed",
+      appointment: {
+        appointmentId: appointment.appointmentId,
+        serviceTitle: appointment.serviceTitle,
+        clientName: request.clientName,
+        startAt: appointment.startAt,
+        endAt: appointment.endAt,
+        utcOffsetMinutes: appointment.utcOffsetMinutes,
+        status: appointment.status
+      }
+    };
+  }
+
+  async cancelAppointment(workspaceId: string, appointmentId: string, cancelledAt: string): Promise<boolean> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentId) || !Number.isFinite(Date.parse(cancelledAt))) return false;
+    return this.transaction(async () => {
+      const appointment = this.state.appointments.get(appointmentId);
+      if (appointment === undefined || appointment.workspaceId !== workspaceId || appointment.status !== "confirmed") {
+        return false;
+      }
+      appointment.status = "cancelled";
+      appointment.cancelledAt = new Date(cancelledAt).toISOString();
+      return true;
+    });
+  }
+
+  async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
+    const request = [...this.state.bookingRequests.values()].find((candidate) =>
+      candidate.revocationTokenHash === tokenHash &&
+      (candidate.status === "pending" || candidate.status === "confirmed"));
+    if (request === undefined) return false;
+    request.serviceId = null;
+    request.publicServiceId = null;
+    request.serviceTitle = null;
+    request.preferredAt = null;
+    request.timezoneOffsetMinutes = null;
+    request.clientName = null;
+    request.contactMethod = null;
+    request.contactValue = null;
+    request.revocationTokenHash = null;
+    request.status = "revoked";
+    request.revokedAt = new Date(revokedAtSeconds * 1_000).toISOString();
+    for (const appointment of this.state.appointments.values()) {
+      if (appointment.requestId === request.requestId) delete appointment.clientName;
+    }
+    return true;
+  }
+
+  async bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean> {
+    if (!TELEGRAM_ID_PATTERN.test(telegramUserId) || !this.state.workspaces.has(workspaceId)) return false;
+    const current = this.state.workspaceByOwner.get(telegramUserId);
+    if (current !== undefined && current !== workspaceId) return false;
+    this.state.workspaceByOwner.set(telegramUserId, workspaceId);
+    return true;
+  }
+
+  async workspaceForOwner(telegramUserId: string): Promise<string | undefined> {
+    return this.state.workspaceByOwner.get(telegramUserId);
+  }
+
+  async enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
+    if (!IDENTIFIER_PATTERN.test(connectionId)) return undefined;
+    const workspaceId = this.state.workspaceByOwner.get(telegramUserId);
+    if (workspaceId === undefined) return undefined;
+
+    const current = this.state.connectionById.get(connectionId);
+    if (current !== undefined &&
+        (current.telegramUserId !== telegramUserId || current.workspaceId !== workspaceId)) return undefined;
+
+    this.state.connectionById.set(connectionId, { telegramUserId, workspaceId, enabled: true });
+    return workspaceId;
+  }
+
+  async disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
+    const current = this.state.connectionById.get(connectionId);
+    if (current === undefined || current.telegramUserId !== telegramUserId || !current.enabled) return undefined;
+    current.enabled = false;
+    return current.workspaceId;
+  }
+
+  async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {
+    const current = this.state.connectionById.get(connectionId);
+    return current?.enabled === true ? current.workspaceId : undefined;
+  }
+
+  async claimProcessedUpdate(
+    updateId: number,
+    eventType: TelegramEventType,
+    connectionId: string
+  ): Promise<boolean> {
+    if (!Number.isSafeInteger(updateId) || updateId < 0 || this.state.processedUpdates.has(updateId)) return false;
+    this.state.processedUpdates.set(updateId, { eventType, connectionId });
+    return true;
+  }
+
+  async forgetProcessedUpdate(updateId: number): Promise<void> {
+    this.state.processedUpdates.delete(updateId);
+  }
+
+  async issueSession(
+    tokenHash: string,
+    telegramUserId: string,
+    workspaceId: string,
+    expiresAtSeconds: number
+  ): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isSafeInteger(expiresAtSeconds) ||
+        this.state.ownerSessions.has(tokenHash) || this.state.workspaceByOwner.get(telegramUserId) !== workspaceId) {
+      return false;
+    }
+    this.state.ownerSessions.set(tokenHash, { telegramUserId, workspaceId, expiresAtSeconds });
+    return true;
+  }
+
+  async sessionForTokenHash(tokenHash: string, nowSeconds: number): Promise<OwnerSession | undefined> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash)) return undefined;
+    const session = this.state.ownerSessions.get(tokenHash);
+    if (session === undefined || session.revokedAtSeconds !== undefined || session.expiresAtSeconds <= nowSeconds) {
+      return undefined;
+    }
+    return {
+      telegramUserId: session.telegramUserId,
+      workspaceId: session.workspaceId,
+      expiresAtSeconds: session.expiresAtSeconds
+    };
+  }
+
+  async revokeSession(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash)) return false;
+    const session = this.state.ownerSessions.get(tokenHash);
+    if (session === undefined || session.revokedAtSeconds !== undefined) return false;
+    session.revokedAtSeconds = revokedAtSeconds;
+    return true;
+  }
+
+  /** Serializes local transactions and restores all maps when storage work fails. */
+  async transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const previous = this.transactionTail;
+    this.transactionTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    const snapshot = cloneState(this.state);
+    try {
+      return await operation(this);
+    } catch (error) {
+      this.state = snapshot;
+      throw error;
+    } finally {
+      release();
+    }
+  }
+}

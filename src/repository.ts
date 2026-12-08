@@ -1,0 +1,112 @@
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
+import type {
+  LedgerEntryInput,
+  LedgerEntryListOptions,
+  LedgerEntryPatch,
+  LedgerEntryRecord,
+  LedgerPeriod,
+  LedgerSummaryRecord
+} from "./ledger.ts";
+
+export type TelegramEventType =
+  | "business_connection"
+  | "business_message"
+  | "edited_business_message"
+  | "deleted_business_messages";
+
+export interface WorkspaceRepository {
+  createWorkspace(workspaceId: string, publicSlug?: string): Promise<boolean>;
+  workspaceExists(workspaceId: string): Promise<boolean>;
+  publicSlugForWorkspace(workspaceId: string): Promise<string | undefined>;
+}
+
+export interface ServiceCatalogRepository {
+  createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined>;
+  updateService(workspaceId: string, serviceId: string, patch: ServicePatch): Promise<ServiceRecord | undefined>;
+  listServices(workspaceId: string): Promise<ServiceRecord[]>;
+  publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined>;
+}
+
+export interface BookingRequestRepository {
+  createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean>;
+  listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]>;
+  removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean>;
+  revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
+}
+
+export interface AvailabilityRepository {
+  createAvailabilityWindow(workspaceId: string, input: AvailabilityWindowInput): Promise<AvailabilityWindowRecord | undefined>;
+  listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]>;
+  removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean>;
+  listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]>;
+}
+
+export interface LedgerRepository {
+  createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined>;
+  listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]>;
+  updateLedgerEntry(workspaceId: string, entryId: string, patch: LedgerEntryPatch): Promise<LedgerEntryRecord | undefined>;
+  removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean>;
+  summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]>;
+}
+
+export interface TelegramOwnerBindingRepository {
+  bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean>;
+  workspaceForOwner(telegramUserId: string): Promise<string | undefined>;
+}
+
+export interface BusinessConnectionMappingRepository {
+  enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
+  disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
+  tenantForEnabledConnection(connectionId: string): Promise<string | undefined>;
+}
+
+export interface ProcessedUpdateRepository {
+  claimProcessedUpdate(updateId: number, eventType: TelegramEventType, connectionId: string): Promise<boolean>;
+  forgetProcessedUpdate(updateId: number): Promise<void>;
+}
+
+export interface OwnerSession {
+  telegramUserId: string;
+  workspaceId: string;
+  expiresAtSeconds: number;
+}
+
+export interface OwnerSessionRepository {
+  issueSession(
+    tokenHash: string,
+    telegramUserId: string,
+    workspaceId: string,
+    expiresAtSeconds: number
+  ): Promise<boolean>;
+  sessionForTokenHash(tokenHash: string, nowSeconds: number): Promise<OwnerSession | undefined>;
+  revokeSession(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
+}
+
+export interface TenantRepositorySession extends
+  WorkspaceRepository,
+  ServiceCatalogRepository,
+  BookingRequestRepository,
+  AvailabilityRepository,
+  LedgerRepository,
+  TelegramOwnerBindingRepository,
+  BusinessConnectionMappingRepository,
+  ProcessedUpdateRepository,
+  OwnerSessionRepository {}
+
+export interface TenantRepository extends TenantRepositorySession {
+  transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T>;
+  confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult>;
+  cancelAppointment(workspaceId: string, appointmentId: string, cancelledAt: string): Promise<boolean>;
+}

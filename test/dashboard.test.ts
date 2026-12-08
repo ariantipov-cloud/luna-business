@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { createAppServer } from "../src/app.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import {
+  buildSignedInitData,
+  SYNTHETIC_BOT_TOKEN,
+  SYNTHETIC_OWNER_ID,
+  SYNTHETIC_TENANT_ID
+} from "../synthetic-fixtures.ts";
+
+const NOW_SECONDS = 1_800_000_000;
+const SECURITY_POLICY_PREFIX = "default-src 'none'; script-src 'self' https://telegram.org";
+
+async function startServer(repository = new MemoryTenantRepository()) {
+  const server = createAppServer({
+    webhookSecret: "synthetic-dashboard-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_dashboard_bot",
+    repository,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  return { server, origin: `http://127.0.0.1:${address.port}` };
+}
+
+async function closeServer(server: ReturnType<typeof createAppServer>): Promise<void> {
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+}
+
+test("serves dashboard assets locally with restrictive security headers", async () => {
+  const { server, origin } = await startServer();
+  try {
+    const html = await fetch(origin);
+    assert.equal(html.status, 200);
+    assert.match(html.headers.get("content-type") ?? "", /^text\/html; charset=utf-8$/);
+    assert.match(html.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+    assert.match(html.headers.get("content-security-policy") ?? "", /script-src 'self' https:\/\/telegram\.org/);
+    assert.match(html.headers.get("content-security-policy") ?? "", /connect-src 'self'/);
+    assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(html.headers.get("referrer-policy"), "no-referrer");
+    const htmlText = await html.text();
+    assert.match(htmlText, /https:\/\/telegram\.org\/js\/telegram-web-app\.js\?65/);
+    assert.match(htmlText, /type="module" src="\/owner-dashboard\.js"/);
+    assert.match(htmlText, /href="\/owner-dashboard\.css"/);
+    assert.match(htmlText, /id="finance-title">Manual ledger/);
+    assert.match(htmlText, /do not mean a payment was processed/);
+    assert.doesNotMatch(htmlText, /<script(?:\s[^>]*?)?>\s*[^<]/i);
+    assert.doesNotMatch(htmlText, /\son[a-z]+\s*=/i);
+
+    const script = await fetch(`${origin}/owner-dashboard.js`);
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(script.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const scriptText = await script.text();
+    assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
+    assert.doesNotMatch(scriptText, /\.innerHTML\b/);
+    assert.match(scriptText, /credentials:\s*"same-origin"/);
+
+    const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
+    assert.equal(ledgerScript.status, 200);
+    assert.match(ledgerScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(ledgerScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const ledgerScriptText = await ledgerScript.text();
+    assert.doesNotMatch(ledgerScriptText, /\b(?:localStorage|sessionStorage)\b/);
+    assert.doesNotMatch(ledgerScriptText, /\.innerHTML\b/);
+    assert.match(ledgerScriptText, /element\.textContent = String\(value\)/);
+
+    const stylesheet = await fetch(`${origin}/owner-dashboard.css`);
+    assert.equal(stylesheet.status, 200);
+    assert.match(stylesheet.headers.get("content-type") ?? "", /^text\/css/);
+    assert.match(await stylesheet.text(), /@media \(max-width: 760px\)/);
+
+    const health = await fetch(`${origin}/health`);
+    assert.equal(health.headers.get("content-security-policy")?.startsWith(SECURITY_POLICY_PREFIX), true);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("serves the owner dashboard only with an authenticated session for owner APIs", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic consultation",
+    description: "Synthetic dashboard fixture",
+    durationMinutes: 45,
+    priceMinor: 4_500,
+    currency: "USD"
+  });
+
+  const { server, origin } = await startServer(repository);
+  try {
+    const anonymous = await fetch(`${origin}/api/owner/services`);
+    assert.equal(anonymous.status, 401);
+
+    const login = await fetch(`${origin}/api/mini-app/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS) })
+    });
+    assert.equal(login.status, 200);
+    assert.deepEqual(await login.json(), { ok: true });
+    const setCookie = login.headers.get("set-cookie");
+    assert.ok(setCookie !== null);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Strict/);
+    const cookie = setCookie.split(";", 1)[0];
+    assert.ok(cookie !== undefined);
+
+    const listed = await fetch(`${origin}/api/owner/services`, { headers: { cookie } });
+    assert.equal(listed.status, 200);
+    const listedBody = await listed.json() as { services: Array<{ title: string }> };
+    assert.deepEqual(listedBody.services.map(({ title }) => title), ["Synthetic consultation"]);
+
+    const created = await fetch(`${origin}/api/owner/services`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Synthetic follow-up",
+        description: "Second synthetic fixture",
+        durationMinutes: 30,
+        priceMinor: 2_500,
+        currency: "USD"
+      })
+    });
+    assert.equal(created.status, 201);
+    const createdBody = await created.json() as { service: { title: string } };
+    assert.equal(createdBody.service.title, "Synthetic follow-up");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("browser dashboard script is a local static asset", async () => {
+  const script = await readFile(new URL("../public/owner-dashboard.js", import.meta.url), "utf8");
+  assert.match(script, /async function initialize\(\)/);
+  assert.match(script, /window\.confirm\("Cancel this appointment\?/);
+});

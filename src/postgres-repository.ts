@@ -1,0 +1,844 @@
+import { randomBytes } from "node:crypto";
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import type {
+  AppointmentCalendarRecord,
+  AppointmentConfirmationResult,
+  AppointmentStartInput,
+  AvailabilityWindowInput,
+  AvailabilityWindowRecord
+} from "./appointments.ts";
+import {
+  newLedgerEntryId,
+  validLedgerEntryId,
+  type LedgerEntryInput,
+  type LedgerEntryListOptions,
+  type LedgerEntryPatch,
+  type LedgerEntryRecord,
+  type LedgerPeriod,
+  type LedgerSummaryRecord
+} from "./ledger.ts";
+import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+
+export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
+  rows: Row[];
+  rowCount: number | null;
+}
+
+export interface SqlQueryable {
+  query<Row extends Record<string, unknown> = Record<string, unknown>>(
+    sql: string,
+    parameters?: readonly unknown[]
+  ): Promise<SqlQueryResult<Row>>;
+}
+
+export interface SqlClient extends SqlQueryable {
+  release(error?: Error | boolean): void;
+}
+
+export interface SqlPool extends SqlQueryable {
+  connect(): Promise<SqlClient>;
+  end(): Promise<void>;
+}
+
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
+const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
+const SERVICE_ID_PATTERN = /^[1-9][0-9]{0,18}$/;
+const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
+const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
+const AVAILABILITY_WINDOW_ID_PATTERN = /^av-[a-f0-9]{32}$/;
+const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
+
+function publicSlug(): string {
+  return `ws-${randomBytes(16).toString("hex")}`;
+}
+
+function publicServiceId(): string {
+  return `ps-${randomBytes(16).toString("hex")}`;
+}
+
+function availabilityWindowId(): string {
+  return `av-${randomBytes(16).toString("hex")}`;
+}
+
+function appointmentId(): string {
+  return `ap-${randomBytes(16).toString("hex")}`;
+}
+
+function ledgerEntryFromRow(row: {
+  entry_id: string;
+  amount_minor: number | string;
+  currency: string;
+  kind: "income" | "expense";
+  category: string;
+  description: string | null;
+  business_date: string;
+}): LedgerEntryRecord {
+  return {
+    entryId: row.entry_id,
+    amountMinor: Number(row.amount_minor),
+    currency: row.currency,
+    kind: row.kind,
+    category: row.category,
+    ...(row.description === null ? {} : { description: row.description }),
+    businessDate: row.business_date
+  };
+}
+
+const LEDGER_ENTRY_SELECT = `entry_id, amount_minor, currency, kind, category, description, business_date::text AS business_date`;
+
+function serviceFromRow(row: {
+  service_id: string;
+  title: string;
+  description: string;
+  duration_minutes: number;
+  price_minor: number;
+  currency: string;
+  is_active: boolean;
+}): ServiceRecord {
+  return {
+    serviceId: row.service_id,
+    title: row.title,
+    description: row.description,
+    durationMinutes: Number(row.duration_minutes),
+    priceMinor: Number(row.price_minor),
+    currency: row.currency,
+    isActive: row.is_active
+  };
+}
+
+function firstValue<Row extends Record<string, unknown>>(result: SqlQueryResult<Row>, key: keyof Row): unknown {
+  return result.rows[0]?.[key];
+}
+
+/** PostgreSQL repository. All values are passed separately from SQL text. */
+export class PostgresTenantRepository implements TenantRepository {
+  private readonly queryable: SqlQueryable;
+  private readonly pool: SqlPool | undefined;
+
+  constructor(queryable: SqlQueryable, pool?: SqlPool) {
+    this.queryable = queryable;
+    this.pool = pool;
+  }
+
+  async createWorkspace(workspaceId: string, slug = publicSlug()): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(slug)) return false;
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      "INSERT INTO workspaces (workspace_id, public_slug) VALUES ($1, $2) ON CONFLICT (workspace_id) DO NOTHING RETURNING workspace_id",
+      [workspaceId, slug]
+    );
+    return result.rows.length === 1;
+  }
+
+  async workspaceExists(workspaceId: string): Promise<boolean> {
+    const result = await this.queryable.query<{ present: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $1) AS present",
+      [workspaceId]
+    );
+    return firstValue(result, "present") === true;
+  }
+
+  async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ public_slug: string }>(
+      "SELECT public_slug FROM workspaces WHERE workspace_id = $1",
+      [workspaceId]
+    );
+    return firstValue(result, "public_slug") as string | undefined;
+  }
+
+  async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `INSERT INTO services (workspace_id, public_service_id, title, description, duration_minutes, price_minor, currency)
+       SELECT $1, $2, $3, $4, $5, $6, $7
+       WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $1)
+       RETURNING service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active`,
+      [workspaceId, publicServiceId(), input.title, input.description, input.durationMinutes, input.priceMinor, input.currency]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : serviceFromRow(row);
+  }
+
+  async updateService(
+    workspaceId: string,
+    serviceId: string,
+    patch: ServicePatch
+  ): Promise<ServiceRecord | undefined> {
+    if (!SERVICE_ID_PATTERN.test(serviceId)) return undefined;
+    try {
+      if (BigInt(serviceId) > 9_223_372_036_854_775_807n) return undefined;
+    } catch {
+      return undefined;
+    }
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `UPDATE services
+       SET title = COALESCE($3, title),
+           description = COALESCE($4, description),
+           duration_minutes = COALESCE($5, duration_minutes),
+           price_minor = COALESCE($6, price_minor),
+           currency = COALESCE($7, currency),
+           is_active = COALESCE($8, is_active),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE workspace_id = $1 AND service_id = $2
+       RETURNING service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active`,
+      [workspaceId, serviceId, patch.title ?? null, patch.description ?? null,
+        patch.durationMinutes ?? null, patch.priceMinor ?? null, patch.currency ?? null, patch.isActive ?? null]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : serviceFromRow(row);
+  }
+
+  async listServices(workspaceId: string): Promise<ServiceRecord[]> {
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `SELECT service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active
+       FROM services WHERE workspace_id = $1 ORDER BY service_id`,
+      [workspaceId]
+    );
+    return result.rows.map(serviceFromRow);
+  }
+
+  async createLedgerEntry(workspaceId: string, input: LedgerEntryInput): Promise<LedgerEntryRecord | undefined> {
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `INSERT INTO ledger_entries (entry_id, workspace_id, amount_minor, currency, kind, category, description, business_date)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8::date
+       WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $2)
+       RETURNING ${LEDGER_ENTRY_SELECT}`,
+      [newLedgerEntryId(), workspaceId, input.amountMinor, input.currency, input.kind, input.category,
+        input.description ?? null, input.businessDate]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : ledgerEntryFromRow(row);
+  }
+
+  async listLedgerEntries(workspaceId: string, options: LedgerEntryListOptions): Promise<LedgerEntryRecord[]> {
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `SELECT ${LEDGER_ENTRY_SELECT}
+       FROM ledger_entries
+       WHERE workspace_id = $1
+         AND ($2::date IS NULL OR business_date >= $2::date)
+         AND ($3::date IS NULL OR business_date <= $3::date)
+       ORDER BY business_date DESC, created_at DESC, entry_id DESC
+       LIMIT $4 OFFSET $5`,
+      [workspaceId, options.fromDate ?? null, options.toDate ?? null, options.limit, options.offset]
+    );
+    return result.rows.map(ledgerEntryFromRow);
+  }
+
+  async updateLedgerEntry(
+    workspaceId: string,
+    entryId: string,
+    patch: LedgerEntryPatch
+  ): Promise<LedgerEntryRecord | undefined> {
+    if (!validLedgerEntryId(entryId)) return undefined;
+    const result = await this.queryable.query<{
+      entry_id: string;
+      amount_minor: number;
+      currency: string;
+      kind: "income" | "expense";
+      category: string;
+      description: string | null;
+      business_date: string;
+    }>(
+      `UPDATE ledger_entries
+       SET amount_minor = CASE WHEN $3::boolean THEN $4::integer ELSE amount_minor END,
+           currency = CASE WHEN $5::boolean THEN $6::text ELSE currency END,
+           kind = CASE WHEN $7::boolean THEN $8::text ELSE kind END,
+           category = CASE WHEN $9::boolean THEN $10::text ELSE category END,
+           description = CASE WHEN $11::boolean THEN $12::text ELSE description END,
+           business_date = CASE WHEN $13::boolean THEN $14::date ELSE business_date END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE workspace_id = $1 AND entry_id = $2
+       RETURNING ${LEDGER_ENTRY_SELECT}`,
+      [workspaceId, entryId,
+        Object.hasOwn(patch, "amountMinor"), patch.amountMinor ?? null,
+        Object.hasOwn(patch, "currency"), patch.currency ?? null,
+        Object.hasOwn(patch, "kind"), patch.kind ?? null,
+        Object.hasOwn(patch, "category"), patch.category ?? null,
+        Object.hasOwn(patch, "description"), patch.description ?? null,
+        Object.hasOwn(patch, "businessDate"), patch.businessDate ?? null]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : ledgerEntryFromRow(row);
+  }
+
+  async removeLedgerEntry(workspaceId: string, entryId: string): Promise<boolean> {
+    if (!validLedgerEntryId(entryId)) return false;
+    const result = await this.queryable.query<{ entry_id: string }>(
+      "DELETE FROM ledger_entries WHERE workspace_id = $1 AND entry_id = $2 RETURNING entry_id",
+      [workspaceId, entryId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]> {
+    const result = await this.queryable.query<{
+      currency: string;
+      kind: "income" | "expense";
+      entry_count: string;
+      amount_minor: string;
+    }>(
+      `SELECT currency, kind, COUNT(*)::text AS entry_count, SUM(amount_minor::numeric)::text AS amount_minor
+       FROM ledger_entries
+       WHERE workspace_id = $1 AND business_date >= $2::date AND business_date <= $3::date
+       GROUP BY currency, kind
+       ORDER BY currency, kind`,
+      [workspaceId, period.fromDate, period.toDate]
+    );
+    return result.rows.map((row) => ({
+      currency: row.currency,
+      kind: row.kind,
+      entryCount: Number(row.entry_count),
+      amountMinor: row.amount_minor
+    }));
+  }
+
+  async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {
+    if (!PUBLIC_SLUG_PATTERN.test(publicSlug)) return undefined;
+    const result = await this.queryable.query<{
+      public_service_id: string | null;
+      title: string | null;
+      description: string | null;
+      duration_minutes: number | null;
+      price_minor: number | null;
+      currency: string | null;
+    }>(
+      `SELECT service.public_service_id, service.title, service.description, service.duration_minutes,
+              service.price_minor, service.currency
+       FROM workspaces AS workspace
+       LEFT JOIN services AS service
+         ON service.workspace_id = workspace.workspace_id AND service.is_active = TRUE
+       WHERE workspace.public_slug = $1
+       ORDER BY service.service_id`,
+      [publicSlug]
+    );
+    if (result.rows.length === 0) return undefined;
+    return result.rows.flatMap((row) => row.public_service_id === null || row.title === null || row.description === null ||
+        row.duration_minutes === null || row.price_minor === null || row.currency === null
+      ? []
+      : [{
+          publicServiceId: row.public_service_id,
+          title: row.title,
+          description: row.description,
+          durationMinutes: Number(row.duration_minutes),
+          priceMinor: Number(row.price_minor),
+          currency: row.currency
+        }]);
+  }
+
+  async createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean> {
+    if (!/^ws-[a-f0-9]{32}$/.test(publicSlug) || !REQUEST_ID_PATTERN.test(input.requestId) ||
+        !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !TOKEN_HASH_PATTERN.test(input.revocationTokenHash)) {
+      return false;
+    }
+    const result = await this.queryable.query<{ request_id: string }>(
+      `WITH selected_service AS (
+         SELECT workspace.workspace_id, service.service_id
+         FROM workspaces AS workspace
+         JOIN services AS service ON service.workspace_id = workspace.workspace_id
+         WHERE workspace.public_slug = $2 AND service.public_service_id = $3 AND service.is_active = TRUE
+         FOR SHARE OF service
+       )
+       INSERT INTO booking_requests (
+         request_id, workspace_id, service_id, preferred_at, preferred_offset_minutes,
+         client_name, contact_method, contact_value, consent_version, consented_at, revocation_token_hash
+       )
+       SELECT $1, selected_service.workspace_id, selected_service.service_id, $4::timestamptz, $5,
+              $6, $7, $8, $9, to_timestamp($10), $11
+       FROM selected_service
+       RETURNING request_id`,
+      [input.requestId, publicSlug, input.publicServiceId, input.preferredAt, input.timezoneOffsetMinutes,
+        input.clientName, input.contactMethod, input.contactValue, input.consentVersion,
+        input.consentedAtSeconds, input.revocationTokenHash]
+    );
+    return result.rows.length === 1;
+  }
+
+  async listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]> {
+    const result = await this.queryable.query<{
+      request_id: string;
+      public_service_id: string;
+      service_title: string;
+      preferred_at: string;
+      preferred_offset_minutes: number;
+      client_name: string;
+      contact_method: "email" | "phone";
+      contact_value: string;
+      consent_version: string;
+      consented_at: string;
+      created_at: string;
+    }>(
+      `SELECT request.request_id, service.public_service_id, service.title AS service_title,
+              request.preferred_at::text AS preferred_at,
+              request.preferred_offset_minutes, request.client_name, request.contact_method,
+              request.contact_value, request.consent_version,
+              request.consented_at::text AS consented_at, request.created_at::text AS created_at
+       FROM booking_requests AS request
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $1 AND request.status = 'pending'
+       ORDER BY request.created_at DESC, request.request_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      requestId: row.request_id,
+      publicServiceId: row.public_service_id,
+      serviceTitle: row.service_title,
+      preferredAt: new Date(row.preferred_at).toISOString(),
+      timezoneOffsetMinutes: Number(row.preferred_offset_minutes),
+      clientName: row.client_name,
+      contactMethod: row.contact_method,
+      contactValue: row.contact_value,
+      consentVersion: row.consent_version,
+      consentedAt: new Date(row.consented_at).toISOString(),
+      createdAt: new Date(row.created_at).toISOString(),
+      status: "pending"
+    }));
+  }
+
+  async removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean> {
+    if (!REQUEST_ID_PATTERN.test(requestId)) return false;
+    const result = await this.queryable.query<{ request_id: string }>(
+      `DELETE FROM booking_requests
+       WHERE workspace_id = $1 AND request_id = $2 AND status = 'pending'
+       RETURNING request_id`,
+      [workspaceId, requestId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async createAvailabilityWindow(
+    workspaceId: string,
+    input: AvailabilityWindowInput
+  ): Promise<AvailabilityWindowRecord | undefined> {
+    if (!Number.isFinite(Date.parse(input.startsAt)) || !Number.isFinite(Date.parse(input.endsAt)) ||
+        Date.parse(input.startsAt) >= Date.parse(input.endsAt)) return undefined;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return undefined;
+    const result = await this.queryable.query<{
+      window_id: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `INSERT INTO availability_windows (window_id, workspace_id, starts_at, ends_at)
+       SELECT $1, workspace_id, $2::timestamptz, $3::timestamptz
+       FROM workspaces WHERE workspace_id = $4
+       RETURNING window_id, starts_at::text AS starts_at, ends_at::text AS ends_at`,
+      [availabilityWindowId(), input.startsAt, input.endsAt, workspaceId]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      windowId: row.window_id,
+      startsAt: new Date(row.starts_at).toISOString(),
+      endsAt: new Date(row.ends_at).toISOString()
+    };
+  }
+
+  async listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]> {
+    const result = await this.queryable.query<{
+      window_id: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `SELECT window_id, starts_at::text AS starts_at, ends_at::text AS ends_at
+       FROM availability_windows WHERE workspace_id = $1 ORDER BY starts_at, window_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      windowId: row.window_id,
+      startsAt: new Date(row.starts_at).toISOString(),
+      endsAt: new Date(row.ends_at).toISOString()
+    }));
+  }
+
+  async removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean> {
+    if (!AVAILABILITY_WINDOW_ID_PATTERN.test(windowId)) return false;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return false;
+    const result = await this.queryable.query<{ window_id: string }>(
+      `DELETE FROM availability_windows WHERE workspace_id = $1 AND window_id = $2 RETURNING window_id`,
+      [workspaceId, windowId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]> {
+    const result = await this.queryable.query<{
+      appointment_id: string;
+      service_title: string;
+      client_name: string | null;
+      start_at: string;
+      end_at: string;
+      utc_offset_minutes: number;
+      status: "confirmed" | "cancelled";
+    }>(
+      `SELECT appointment.appointment_id, service.title AS service_title,
+              request.client_name, appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
+              appointment.utc_offset_minutes, appointment.status
+       FROM appointments AS appointment
+       LEFT JOIN booking_requests AS request
+         ON request.workspace_id = appointment.workspace_id AND request.request_id = appointment.request_id
+       JOIN services AS service
+         ON service.workspace_id = appointment.workspace_id AND service.service_id = appointment.service_id
+       WHERE appointment.workspace_id = $1
+       ORDER BY appointment.start_at, appointment.appointment_id`,
+      [workspaceId]
+    );
+    return result.rows.map((row) => ({
+      appointmentId: row.appointment_id,
+      serviceTitle: row.service_title,
+      ...(row.client_name === null ? {} : { clientName: row.client_name }),
+      startAt: new Date(row.start_at).toISOString(),
+      endAt: new Date(row.end_at).toISOString(),
+      utcOffsetMinutes: Number(row.utc_offset_minutes),
+      status: row.status
+    }));
+  }
+
+  async confirmBookingRequest(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    if (!REQUEST_ID_PATTERN.test(requestId) || !Number.isFinite(Date.parse(input.startAt)) ||
+        !Number.isInteger(input.utcOffsetMinutes) || input.utcOffsetMinutes < -1439 || input.utcOffsetMinutes > 1439) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async (transaction) => {
+      if (!(transaction instanceof PostgresTenantRepository)) throw new Error("Invalid PostgreSQL transaction session");
+      return transaction.confirmBookingRequestInTransaction(workspaceId, requestId, input);
+    });
+  }
+
+  private async confirmBookingRequestInTransaction(
+    workspaceId: string,
+    requestId: string,
+    input: AppointmentStartInput
+  ): Promise<AppointmentConfirmationResult> {
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return { status: "not_found" };
+
+    const selected = await this.queryable.query<{
+      request_id: string;
+      duration_minutes: number;
+      service_title: string;
+      is_active: boolean;
+      client_name: string;
+    }>(
+      `SELECT request.request_id, service.duration_minutes, service.title AS service_title,
+              service.is_active, request.client_name
+       FROM booking_requests AS request
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $1 AND request.request_id = $2 AND request.status = 'pending'
+       FOR UPDATE OF request, service`,
+      [workspaceId, requestId]
+    );
+    const request = selected.rows[0];
+    if (request === undefined) return { status: "not_found" };
+    if (!request.is_active) return { status: "unavailable" };
+
+    const available = await this.queryable.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM availability_windows
+         WHERE workspace_id = $1 AND starts_at <= $2::timestamptz
+           AND ends_at >= $2::timestamptz + ($3::integer * INTERVAL '1 minute')
+       ) AS present`,
+      [workspaceId, input.startAt, Number(request.duration_minutes)]
+    );
+    if (firstValue(available, "present") !== true) return { status: "unavailable" };
+
+    const overlap = await this.queryable.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM appointments
+         WHERE workspace_id = $1 AND status = 'confirmed'
+           AND start_at < $2::timestamptz + ($3::integer * INTERVAL '1 minute')
+           AND end_at > $2::timestamptz
+       ) AS present`,
+      [workspaceId, input.startAt, Number(request.duration_minutes)]
+    );
+    if (firstValue(overlap, "present") === true) return { status: "unavailable" };
+
+    const inserted = await this.queryable.query<{ appointment_id: string; end_at: string }>(
+      `INSERT INTO appointments (
+         appointment_id, workspace_id, request_id, service_id, start_at, end_at, utc_offset_minutes
+       )
+       SELECT $1, request.workspace_id, request.request_id, request.service_id, $3::timestamptz,
+              $3::timestamptz + (service.duration_minutes * INTERVAL '1 minute'), $4
+       FROM booking_requests AS request
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $2 AND request.request_id = $5 AND request.status = 'pending'
+         AND service.is_active = TRUE
+       RETURNING appointment_id, end_at::text AS end_at`,
+      [appointmentId(), workspaceId, input.startAt, input.utcOffsetMinutes, requestId]
+    );
+    const appointment = inserted.rows[0];
+    if (appointment === undefined) return { status: "not_found" };
+
+    const changed = await this.queryable.query<{ request_id: string }>(
+      `UPDATE booking_requests SET status = 'confirmed'
+       WHERE workspace_id = $1 AND request_id = $2 AND status = 'pending'
+       RETURNING request_id`,
+      [workspaceId, requestId]
+    );
+    if (changed.rows.length !== 1) throw new Error("Booking request state changed during confirmation");
+
+    return {
+      status: "confirmed",
+      appointment: {
+        appointmentId: appointment.appointment_id,
+        serviceTitle: request.service_title,
+        clientName: request.client_name,
+        startAt: new Date(input.startAt).toISOString(),
+        endAt: new Date(appointment.end_at).toISOString(),
+        utcOffsetMinutes: input.utcOffsetMinutes,
+        status: "confirmed"
+      }
+    };
+  }
+
+  async cancelAppointment(workspaceId: string, appointmentIdValue: string, cancelledAt: string): Promise<boolean> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentIdValue) || !Number.isFinite(Date.parse(cancelledAt))) return false;
+    return this.transaction(async (transaction) => {
+      if (!(transaction instanceof PostgresTenantRepository)) throw new Error("Invalid PostgreSQL transaction session");
+      const workspace = await transaction.queryable.query<{ workspace_id: string }>(
+        "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+        [workspaceId]
+      );
+      if (workspace.rows.length === 0) return false;
+      const result = await transaction.queryable.query<{ appointment_id: string }>(
+        `UPDATE appointments SET status = 'cancelled', cancelled_at = $3::timestamptz
+         WHERE workspace_id = $1 AND appointment_id = $2 AND status = 'confirmed'
+         RETURNING appointment_id`,
+        [workspaceId, appointmentIdValue, cancelledAt]
+      );
+      return result.rows.length === 1;
+    });
+  }
+
+  async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
+    const tokenOwner = await this.queryable.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM booking_requests
+       WHERE revocation_token_hash = $1 AND status IN ('pending', 'confirmed')`,
+      [tokenHash]
+    );
+    const workspaceId = tokenOwner.rows[0]?.workspace_id;
+    if (workspaceId === undefined) return false;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return false;
+    const result = await this.queryable.query<{ request_id: string }>(
+      `UPDATE booking_requests
+       SET service_id = NULL, preferred_at = NULL, preferred_offset_minutes = NULL,
+           client_name = NULL, contact_method = NULL, contact_value = NULL,
+           revocation_token_hash = NULL, status = 'revoked', revoked_at = to_timestamp($3)
+       WHERE workspace_id = $2 AND revocation_token_hash = $1 AND status IN ('pending', 'confirmed')
+       RETURNING request_id`,
+      [tokenHash, workspaceId, revokedAtSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean> {
+    if (!TELEGRAM_ID_PATTERN.test(telegramUserId) || !IDENTIFIER_PATTERN.test(workspaceId)) return false;
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      `INSERT INTO telegram_owner_bindings (telegram_user_id, workspace_id)
+       SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $2)
+       ON CONFLICT (telegram_user_id) DO UPDATE
+         SET workspace_id = EXCLUDED.workspace_id
+         WHERE telegram_owner_bindings.workspace_id = EXCLUDED.workspace_id
+       RETURNING workspace_id`,
+      [telegramUserId, workspaceId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async workspaceForOwner(telegramUserId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM telegram_owner_bindings WHERE telegram_user_id = $1",
+      [telegramUserId]
+    );
+    return firstValue(result, "workspace_id") as string | undefined;
+  }
+
+  async enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !TELEGRAM_ID_PATTERN.test(telegramUserId)) return undefined;
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      `INSERT INTO business_connections (connection_id, telegram_user_id, workspace_id, is_enabled)
+       SELECT $1, owner.telegram_user_id, owner.workspace_id, TRUE
+       FROM telegram_owner_bindings AS owner
+       WHERE owner.telegram_user_id = $2
+       ON CONFLICT (connection_id) DO UPDATE
+         SET is_enabled = TRUE, updated_at = CURRENT_TIMESTAMP
+         WHERE business_connections.telegram_user_id = EXCLUDED.telegram_user_id
+           AND business_connections.workspace_id = EXCLUDED.workspace_id
+       RETURNING workspace_id`,
+      [connectionId, telegramUserId]
+    );
+    return firstValue(result, "workspace_id") as string | undefined;
+  }
+
+  async disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      `UPDATE business_connections SET is_enabled = FALSE, updated_at = CURRENT_TIMESTAMP
+       WHERE connection_id = $1 AND telegram_user_id = $2
+       RETURNING workspace_id`,
+      [connectionId, telegramUserId]
+    );
+    return firstValue(result, "workspace_id") as string | undefined;
+  }
+
+  async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM business_connections WHERE connection_id = $1 AND is_enabled = TRUE",
+      [connectionId]
+    );
+    return firstValue(result, "workspace_id") as string | undefined;
+  }
+
+  async claimProcessedUpdate(
+    updateId: number,
+    eventType: TelegramEventType,
+    connectionId: string
+  ): Promise<boolean> {
+    const result = await this.queryable.query<{ update_id: string }>(
+      `INSERT INTO processed_updates (update_id, event_type, connection_id)
+       VALUES ($1, $2, $3) ON CONFLICT (update_id) DO NOTHING
+       RETURNING update_id`,
+      [updateId, eventType, connectionId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async forgetProcessedUpdate(updateId: number): Promise<void> {
+    await this.queryable.query("DELETE FROM processed_updates WHERE update_id = $1", [updateId]);
+  }
+
+  async issueSession(
+    tokenHash: string,
+    telegramUserId: string,
+    workspaceId: string,
+    expiresAtSeconds: number
+  ): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
+        !IDENTIFIER_PATTERN.test(workspaceId) || !Number.isSafeInteger(expiresAtSeconds)) return false;
+    const result = await this.queryable.query<{ token_hash: string }>(
+      `INSERT INTO owner_sessions (token_hash, telegram_user_id, workspace_id, expires_at)
+       SELECT $1, owner.telegram_user_id, owner.workspace_id, to_timestamp($4)
+       FROM telegram_owner_bindings AS owner
+       WHERE owner.telegram_user_id = $2 AND owner.workspace_id = $3
+       ON CONFLICT (token_hash) DO NOTHING
+       RETURNING token_hash`,
+      [tokenHash, telegramUserId, workspaceId, expiresAtSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async sessionForTokenHash(tokenHash: string, nowSeconds: number): Promise<OwnerSession | undefined> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isFinite(nowSeconds)) return undefined;
+    const result = await this.queryable.query<{
+      telegram_user_id: string;
+      workspace_id: string;
+      expires_at_seconds: number;
+    }>(
+      `SELECT telegram_user_id, workspace_id,
+              EXTRACT(EPOCH FROM expires_at)::double precision AS expires_at_seconds
+       FROM owner_sessions
+       WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > to_timestamp($2)`,
+      [tokenHash, nowSeconds]
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      telegramUserId: row.telegram_user_id,
+      workspaceId: row.workspace_id,
+      expiresAtSeconds: Number(row.expires_at_seconds)
+    };
+  }
+
+  async revokeSession(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isFinite(revokedAtSeconds)) return false;
+    const result = await this.queryable.query<{ token_hash: string }>(
+      `UPDATE owner_sessions SET revoked_at = to_timestamp($2)
+       WHERE token_hash = $1 AND revoked_at IS NULL
+       RETURNING token_hash`,
+      [tokenHash, revokedAtSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T> {
+    if (this.pool === undefined) throw new Error("Transactions require a PostgreSQL pool");
+    const client = await this.pool.connect();
+    let releaseError: Error | undefined;
+    try {
+      await client.query("BEGIN");
+      const session = new PostgresTenantRepository(client);
+      const result = await operation(session);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error ? rollbackError : new Error("Database rollback failed");
+      }
+      throw error;
+    } finally {
+      client.release(releaseError);
+    }
+  }
+}
