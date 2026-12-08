@@ -74,6 +74,10 @@ export interface MarketingRepository {
   ): Promise<MarketingBrandProfile | undefined>;
   createMarketingCampaign(workspaceId: string, input: MarketingCampaignInput): Promise<MarketingCampaignRecord | undefined>;
   listMarketingCampaigns(workspaceId: string, options: MarketingCampaignListOptions): Promise<MarketingCampaignRecord[]>;
+  getHelpfulMarketingCampaignExamples(
+    workspaceId: string,
+    campaignIds: string[]
+  ): Promise<MarketingCampaignRecord[]>;
   updateMarketingCampaignFeedback(
     workspaceId: string,
     campaignId: string,

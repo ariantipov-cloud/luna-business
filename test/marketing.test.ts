@@ -42,7 +42,8 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     audience: "Independent professionals",
     brandVoice: "",
     constraints: "",
-    serviceIds: ["1"]
+    serviceIds: ["1"],
+    campaignExampleIds: []
   });
   assert.equal(parseMarketingGenerationRequest({
     provider: "openai",
@@ -68,6 +69,38 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     audience: "Audience",
     serviceIds: ["1"],
     telegramMessages: ["must not be accepted"]
+  }), undefined);
+  assert.deepEqual(parseMarketingGenerationRequest({
+    provider: "openai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    campaignExampleIds: ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  })?.campaignExampleIds, ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "openai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    campaignExampleIds: [
+      "mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mc-cccccccccccccccccccccccccccccccc"
+    ]
+  }), undefined);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "xai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    campaignExampleIds: ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  }), undefined);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "xai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    campaignExampleIds: ["tenant_other_002"]
   }), undefined);
 });
 
@@ -111,7 +144,7 @@ test("mock marketing draft never calls a provider", async () => {
     }
   });
 
-  const draft = await generator.generate("mock", brief);
+  const draft = await generator.generate("mock", brief, [{ draft: "Synthetic style example" }]);
   assert.match(draft, /Preview draft — no AI provider was called/);
   assert.match(draft, /Synthetic consultation/);
   assert.equal(calls, 0);
@@ -140,18 +173,42 @@ test("each live provider uses its own Responses endpoint with storage disabled",
   });
 
   assert.equal(await generator.generate("openai", brief), "Synthetic campaign draft");
+  const longStyleExample = "Synthetic approved style example".padEnd(4_000, "x");
+  assert.equal(await generator.generate("openai", brief, [{ draft: longStyleExample }]), "Synthetic campaign draft");
   assert.equal(await generator.generate("xai", brief), "Synthetic campaign draft");
-  assert.equal(requests.length, 2);
+  assert.equal(await generator.generate("xai", brief, [{ draft: longStyleExample }]), "Synthetic campaign draft");
+  assert.equal(requests.length, 4);
   assert.equal(requests[0]?.url, "https://api.openai.com/v1/responses");
-  assert.equal(requests[1]?.url, "https://api.x.ai/v1/responses");
+  assert.equal(requests[1]?.url, "https://api.openai.com/v1/responses");
+  assert.equal(requests[2]?.url, "https://api.x.ai/v1/responses");
+  assert.equal(requests[3]?.url, "https://api.x.ai/v1/responses");
   const openAiBody = JSON.parse(String(requests[0]?.init.body)) as Record<string, unknown>;
-  const xaiBody = JSON.parse(String(requests[1]?.init.body)) as Record<string, unknown>;
+  const openAiExampleBody = JSON.parse(String(requests[1]?.init.body)) as Record<string, unknown>;
+  const xaiBody = JSON.parse(String(requests[2]?.init.body)) as Record<string, unknown>;
+  const xaiExampleBody = JSON.parse(String(requests[3]?.init.body)) as Record<string, unknown>;
   assert.equal(openAiBody.store, false);
   assert.equal(xaiBody.store, false);
+  assert.equal(xaiExampleBody.store, false);
   assert.equal(openAiBody.max_output_tokens, 1_200);
   assert.equal(xaiBody.max_output_tokens, 1_200);
   assert.equal(new Headers(requests[0]?.init.headers).get("authorization"), "Bearer synthetic-openai-key");
-  assert.equal(new Headers(requests[1]?.init.headers).get("authorization"), "Bearer synthetic-xai-key");
+  assert.equal(new Headers(requests[1]?.init.headers).get("authorization"), "Bearer synthetic-openai-key");
+  assert.equal(new Headers(requests[2]?.init.headers).get("authorization"), "Bearer synthetic-xai-key");
+  assert.equal(new Headers(requests[3]?.init.headers).get("authorization"), "Bearer synthetic-xai-key");
+  const openAiInput = openAiBody.input as Array<{ content: string }>;
+  const xaiExampleInput = xaiExampleBody.input as Array<{ content: string }>;
+  const openAiExampleInput = openAiExampleBody.input as Array<{ content: string }>;
+  assert.deepEqual(JSON.parse(openAiInput[1]?.content ?? "{}").styleExamples, []);
+  assert.deepEqual(
+    JSON.parse(xaiExampleInput[1]?.content ?? "{}").styleExamples,
+    [longStyleExample.slice(0, 3_000)]
+  );
+  const userPayload = JSON.parse(openAiExampleInput[1]?.content ?? "{}") as {
+    brief: unknown;
+    styleExamples: string[];
+  };
+  assert.deepEqual(userPayload.brief, brief);
+  assert.deepEqual(userPayload.styleExamples, [longStyleExample.slice(0, 3_000)]);
 });
 
 test("live generation is blocked without explicit enablement or a provider key", async () => {
@@ -327,6 +384,11 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(feedbackBody.feedback.note, "Keep the concise opening");
     assert.ok(feedbackBody.feedback.updatedAt);
 
+    const helpfulExamples = await repository.getHelpfulMarketingCampaignExamples(
+      SYNTHETIC_TENANT_ID, [savedCampaign.campaign.campaignId]
+    );
+    assert.deepEqual(helpfulExamples.map((campaign) => campaign.campaignId), [savedCampaign.campaign.campaignId]);
+
     const crossTenant = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -346,6 +408,13 @@ test("marketing API requires the owner session and only sends that tenant's sele
       draft: "Other tenant saved draft"
     });
     assert.ok(otherCampaign);
+    await repository.updateMarketingCampaignFeedback(otherWorkspaceId, otherCampaign.campaignId, { rating: "helpful" });
+    assert.deepEqual(await repository.getHelpfulMarketingCampaignExamples(
+      SYNTHETIC_TENANT_ID, [otherCampaign.campaignId]
+    ), []);
+    assert.deepEqual((await repository.getHelpfulMarketingCampaignExamples(
+      otherWorkspaceId, [otherCampaign.campaignId]
+    )).map((campaign) => campaign.campaignId), [otherCampaign.campaignId]);
     const crossTenantDelete = await fetch(
       origin + "/api/owner/marketing/campaigns/" + otherCampaign.campaignId,
       { method: "DELETE", headers: { cookie } }
@@ -365,6 +434,83 @@ test("marketing API requires the owner session and only sends that tenant's sele
     });
     assert.equal(paidDisabled.status, 409);
     assert.deepEqual(await paidDisabled.json(), { error: "live_generation_disabled" });
+
+    const providerBodies: Array<Record<string, unknown>> = [];
+    const liveServer = createAppServer({
+      webhookSecret: "synthetic-marketing-test-only",
+      botToken: SYNTHETIC_BOT_TOKEN,
+      botUsername: "synthetic_marketing_bot",
+      repository,
+      marketingGenerator: new MarketingCampaignGenerator({
+        liveRequestsEnabled: true,
+        openAiApiKey: "synthetic-openai-key",
+        fetcher: async (_url, init = {}) => {
+          providerBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return new Response(JSON.stringify({ output_text: "Synthetic live campaign" }), { status: 200 });
+        }
+      }),
+      nowSeconds: () => NOW_SECONDS,
+      secureCookies: false,
+      sessionPersistenceAvailable: true
+    });
+    await new Promise<void>((resolve) => liveServer.listen(0, "127.0.0.1", resolve));
+    const liveAddress = liveServer.address();
+    assert.ok(liveAddress !== null && typeof liveAddress !== "string");
+    if (liveAddress === null || typeof liveAddress === "string") throw new Error("Expected a live test listener");
+    const liveOrigin = `http://127.0.0.1:${liveAddress.port}`;
+    try {
+      const liveResponse = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "openai",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId],
+          campaignExampleIds: [savedCampaign.campaign.campaignId]
+        })
+      });
+      assert.equal(liveResponse.status, 200);
+      assert.equal((await liveResponse.json() as { exampleCount: number }).exampleCount, 1);
+      const providerInput = providerBodies[0]?.input as Array<{ content: string }>;
+      const providerPayload = JSON.parse(providerInput[1]?.content ?? "{}") as {
+        brief: unknown;
+        styleExamples: string[];
+      };
+      assert.deepEqual(providerPayload.styleExamples, [result.draft]);
+      assert.doesNotMatch(JSON.stringify(providerPayload), /Other tenant saved draft/);
+
+      const withoutExamples = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "openai",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId]
+        })
+      });
+      assert.equal(withoutExamples.status, 200);
+      const secondProviderInput = providerBodies[1]?.input as Array<{ content: string }>;
+      assert.deepEqual(JSON.parse(secondProviderInput[1]?.content ?? "{}").styleExamples, []);
+
+      const crossTenantExample = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "openai",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId],
+          campaignExampleIds: [otherCampaign.campaignId]
+        })
+      });
+      assert.equal(crossTenantExample.status, 400);
+      assert.deepEqual(await crossTenantExample.json(), { error: "invalid_marketing_examples" });
+      assert.equal(providerBodies.length, 2);
+    } finally {
+      await new Promise<void>((resolve, reject) => liveServer.close((error) => error ? reject(error) : resolve()));
+    }
 
     const invalidOffset = await fetch(origin + "/api/owner/marketing/campaigns?offset=-1", { headers: { cookie } });
     assert.equal(invalidOffset.status, 400);

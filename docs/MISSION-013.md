@@ -89,11 +89,11 @@ rollback / reapply, and browser DOM behavior. PGlite is not an external
 PostgreSQL connection test. No paid AI call, Telegram connection, customer
 data, Railway deployment, or production migration is part of verification.
 
-The feedback record is collected for later product improvement; it is not yet
-used to alter prompts. A future opt-in flow can let the owner choose successful
-drafts as examples before sharing them with the selected provider. The broader
-AI assistant, consent-gated CRM assistance, image generation, calendar and
-finance assistant workflows, and pilot cost measurement remain open.
+The feedback record is not used to alter prompts automatically. [Mission 014](MISSION-014.md)
+adds a separate one-request opt-in: the owner can select up to two drafts marked
+helpful as style examples for a confirmed live request. The broader AI
+assistant, consent-gated CRM assistance, image generation, calendar and finance
+assistant workflows, and pilot cost measurement remain open.
 
 ## Rollback
 

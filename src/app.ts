@@ -539,8 +539,26 @@ export function createAppServer(options: AppOptions): Server {
           ...brief,
           audience: input.audience || profile.defaultAudience
         };
-        const draft = await marketingGenerator.generate(input.provider, normalizedBrief);
-        sendJson(response, 200, { provider: input.provider, draft, brief: normalizedBrief });
+        const selectedExamples = input.provider === "mock" || input.campaignExampleIds.length === 0
+          ? []
+          : await repository.getHelpfulMarketingCampaignExamples(
+            access.session.workspaceId, input.campaignExampleIds
+          );
+        if (selectedExamples.length !== (input.provider === "mock" ? 0 : input.campaignExampleIds.length)) {
+          sendJson(response, 400, { error: "invalid_marketing_examples" });
+          return;
+        }
+        const draft = await marketingGenerator.generate(
+          input.provider,
+          normalizedBrief,
+          selectedExamples.map((campaign) => ({ draft: campaign.draft }))
+        );
+        sendJson(response, 200, {
+          provider: input.provider,
+          draft,
+          brief: normalizedBrief,
+          exampleCount: selectedExamples.length
+        });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
           const statusCode = error.code === "live_disabled" ? 409

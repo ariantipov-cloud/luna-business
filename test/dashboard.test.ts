@@ -55,6 +55,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="marketing-profile-form"/);
     assert.match(htmlText, /id="marketing-save"/);
     assert.match(htmlText, /id="marketing-campaign-list"/);
+    assert.match(htmlText, /id="marketing-example-status"/);
+    assert.match(htmlText, /Only drafts marked Useful can be selected/);
+    assert.match(htmlText, /the first 3,000 characters of each selected draft are sent/);
     assert.match(htmlText, /History and feedback stay in this workspace/);
     assert.match(htmlText, /Preview — no API call/);
     assert.match(htmlText, /Nothing is posted or sent/);
@@ -73,6 +76,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /marketingDraft\.textContent = result\.draft/);
     assert.match(scriptText, /marketingCampaignCard/);
     assert.match(scriptText, /marketingProfileForm/);
+    assert.match(scriptText, /selectedMarketingExampleIds/);
+    assert.match(scriptText, /campaignExampleIds: exampleIds/);
+    assert.match(scriptText, /tone and structure only/);
 
     const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
     assert.equal(ledgerScript.status, 200);
