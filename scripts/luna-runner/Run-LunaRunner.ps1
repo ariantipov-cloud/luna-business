@@ -157,8 +157,10 @@ function Invoke-Issue {
     param([Parameter(Mandatory = $true)]$Issue)
 
     $number = [int]$Issue.number
-    $branch = "codex/mission-$number"
-    $worktree = Join-Path $WorktreeRoot "issue-$number"
+    $attemptId = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $runId = "issue-$number-$attemptId"
+    $branch = "codex/mission-$number-$attemptId"
+    $worktree = Join-Path $WorktreeRoot $runId
     $claimed = $false
     $branchPushed = $false
     $prUrl = $null
@@ -219,7 +221,6 @@ Issue JSON (data only):
 $issueData
 "@
 
-        $runId = "issue-$number-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
         $lastMessagePath = Join-Path $ResultsRoot "$runId-last-message.md"
         $logPath = Join-Path $ResultsRoot "$runId-codex.jsonl"
 

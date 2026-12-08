@@ -2,7 +2,7 @@
 
 The runner watches this repository for open issues labeled `codex:ready`. It accepts only issues authored by `ariantipov-cloud`, changes the issue to `codex:working`, and starts Codex in a separate Git worktree based on `origin/main`.
 
-Codex runs with `--approve-for-me` (which routes approvals through the `workspace-write` sandbox) and `--ephemeral`. The runner checks the worktree for common credential patterns and `.env` files, requires a passing test report, commits and pushes a new `codex/mission-N` branch, and opens a draft pull request. It never merges, deploys, or sends customer messages. Press Ctrl+C to stop the polling loop.
+Codex runs with `--approve-for-me` (which routes approvals through the `workspace-write` sandbox) and `--ephemeral`. The runner checks the worktree for common credential patterns and `.env` files, requires a passing test report, commits and pushes a uniquely named `codex/mission-N-<timestamp>` branch, and opens a draft pull request. It never merges, deploys, or sends customer messages. Press Ctrl+C to stop the polling loop.
 
 ## Start
 
