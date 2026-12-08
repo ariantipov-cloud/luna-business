@@ -150,6 +150,10 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .marketing-service-option { padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .marketing-service-option span span { display: block; }
 .marketing-status { margin: 12px 0 0; padding: 10px 11px; border-radius: 10px; color: var(--green-deep); background: var(--green-pale); font-size: .8rem; line-height: 1.45; }
+.marketing-ideas-panel { display: grid; gap: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.marketing-ideas-panel[hidden] { display: none; }
+.marketing-idea-card { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.marketing-idea-card h4, .marketing-idea-card p { margin: 0; }
 .marketing-result { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .marketing-draft { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: #fff; font: inherit; font-size: .88rem; line-height: 1.6; }
 .marketing-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

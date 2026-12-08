@@ -30,6 +30,10 @@ const marketingServiceOptions = document.getElementById("marketing-service-optio
 const marketingAvailabilityOptions = document.getElementById("marketing-availability-options");
 const marketingProviderStatus = document.getElementById("marketing-provider-status");
 const marketingProviderHint = document.getElementById("marketing-provider-hint");
+const marketingIdeasButton = document.getElementById("marketing-ideas-button");
+const marketingIdeasPanel = document.getElementById("marketing-ideas-panel");
+const marketingIdeasStatus = document.getElementById("marketing-ideas-status");
+const marketingIdeasList = document.getElementById("marketing-ideas-list");
 const marketingResult = document.getElementById("marketing-result");
 const marketingDraft = document.getElementById("marketing-draft");
 const marketingSaveButton = document.getElementById("marketing-save");
@@ -593,6 +597,7 @@ async function saveMarketingProfile(event) {
     });
     marketingProfile = result.profile;
     clearDirty(form);
+    clearMarketingIdeas();
     applyMarketingProfileDefaults(marketingProfile);
     setNotice("Business marketing profile saved in this workspace.", "success");
   } catch (error) {
@@ -848,6 +853,106 @@ function updateMarketingProviderHint() {
   marketingProviderHint.textContent = provider === "mock"
     ? "Preview mode does not use OpenAI, Grok, or API credits."
     : "This sends your saved marketing profile, selected service details, and campaign brief to the chosen provider, using its API credits. The feature does not read Telegram chats or client booking records.";
+}
+
+function renderMarketingIdeas(ideas) {
+  marketingIdeasList.replaceChildren();
+  for (const idea of ideas) {
+    const card = document.createElement("article");
+    card.className = "marketing-idea-card";
+    card.append(textElement("h4", idea.title));
+    card.append(textElement("p", "Goal: " + idea.goal));
+    card.append(textElement("p", "Audience: " + idea.audience));
+    card.append(makeButton("Use this idea", "button button-quiet button-small", () => applyMarketingIdea(idea)));
+    marketingIdeasList.append(card);
+  }
+  marketingIdeasPanel.hidden = false;
+}
+
+function clearMarketingIdeas() {
+  marketingIdeasList.replaceChildren();
+  marketingIdeasStatus.textContent = "";
+  marketingIdeasPanel.hidden = true;
+}
+
+function applyMarketingIdea(idea) {
+  const currentGoal = formValue(marketingForm, "goal");
+  const currentAudience = formValue(marketingForm, "audience");
+  if ((currentGoal || currentAudience) && !window.confirm("Replace the current campaign goal and audience with this idea?")) return;
+  setFormFieldValue(marketingForm, "goal", idea.goal);
+  setFormFieldValue(marketingForm, "audience", idea.audience);
+  for (const name of ["goal", "audience"]) {
+    marketingForm.elements.namedItem(name).dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  setNotice("Campaign goal and audience filled from the selected idea. Review them before creating the draft.", "success");
+}
+
+async function suggestMarketingIdeas() {
+  if (!requireActiveSession()) return;
+  const provider = formValue(marketingForm, "provider");
+  const serviceIds = [...marketingServiceOptions.querySelectorAll("input[name='serviceIds']:checked")]
+    .map((checkbox) => checkbox.value);
+  if (serviceIds.length === 0) {
+    setNotice("Select at least one active service to get campaign ideas.", "error");
+    return;
+  }
+
+  marketingIdeasButton.disabled = true;
+  marketingIdeasList.replaceChildren();
+  marketingIdeasStatus.textContent = "Preparing campaign ideas…";
+  marketingIdeasPanel.hidden = false;
+  try {
+    let approvedFactsHash;
+    if (provider !== "mock") {
+      const preview = await requestJson("/api/owner/marketing/ideas", {
+        method: "POST",
+        body: JSON.stringify({ provider: "mock", serviceIds })
+      });
+      if (typeof preview.factsHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.factsHash)) {
+        throw new Error("Campaign facts could not be confirmed.");
+      }
+      approvedFactsHash = preview.factsHash;
+      const profileDetails = [
+        preview.facts.businessName && `Business name: ${JSON.stringify(preview.facts.businessName)}`,
+        preview.facts.businessSummary && `Business facts: ${JSON.stringify(preview.facts.businessSummary)}`,
+        preview.facts.defaultAudience && `Typical audience: ${JSON.stringify(preview.facts.defaultAudience)}`,
+        preview.facts.brandVoice && `Brand voice: ${JSON.stringify(preview.facts.brandVoice)}`,
+        preview.facts.constraints && `Marketing restrictions: ${JSON.stringify(preview.facts.constraints)}`
+      ].filter(Boolean).join("\n");
+      const serviceDetails = preview.facts.services
+        .map((service) => `${JSON.stringify(service.title)}${service.description ? ` — ${JSON.stringify(service.description)}` : ""}`)
+        .join("\n");
+      const providerName = provider === "openai" ? "OpenAI" : "Grok";
+      if (!window.confirm(
+        `This sends the saved business profile and selected service names and descriptions to ${providerName} and uses paid API credits. It does not send prices, calendar data, client details, or chat messages.\n\n${profileDetails}\n\nSelected services:\n${serviceDetails}\n\nContinue?`
+      )) {
+        marketingIdeasStatus.textContent = "No provider request was sent.";
+        return;
+      }
+    }
+
+    const result = await requestJson("/api/owner/marketing/ideas", {
+      method: "POST",
+      body: JSON.stringify(provider === "mock"
+        ? { provider, serviceIds }
+        : { provider, serviceIds, approvedFactsHash })
+    });
+    renderMarketingIdeas(result.ideas);
+    marketingIdeasStatus.textContent = result.provider === "mock"
+      ? "Preview ideas created without an AI API call. No provider credits were used."
+      : `Ideas created by ${result.provider === "openai" ? "OpenAI" : "Grok"}. Review before applying.`;
+    setNotice(result.provider === "mock" ? "Campaign ideas are ready to review." : "AI campaign ideas are ready to review.", "success");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      marketingIdeasStatus.textContent = "The profile or selected services changed after review. Try again.";
+      setNotice("Campaign facts changed after review. Check the profile and try again.", "error");
+    } else {
+      marketingIdeasStatus.textContent = "Campaign ideas could not be prepared.";
+      showApiFailure("Suggesting campaign ideas", error);
+    }
+  } finally {
+    marketingIdeasButton.disabled = false;
+  }
 }
 
 async function createMarketingDraft(event) {
@@ -1378,6 +1483,7 @@ async function logout() {
     marketingCampaigns = [];
     marketingCampaignsHaveMore = false;
     selectedMarketingExampleIds.clear();
+    clearMarketingIdeas();
     currentMarketingCampaign = null;
     currentMarketingVisualBrief = null;
     marketingVisualPanel.hidden = true;
@@ -1408,6 +1514,7 @@ async function initialize() {
   watchForm(marketingForm);
   watchForm(marketingProfileForm);
   marketingForm.addEventListener("change", updateMarketingProviderHint);
+  marketingServiceOptions.addEventListener("change", clearMarketingIdeas);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
   ledgerPeriodForm.addEventListener("submit", (event) => {
@@ -1416,6 +1523,7 @@ async function initialize() {
   });
   ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
   marketingForm.addEventListener("submit", (event) => { void createMarketingDraft(event); });
+  marketingIdeasButton.addEventListener("click", () => { void suggestMarketingIdeas(); });
   marketingProfileForm.addEventListener("submit", (event) => { void saveMarketingProfile(event); });
   marketingSaveButton.addEventListener("click", () => { void saveMarketingCampaign(); });
   marketingCopyButton.addEventListener("click", () => { void copyMarketingDraft(); });
