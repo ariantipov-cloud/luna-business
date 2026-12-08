@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { parseBookingDeepLink } from "./booking-links.ts";
 import {
   parseAppointmentStartInput,
@@ -25,6 +26,29 @@ import { processTelegramUpdate } from "./updates.ts";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_COOKIE_NAME = "luna_session";
 export const OWNER_SESSION_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self' https://telegram.org",
+  "style-src 'self'",
+  "connect-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "object-src 'none'",
+  "frame-ancestors https://web.telegram.org https://webk.telegram.org"
+].join("; ");
+const SECURITY_HEADERS = {
+  "content-security-policy": CONTENT_SECURITY_POLICY,
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer"
+};
+const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
+  ["/", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/owner", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
+  ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }]
+]);
 
 class OwnerBindingRace extends Error {}
 
@@ -80,7 +104,7 @@ function sendJson(
   response.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
+    ...SECURITY_HEADERS,
     ...headers
   });
   response.end(JSON.stringify(body));
@@ -186,6 +210,22 @@ export function createAppServer(options: AppOptions): Server {
       pathname = requestUrl.pathname;
     } catch {
       sendJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+
+    const staticAsset = STATIC_ASSETS.get(pathname);
+    if ((request.method === "GET" || request.method === "HEAD") && staticAsset !== undefined) {
+      try {
+        const contents = await readFile(staticAsset.file);
+        response.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "content-type": staticAsset.contentType,
+          "cache-control": pathname === "/" || pathname === "/owner" ? "no-cache" : "public, max-age=300"
+        });
+        response.end(request.method === "HEAD" ? undefined : contents);
+      } catch {
+        sendJson(response, 503, { error: "static_asset_unavailable" });
+      }
       return;
     }
 

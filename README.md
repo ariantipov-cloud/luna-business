@@ -6,9 +6,10 @@ Personal AI business office for independent professionals.
 This repository contains a synthetic-only Telegram foundation with optional
 tenant-scoped PostgreSQL persistence, an authenticated Mini App owner session
 flow, an owner-managed service catalog, consent-based pending booking requests,
-and owner-managed availability with atomic appointment confirmation. It does
-not store business message text, send messages, call AI APIs, or connect to
-Telegram during tests.
+an owner-managed availability flow with atomic appointment confirmation, and a
+mobile-first owner dashboard served by the local Node server. It does not store
+business message text, send messages, call AI APIs, or connect to Telegram
+during tests.
 
 Requirements: Node.js 22.18 or newer and pnpm 11.25.0.
 
@@ -17,7 +18,9 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-The server listens on `127.0.0.1:3000` by default. `GET /health` is available
+The owner dashboard is served at `http://127.0.0.1:3000/` (or `/owner`) with
+its CSS and browser script from the same server. The server listens on
+`127.0.0.1:3000` by default. `GET /health` is available
 without credentials. Telegram webhook and Mini App validation routes remain
 unavailable until their environment values are set. `.env.example` documents
 the private environment variable names; it contains no credentials and is not
@@ -25,6 +28,15 @@ loaded by the server. With no `DATABASE_URL`, the server uses the in-memory
 adapter, keeps the initData validation route available, and disables login
 because sessions would not persist. Set `DATABASE_URL` in the private process
 environment for persistent login and workspace bootstrap.
+
+Outside Telegram, the dashboard shows an instruction unless the browser already
+has a valid owner session cookie. The full login and Mini App experience cannot
+be previewed in an ordinary browser because it needs Telegram's signed
+`initData`; do not add a demo login. A full local owner flow needs a private
+PostgreSQL database with migrations applied and the private bot token configured,
+then must be opened from the owner's Telegram Mini App. The automated tests use
+synthetic signed data and do not connect to Telegram. See
+[Mission 007](docs/MISSION-007.md) for dashboard behavior and preview limits.
 
 ## PostgreSQL setup
 
@@ -65,6 +77,7 @@ Run the project checks with:
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm check:browser
 ```
 
 See [Mission 000](docs/MISSION-000.md) for initial official Telegram findings

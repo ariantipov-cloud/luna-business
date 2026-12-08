@@ -12,6 +12,7 @@
     "start": "node --experimental-strip-types src/server.ts",
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts up",
     "db:rollback": "node --experimental-strip-types scripts/migrate.ts down",
+    "check:browser": "node --check public/owner-dashboard.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test --test-isolation=none"

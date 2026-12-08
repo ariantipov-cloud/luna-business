@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f4f2ec">
+    <title>Luna Business — Owner dashboard</title>
+    <link rel="stylesheet" href="/owner-dashboard.css">
+    <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+    <script src="/owner-dashboard.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Luna Business owner dashboard">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span>Luna Business</span>
+      </a>
+      <button class="button button-quiet" id="logout-button" type="button" hidden>Log out</button>
+    </header>
+
+    <main class="page-shell">
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">YOUR BUSINESS, AT A GLANCE</p>
+        <h1 id="page-title">Owner dashboard</h1>
+        <p class="intro-copy">Manage your services, requests, availability and appointments.</p>
+      </section>
+
+      <section id="launch-panel" class="launch-panel" aria-labelledby="launch-title">
+        <div class="launch-icon" aria-hidden="true">↗</div>
+        <h2 id="launch-title">Open this in Telegram</h2>
+        <p id="launch-message">This dashboard needs your owner session. Open it from your Telegram Mini App to continue.</p>
+      </section>
+
+      <div id="dashboard" hidden>
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <div class="dashboard-grid">
+          <section class="panel services-panel" aria-labelledby="services-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">WHAT YOU OFFER</p>
+                <h2 id="services-title">Services</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✳</span>
+            </div>
+            <div id="service-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading services…</p>
+            </div>
+            <details class="form-disclosure" open>
+              <summary>Add a service</summary>
+              <form id="service-create-form" class="form-stack">
+                <label>Service name<input name="title" type="text" maxlength="120" required autocomplete="off"></label>
+                <label>Description <span class="muted">(optional)</span><textarea name="description" rows="3" maxlength="2000"></textarea></label>
+                <div class="field-row">
+                  <label>Duration in minutes<input name="durationMinutes" type="number" min="1" max="1440" step="1" value="45" required inputmode="numeric"></label>
+                  <label>Price in minor units<input name="priceMinor" type="number" min="0" max="2147483647" step="1" value="0" required inputmode="numeric"></label>
+                </div>
+                <label>Currency code<input name="currency" type="text" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" value="USD" required autocapitalize="characters" autocomplete="off"></label>
+                <button class="button button-primary" type="submit">Create service</button>
+              </form>
+            </details>
+          </section>
+
+          <section class="panel requests-panel" aria-labelledby="requests-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">NEEDS YOUR REVIEW</p>
+                <h2 id="requests-title">Pending requests</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">◷</span>
+            </div>
+            <div id="request-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading requests…</p>
+            </div>
+          </section>
+
+          <section class="panel availability-panel" aria-labelledby="availability-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">WHEN CLIENTS CAN BOOK</p>
+                <h2 id="availability-title">Availability</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">⌁</span>
+            </div>
+            <div id="availability-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading availability…</p>
+            </div>
+            <details class="form-disclosure" open>
+              <summary>Add an availability window</summary>
+              <form id="availability-form" class="form-stack">
+                <label>Starts at<input name="startsAt" type="datetime-local" required></label>
+                <label>Ends at<input name="endsAt" type="datetime-local" required></label>
+                <label>UTC offset for both times<select name="utcOffset" class="offset-select" required></select></label>
+                <p class="field-hint">Times are saved with this explicit UTC offset. Windows do not repeat.</p>
+                <button class="button button-primary" type="submit">Add window</button>
+              </form>
+            </details>
+          </section>
+
+          <section class="panel calendar-panel" aria-labelledby="calendar-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">CONFIRMED AND CANCELLED</p>
+                <h2 id="calendar-title">Appointment calendar</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">▦</span>
+            </div>
+            <div id="appointment-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading appointments…</p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="page-footer">Luna Business <span aria-hidden="true">·</span> Owner workspace</footer>
+  </body>
+</html>
