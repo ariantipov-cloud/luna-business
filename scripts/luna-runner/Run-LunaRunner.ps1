@@ -57,8 +57,9 @@ function Invoke-Gh {
 }
 
 function Assert-AllowedCheckout {
-    $topLevel = (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', '--show-toplevel')).Trim()
-    if (-not [string]::Equals($topLevel, $RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    $topLevel = (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', '--show-toplevel')).Trim().Replace('/', '\').TrimEnd('\')
+    $expectedRoot = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    if (-not [string]::Equals($topLevel, $expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Runner is not located at the root of its luna-business checkout.'
     }
 
