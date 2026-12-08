@@ -1,6 +1,6 @@
 # Mission 018 — Owner-reviewed campaign strategy ideas
 
-Status: implemented and locally verified; CI and Railway development deployment are pending.
+Status: implemented, verified, and deployed to Railway `development`.
 
 ## Outcome
 
@@ -51,9 +51,20 @@ Local checks passed:
 - `git diff --check`: PASS.
 - Changed-file secret-pattern scan: no matches.
 
-CI and Railway development deployment are pending. No real provider request or
-client-data processing was part of verification; `AI_LIVE_REQUESTS_ENABLED`
-remains `false`.
+Additional verification:
+
+- GitHub CI run 21: PASS.
+- Railway development deployment `5fda3126-6685-47ec-a13c-1aa438abf610` from
+  feature commit `b5f26ef281168556de344084489df6ed59145fc3`: SUCCESS.
+- Direct HTTP GET checks for `/health`, `/owner`, `/owner-dashboard.js`, and
+  `/owner-dashboard.css`: all returned 200; the served dashboard script
+  contains the campaign-ideas endpoint.
+- `AI_LIVE_REQUESTS_ENABLED` was set to `false` before deployment. No real
+  provider request or client-data processing was part of verification.
+
+The HTTP check verifies the page and assets, not a signed-in production owner
+session. Railway still needs persistent PostgreSQL and `TELEGRAM_BOT_TOKEN` for
+the owner to sign in and use the dashboard.
 
 This only suggests goal and audience; it does not analyze historical campaign
 performance, choose discounts, or publish content. The product-wide AI
