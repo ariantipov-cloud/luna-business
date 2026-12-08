@@ -1,4 +1,4 @@
-import { TenantRegistry } from "./tenant-registry.ts";
+import type { TelegramEventType, TenantRepository } from "./repository.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -7,35 +7,6 @@ export type UpdateOutcome =
   | { status: "duplicate"; updateId: number }
   | { status: "ignored" }
   | { status: "invalid" };
-
-export class MemoryUpdateDeduplicator {
-  private readonly seen = new Set<number>();
-  private readonly order: number[] = [];
-  private readonly capacity: number;
-
-  constructor(capacity = 10_000) {
-    if (!Number.isInteger(capacity) || capacity < 1) {
-      throw new Error("Deduplicator capacity must be a positive integer");
-    }
-    this.capacity = capacity;
-  }
-
-  mark(updateId: number): boolean {
-    if (this.seen.has(updateId)) {
-      return false;
-    }
-
-    this.seen.add(updateId);
-    this.order.push(updateId);
-    if (this.order.length > this.capacity) {
-      const oldest = this.order.shift();
-      if (oldest !== undefined) {
-        this.seen.delete(oldest);
-      }
-    }
-    return true;
-  }
-}
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,7 +17,7 @@ function nonEmptyString(value: unknown): value is string {
 }
 
 interface EventDetails {
-  eventType: string;
+  eventType: TelegramEventType;
   connectionId: string;
   connectionUpdate?: { ownerId: string; enabled: boolean };
 }
@@ -90,45 +61,39 @@ function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invali
 }
 
 /** Routes only event metadata; message text and media are never retained. */
-export function processTelegramUpdate(
+export async function processTelegramUpdate(
   rawUpdate: unknown,
-  tenants: TenantRegistry,
-  deduplicator: MemoryUpdateDeduplicator
-): UpdateOutcome {
+  repository: TenantRepository
+): Promise<UpdateOutcome> {
   if (!isRecord(rawUpdate) || typeof rawUpdate.update_id !== "number" ||
       !Number.isSafeInteger(rawUpdate.update_id) || rawUpdate.update_id < 0) {
     return { status: "invalid" };
   }
 
   const details = getEventDetails(rawUpdate);
-  if (details === "invalid") {
-    return { status: "invalid" };
-  }
-  if (details === "ignored") {
-    return { status: "ignored" };
-  }
+  if (details === "invalid") return { status: "invalid" };
+  if (details === "ignored") return { status: "ignored" };
 
-  const updateId = Number(rawUpdate.update_id);
-  if (!deduplicator.mark(updateId)) {
-    return { status: "duplicate", updateId };
-  }
+  const updateId = rawUpdate.update_id;
+  return repository.transaction(async (transaction) => {
+    if (!await transaction.claimProcessedUpdate(updateId, details.eventType, details.connectionId)) {
+      return { status: "duplicate", updateId };
+    }
 
-  let tenantId = tenants.tenantForConnection(details.connectionId);
-  if (details.connectionUpdate !== undefined) {
-    const mapped = details.connectionUpdate.enabled
-      ? tenants.connect(details.connectionId, details.connectionUpdate.ownerId)
-      : tenants.disconnect(details.connectionId, details.connectionUpdate.ownerId);
-    if (!mapped) {
+    let tenantId: string | undefined;
+    if (details.connectionUpdate !== undefined) {
+      tenantId = details.connectionUpdate.enabled
+        ? await transaction.enableConnection(details.connectionId, details.connectionUpdate.ownerId)
+        : await transaction.disableConnection(details.connectionId, details.connectionUpdate.ownerId);
+    } else {
+      tenantId = await transaction.tenantForEnabledConnection(details.connectionId);
+    }
+
+    if (tenantId === undefined) {
+      await transaction.forgetProcessedUpdate(updateId);
       return { status: "ignored" };
     }
-    if (details.connectionUpdate.enabled) {
-      tenantId = tenants.tenantForConnection(details.connectionId);
-    }
-  }
 
-  if (tenantId === undefined) {
-    return { status: "ignored" };
-  }
-
-  return { status: "accepted", eventType: details.eventType, tenantId, updateId };
+    return { status: "accepted", eventType: details.eventType, tenantId, updateId };
+  });
 }

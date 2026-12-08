@@ -1,6 +1,7 @@
 # Mission 000 — Telegram feasibility and local foundation
 
 Status: local foundation implemented; no Telegram account was connected and no deployment was performed.
+This document records the state at the close of Mission 000. Tenant-scoped persistence added later is described in [Mission 001](MISSION-001.md).
 Research checked: 2026-12-08 against the official Telegram pages linked below.
 
 ## Supported by official Telegram documentation

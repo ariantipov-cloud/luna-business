@@ -1,8 +1,10 @@
-# Development plan v0.1
-Status: planning; live integration not verified.
+# Development plan v0.2
+Status: the local tenant-scoped PostgreSQL foundation is implemented and tested
+with PGlite. A live PostgreSQL service, Telegram account and deployment have not
+been tested.
 Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI. Modular monolith initially.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
-1. Foundation: auth with server-side Telegram initData validation, tenant-scoped database, migrations, CI, health endpoint, secrets, tests.
+1. Foundation: local HTTP/initData/webhook checks and versioned tenant-scoped PostgreSQL persistence are implemented. Production owner/workspace authentication, privacy/retention workflows, live PostgreSQL verification, CI and deployment review remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days.
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
@@ -10,3 +12,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
+
+For database configuration, migration apply/rollback commands, stored fields,
+and the distinction between PGlite tests and an external PostgreSQL check, see
+[Mission 001](MISSION-001.md).

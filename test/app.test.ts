@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAppServer } from "../src/app.ts";
-import { TenantRegistry } from "../src/tenant-registry.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import {
   buildSignedInitData,
   SYNTHETIC_BOT_TOKEN,
@@ -13,13 +13,14 @@ import {
 } from "../synthetic-fixtures.ts";
 
 test("serves health and validates webhook, initData, and booking routes locally", async () => {
-  const tenants = new TenantRegistry();
-  tenants.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+  const repository = new MemoryTenantRepository();
+  await repository.createWorkspace(SYNTHETIC_TENANT_ID);
+  await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
   const server = createAppServer({
     webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
     botToken: SYNTHETIC_BOT_TOKEN,
     botUsername: "example_business_bot",
-    tenants,
+    repository,
     nowSeconds: () => 1_800_000_000
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

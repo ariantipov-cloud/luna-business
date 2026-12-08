@@ -2,8 +2,9 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { parseBookingDeepLink } from "./booking-links.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
-import { TenantRegistry } from "./tenant-registry.ts";
-import { MemoryUpdateDeduplicator, processTelegramUpdate } from "./updates.ts";
+import { MemoryTenantRepository } from "./memory-repository.ts";
+import type { TenantRepository } from "./repository.ts";
+import { processTelegramUpdate } from "./updates.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -11,8 +12,7 @@ export interface AppOptions {
   webhookSecret: string;
   botToken?: string;
   botUsername: string;
-  tenants?: TenantRegistry;
-  deduplicator?: MemoryUpdateDeduplicator;
+  repository?: TenantRepository;
   nowSeconds?: () => number;
 }
 
@@ -59,8 +59,7 @@ function sendJson(response: import("node:http").ServerResponse, statusCode: numb
 }
 
 export function createAppServer(options: AppOptions): Server {
-  const tenants = options.tenants ?? new TenantRegistry();
-  const deduplicator = options.deduplicator ?? new MemoryUpdateDeduplicator();
+  const repository = options.repository ?? new MemoryTenantRepository();
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
 
   return createServer(async (request, response) => {
@@ -96,15 +95,18 @@ export function createAppServer(options: AppOptions): Server {
 
       try {
         const update = await readJson(request);
-        const outcome = processTelegramUpdate(update, tenants, deduplicator);
+        const outcome = await processTelegramUpdate(update, repository);
         if (outcome.status === "invalid") {
           sendJson(response, 400, { error: "invalid_update" });
           return;
         }
         sendJson(response, 200, { ok: true });
       } catch (error) {
-        const statusCode = error instanceof RequestBodyError ? error.statusCode : 400;
-        sendJson(response, statusCode, { error: statusCode === 413 ? "payload_too_large" : "invalid_request" });
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 500;
+        const errorCode = statusCode === 413 ? "payload_too_large"
+          : statusCode === 500 ? "storage_unavailable"
+            : "invalid_request";
+        sendJson(response, statusCode, { error: errorCode });
       }
       return;
     }

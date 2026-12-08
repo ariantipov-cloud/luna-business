@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TenantRegistry } from "../src/tenant-registry.ts";
-import { MemoryUpdateDeduplicator, processTelegramUpdate } from "../src/updates.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import { processTelegramUpdate } from "../src/updates.ts";
 import {
   SYNTHETIC_CONNECTION_ID,
   SYNTHETIC_OWNER_ID,
@@ -10,20 +10,23 @@ import {
   syntheticConnectionUpdate
 } from "../synthetic-fixtures.ts";
 
-test("maps connection and message updates to the tenant bound to the owner", () => {
-  const tenants = new TenantRegistry();
-  const deduplicator = new MemoryUpdateDeduplicator();
-  assert.equal(tenants.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+async function boundRepository(): Promise<MemoryTenantRepository> {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  return repository;
+}
 
-  const connection = processTelegramUpdate(syntheticConnectionUpdate, tenants, deduplicator);
-  assert.deepEqual(connection, {
+test("routes only metadata to the workspace bound to the Telegram owner", async () => {
+  const repository = await boundRepository();
+
+  assert.deepEqual(await processTelegramUpdate(syntheticConnectionUpdate, repository), {
     status: "accepted",
     eventType: "business_connection",
     tenantId: SYNTHETIC_TENANT_ID,
     updateId: 100_001
   });
-
-  const message = processTelegramUpdate(syntheticBusinessMessageUpdate, tenants, deduplicator);
+  const message = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository);
   assert.deepEqual(message, {
     status: "accepted",
     eventType: "business_message",
@@ -33,63 +36,62 @@ test("maps connection and message updates to the tenant bound to the owner", () 
   assert.equal(JSON.stringify(message).includes("SYNTHETIC FIXTURE ONLY"), false);
 });
 
-test("deduplicates webhook retries and rejects unbound owners", () => {
-  const tenants = new TenantRegistry();
-  const deduplicator = new MemoryUpdateDeduplicator();
-  tenants.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+test("does not retain update IDs for unmapped events and deduplicates accepted retries", async () => {
+  const repository = new MemoryTenantRepository();
+  const retry = structuredClone(syntheticConnectionUpdate);
+  retry.update_id = 100_030;
 
-  assert.equal(processTelegramUpdate(syntheticConnectionUpdate, tenants, deduplicator).status, "accepted");
-  assert.deepEqual(processTelegramUpdate(syntheticConnectionUpdate, tenants, deduplicator), {
-    status: "duplicate",
-    updateId: 100_001
-  });
-
-  const unbound = structuredClone(syntheticConnectionUpdate);
-  unbound.update_id = 100_010;
-  unbound.business_connection.user.id = 700_000_099;
-  assert.deepEqual(processTelegramUpdate(unbound, tenants, deduplicator), { status: "ignored" });
+  assert.deepEqual(await processTelegramUpdate(retry, repository), { status: "ignored" });
+  await repository.createWorkspace(SYNTHETIC_TENANT_ID);
+  await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+  assert.equal((await processTelegramUpdate(retry, repository)).status, "accepted");
+  assert.deepEqual(await processTelegramUpdate(retry, repository), { status: "duplicate", updateId: 100_030 });
 });
 
-test("keeps separate connections in separate tenant mappings", () => {
-  const tenants = new TenantRegistry();
-  const deduplicator = new MemoryUpdateDeduplicator();
-  tenants.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
-  tenants.bindOwner("700000002", "tenant_demo_002");
+test("a connection cannot be reassigned across workspaces", async () => {
+  const repository = await boundRepository();
+  await repository.createWorkspace("tenant_demo_002");
+  await repository.bindOwner("700000002", "tenant_demo_002");
+  assert.equal((await processTelegramUpdate(syntheticConnectionUpdate, repository)).status, "accepted");
 
-  processTelegramUpdate(syntheticConnectionUpdate, tenants, deduplicator);
-  const secondConnection = {
-    update_id: 100_003,
-    business_connection: {
-      ...syntheticConnectionUpdate.business_connection,
-      id: "business_connection_demo_002",
-      user: { id: 700_000_002, is_bot: false, first_name: "Synthetic Owner Two" }
-    }
-  };
-  processTelegramUpdate(secondConnection, tenants, deduplicator);
-
-  assert.equal(tenants.tenantForConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
-  assert.equal(tenants.tenantForConnection("business_connection_demo_002"), "tenant_demo_002");
+  const attemptedReassignment = structuredClone(syntheticConnectionUpdate);
+  attemptedReassignment.update_id = 100_031;
+  attemptedReassignment.business_connection.user.id = 700_000_002;
+  assert.deepEqual(await processTelegramUpdate(attemptedReassignment, repository), { status: "ignored" });
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
 });
 
-test("a disabled connection is removed and subsequent messages are ignored", () => {
-  const tenants = new TenantRegistry();
-  const deduplicator = new MemoryUpdateDeduplicator();
-  tenants.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
-  processTelegramUpdate(syntheticConnectionUpdate, tenants, deduplicator);
+test("disabled connections stop routing messages", async () => {
+  const repository = await boundRepository();
+  await processTelegramUpdate(syntheticConnectionUpdate, repository);
 
   const disabled = {
     update_id: 100_020,
     business_connection: { ...syntheticConnectionUpdate.business_connection, is_enabled: false }
   };
-  assert.equal(processTelegramUpdate(disabled, tenants, deduplicator).status, "accepted");
-  assert.equal(tenants.tenantForConnection(SYNTHETIC_CONNECTION_ID), undefined);
-  assert.equal(processTelegramUpdate({ ...syntheticBusinessMessageUpdate, update_id: 100_021 }, tenants, deduplicator).status, "ignored");
+  assert.equal((await processTelegramUpdate(disabled, repository)).status, "accepted");
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+  assert.equal((await processTelegramUpdate({ ...syntheticBusinessMessageUpdate, update_id: 100_021 }, repository)).status, "ignored");
 });
 
-test("limits the in-memory dedupe window", () => {
-  const deduplicator = new MemoryUpdateDeduplicator(2);
-  assert.equal(deduplicator.mark(1), true);
-  assert.equal(deduplicator.mark(2), true);
-  assert.equal(deduplicator.mark(3), true);
-  assert.equal(deduplicator.mark(1), true);
+test("storage failure rolls back the update claim and connection change", async () => {
+  class FailingRepository extends MemoryTenantRepository {
+    failOnce = true;
+
+    override async enableConnection(connectionId: string, ownerId: string): Promise<string | undefined> {
+      const result = await super.enableConnection(connectionId, ownerId);
+      if (this.failOnce) {
+        this.failOnce = false;
+        throw new Error("synthetic storage failure");
+      }
+      return result;
+    }
+  }
+
+  const repository = new FailingRepository();
+  await repository.createWorkspace(SYNTHETIC_TENANT_ID);
+  await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+  await assert.rejects(processTelegramUpdate(syntheticConnectionUpdate, repository), /synthetic storage failure/);
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+  assert.equal((await processTelegramUpdate(syntheticConnectionUpdate, repository)).status, "accepted");
 });
