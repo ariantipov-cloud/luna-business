@@ -52,7 +52,14 @@ request gates remain in place.
 - `pnpm.cmd check:browser`: PASS.
 - Tests use synthetic owner, service, appointment and calendar data. No paid
   provider request or customer-data processing occurred.
-- Railway deployment is recorded after the branch deployment check completes.
+Railway `development` deployment `633d4c5a-d566-4e5d-926f-5297f9772796` from
+commit `4e013d7e8b823a0b1696a27eaaa64729fe68fe92` completed successfully.
+`GET /health` and `GET /owner` on
+`https://luna-business-api-development.up.railway.app` both returned HTTP 200.
+`AI_LIVE_REQUESTS_ENABLED` is set to `false`; the OpenAI and xAI key names are
+present but values are hidden in this verification. No live provider requests
+or customer-data processing occurred. The environment still has no database or
+Telegram bot token, so persistent owner login is unavailable.
 
 ## Rollback
 
