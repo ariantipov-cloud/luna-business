@@ -154,6 +154,22 @@ test("marketing profiles, campaign history and feedback persist within their wor
     assert.equal(feedback?.rating, "helpful");
     assert.equal(feedback?.note, "Keep the concise opening");
     assert.ok(feedback?.updatedAt);
+    assert.deepEqual(
+      (await repository.getHelpfulMarketingCampaignExamples(workspaceA, [campaignA.campaignId, campaignB.campaignId]))
+        .map((campaign) => campaign.campaignId),
+      [campaignA.campaignId]
+    );
+    await repository.updateMarketingCampaignFeedback(workspaceB, campaignB.campaignId, { rating: "helpful" });
+    assert.deepEqual(
+      (await repository.getHelpfulMarketingCampaignExamples(workspaceA, [campaignA.campaignId, campaignB.campaignId]))
+        .map((campaign) => campaign.campaignId),
+      [campaignA.campaignId]
+    );
+    assert.deepEqual(
+      (await repository.getHelpfulMarketingCampaignExamples(workspaceB, [campaignA.campaignId, campaignB.campaignId]))
+        .map((campaign) => campaign.campaignId),
+      [campaignB.campaignId]
+    );
     assert.equal(await repository.updateMarketingCampaignFeedback(workspaceA, campaignB.campaignId, {
       rating: "needs_changes"
     }), undefined);

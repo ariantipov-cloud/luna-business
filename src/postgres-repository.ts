@@ -320,6 +320,28 @@ export class PostgresTenantRepository implements TenantRepository {
     return result.rows.map(marketingCampaignFromRow);
   }
 
+  async getHelpfulMarketingCampaignExamples(
+    workspaceId: string,
+    campaignIds: string[]
+  ): Promise<MarketingCampaignRecord[]> {
+    if (campaignIds.length === 0) return [];
+    const result = await this.queryable.query<{
+      campaign_id: string;
+      provider: MarketingProvider;
+      brief: unknown;
+      draft: string;
+      feedback_rating: "helpful" | "needs_changes" | null;
+      feedback_note: string | null;
+      feedback_updated_at: string | Date | null;
+      created_at: string | Date;
+    }>(
+      "SELECT " + MARKETING_CAMPAIGN_SELECT +
+        " FROM marketing_campaigns WHERE workspace_id = $1 AND campaign_id = ANY($2::text[]) AND feedback_rating = 'helpful' ORDER BY array_position($2::text[], campaign_id)",
+      [workspaceId, campaignIds]
+    );
+    return result.rows.map(marketingCampaignFromRow);
+  }
+
   async updateMarketingCampaignFeedback(
     workspaceId: string,
     campaignId: string,

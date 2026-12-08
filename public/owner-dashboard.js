@@ -34,6 +34,7 @@ const marketingSaveButton = document.getElementById("marketing-save");
 const marketingCopyButton = document.getElementById("marketing-copy");
 const marketingCampaignList = document.getElementById("marketing-campaign-list");
 const marketingHistoryMoreButton = document.getElementById("marketing-history-more");
+const marketingExampleStatus = document.getElementById("marketing-example-status");
 
 let authenticated = false;
 let sessionExpired = false;
@@ -46,6 +47,7 @@ let marketingProfile = null;
 let marketingCampaigns = [];
 let marketingCampaignsHaveMore = false;
 let currentMarketingCampaign = null;
+const selectedMarketingExampleIds = new Set();
 const dirtyForms = new Set();
 
 class ApiError extends Error {
@@ -558,6 +560,23 @@ function marketingCampaignCard(campaign) {
   const draft = textElement("pre", campaign.draft, "marketing-draft");
   card.append(draft);
 
+  if (campaign.feedback?.rating === "helpful") {
+    const exampleLabel = document.createElement("label");
+    exampleLabel.className = "checkbox-label";
+    const exampleCheckbox = document.createElement("input");
+    exampleCheckbox.type = "checkbox";
+    exampleCheckbox.name = "marketingCampaignExample";
+    exampleCheckbox.value = campaign.campaignId;
+    exampleCheckbox.checked = selectedMarketingExampleIds.has(campaign.campaignId);
+    exampleCheckbox.addEventListener("change", () => {
+      if (exampleCheckbox.checked) selectedMarketingExampleIds.add(campaign.campaignId);
+      else selectedMarketingExampleIds.delete(campaign.campaignId);
+      updateMarketingExampleSelection();
+    });
+    exampleLabel.append(exampleCheckbox, textElement("span", "Use as a tone and structure example for the next live campaign"));
+    card.append(exampleLabel);
+  }
+
   const noteLabel = textElement("label", "Optional improvement note (no customer information)");
   const note = document.createElement("textarea");
   note.rows = 2;
@@ -592,7 +611,21 @@ function marketingCampaignCard(campaign) {
   const remove = makeButton("Delete", "button button-danger button-small", () => { void deleteMarketingCampaign(campaign); });
   actions.append(useful, needsChanges, copy, remove);
   card.append(actions);
+  updateMarketingExampleSelection();
   return card;
+}
+
+function updateMarketingExampleSelection() {
+  const checkboxes = [...marketingCampaignList.querySelectorAll("input[name='marketingCampaignExample']")];
+  for (const checkbox of checkboxes) {
+    checkbox.disabled = !checkbox.checked && selectedMarketingExampleIds.size >= 2;
+  }
+  if (marketingExampleStatus) {
+    const count = selectedMarketingExampleIds.size;
+    marketingExampleStatus.textContent = count === 0
+      ? "Only drafts marked Useful can be selected. Choose up to 2. For a confirmed live request, the first 3,000 characters of each selected draft are sent to the chosen provider for tone and structure only. Preview ignores these examples."
+      : `${count} example${count === 1 ? "" : "s"} selected for one live request. Preview ignores them; a live request will ask you to confirm before sending them.`;
+  }
 }
 
 function renderMarketingCampaigns() {
@@ -605,6 +638,7 @@ function renderMarketingCampaigns() {
     }
   }
   marketingHistoryMoreButton.hidden = !marketingCampaignsHaveMore;
+  updateMarketingExampleSelection();
 }
 
 async function loadMarketingCampaigns(append = false) {
@@ -657,6 +691,7 @@ async function saveMarketingCampaignFeedback(campaign, rating, noteText) {
     marketingCampaigns = marketingCampaigns.map((item) =>
       item.campaignId === campaign.campaignId ? { ...item, feedback: result.feedback } : item
     );
+    if (result.feedback.rating !== "helpful") selectedMarketingExampleIds.delete(campaign.campaignId);
     renderMarketingCampaigns();
     setNotice("Campaign feedback saved in this workspace.", "success");
   } catch (error) {
@@ -670,6 +705,7 @@ async function deleteMarketingCampaign(campaign) {
     await requestJson("/api/owner/marketing/campaigns/" + encodeURIComponent(campaign.campaignId), {
       method: "DELETE"
     });
+    selectedMarketingExampleIds.delete(campaign.campaignId);
     await loadMarketingCampaigns(false);
     setNotice("Saved campaign draft deleted.", "success");
   } catch (error) {
@@ -704,7 +740,18 @@ async function createMarketingDraft(event) {
     setNotice("Select at least one active service for this campaign.", "error");
     return;
   }
-  if (provider !== "mock" && !window.confirm("This request uses paid API credits from the selected provider. Continue?")) return;
+  const exampleIds = provider === "mock" ? [] : [...selectedMarketingExampleIds];
+  if (provider !== "mock") {
+    const providerName = provider === "openai" ? "OpenAI" : "Grok";
+    const exampleDisclosure = exampleIds.length > 0
+      ? ` It will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
+      : "";
+    if (!window.confirm(
+      `This sends your saved business profile, selected service details, and campaign brief to ${providerName} and uses paid API credits.${exampleDisclosure} Continue?`
+    )) return;
+    selectedMarketingExampleIds.clear();
+    renderMarketingCampaigns();
+  }
   setBusy(form, true);
   try {
     const result = await requestJson("/api/owner/marketing/generate", {
@@ -715,7 +762,8 @@ async function createMarketingDraft(event) {
         goal: formValue(form, "goal"),
         audience: formValue(form, "audience"),
         brandVoice: formValue(form, "brandVoice"),
-        constraints: formValue(form, "constraints")
+        constraints: formValue(form, "constraints"),
+        campaignExampleIds: exampleIds
       })
     });
     marketingDraft.textContent = result.draft;
@@ -724,7 +772,11 @@ async function createMarketingDraft(event) {
     currentMarketingCampaign = { provider: result.provider, brief: result.brief, draft: result.draft };
     marketingSaveButton.disabled = false;
     marketingSaveButton.textContent = "Save to history";
-    setNotice(result.provider === "mock" ? "Preview draft created without an AI API call." : "Campaign draft created.", "success");
+    setNotice(result.provider === "mock"
+      ? "Preview draft created without an AI API call. Saved examples were not used."
+      : result.exampleCount > 0
+        ? `Campaign draft created using ${result.exampleCount} selected style example${result.exampleCount === 1 ? "" : "s"}.`
+        : "Campaign draft created.", "success");
   } catch (error) {
     showApiFailure("Creating the campaign draft", error);
   } finally {
@@ -1168,6 +1220,7 @@ async function logout() {
     marketingProfile = null;
     marketingCampaigns = [];
     marketingCampaignsHaveMore = false;
+    selectedMarketingExampleIds.clear();
     currentMarketingCampaign = null;
     marketingDraft.textContent = "";
     marketingResult.hidden = true;

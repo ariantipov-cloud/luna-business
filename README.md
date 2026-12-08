@@ -76,6 +76,8 @@ validation rules, currency-separated summaries, and rollback behavior.
 See [Mission 012](docs/MISSION-012.md) for mock-first AI campaign generation,
 and [Mission 013](docs/MISSION-013.md) for reusable marketing profiles, saved
 campaign history, owner feedback, workspace isolation, and deletion behavior.
+See [Mission 014](docs/MISSION-014.md) for explicit, one-request use of helpful
+saved campaigns as optional style examples.
 
 Run the project checks with:
 

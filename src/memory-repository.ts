@@ -234,6 +234,18 @@ export class MemoryTenantRepository implements TenantRepository {
       .map((campaign) => this.publicMarketingCampaign(campaign));
   }
 
+  async getHelpfulMarketingCampaignExamples(
+    workspaceId: string,
+    campaignIds: string[]
+  ): Promise<MarketingCampaignRecord[]> {
+    return campaignIds.flatMap((campaignId) => {
+      const campaign = this.state.marketingCampaigns.get(campaignId);
+      return campaign?.workspaceId === workspaceId && campaign.feedback?.rating === "helpful"
+        ? [this.publicMarketingCampaign(campaign)]
+        : [];
+    });
+  }
+
   async updateMarketingCampaignFeedback(
     workspaceId: string,
     campaignId: string,
