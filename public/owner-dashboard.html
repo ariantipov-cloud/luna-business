@@ -70,6 +70,18 @@
             </div>
             <p class="field-hint">Creates a draft from the business details and services you select. Nothing is posted or sent. Do not include private customer information.</p>
             <p id="marketing-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
+            <details class="form-disclosure">
+              <summary>Reusable business profile</summary>
+              <p class="field-hint">Saved in this workspace and reused for campaign drafts. Store marketing facts only, never customer details or chat text.</p>
+              <form id="marketing-profile-form" class="form-stack">
+                <label>Business name <span class="muted">(optional)</span><input name="businessName" type="text" maxlength="120" autocomplete="organization"></label>
+                <label>What does this business do? <span class="muted">(optional)</span><textarea name="businessSummary" rows="3" maxlength="1000" placeholder="Describe the services using facts you can confirm"></textarea></label>
+                <label>Typical audience <span class="muted">(optional)</span><textarea name="defaultAudience" rows="2" maxlength="500"></textarea></label>
+                <label>Brand voice <span class="muted">(optional)</span><input name="brandVoice" type="text" maxlength="300" autocomplete="off" placeholder="Warm, calm, expert"></label>
+                <label>Marketing facts or restrictions <span class="muted">(optional)</span><textarea name="constraints" rows="2" maxlength="500" placeholder="Claims to include or avoid"></textarea></label>
+                <button class="button button-quiet" type="submit">Save business profile</button>
+              </form>
+            </details>
             <form id="marketing-form" class="form-stack">
               <label>AI provider
                 <select name="provider" required>
@@ -87,14 +99,25 @@
               <label>Campaign goal<textarea name="goal" rows="2" maxlength="500" required placeholder="For example: introduce a new service"></textarea></label>
               <label>Who is it for?<textarea name="audience" rows="2" maxlength="500" required placeholder="Describe the people you want to reach"></textarea></label>
               <label>Brand voice <span class="muted">(optional)</span><input name="brandVoice" type="text" maxlength="300" autocomplete="off" placeholder="Warm, calm, expert"></label>
-              <label>Facts to emphasize or avoid <span class="muted">(optional)</span><textarea name="constraints" rows="2" maxlength="500" placeholder="Only include claims you can verify"></textarea></label>
+              <label>Campaign-specific facts to emphasize or avoid <span class="muted">(optional)</span><textarea name="constraints" rows="2" maxlength="500" placeholder="Only include claims you can verify"></textarea></label>
               <p id="marketing-provider-hint" class="field-hint">Preview mode does not use OpenAI, Grok, or API credits.</p>
               <button class="button button-primary" type="submit">Create campaign draft</button>
             </form>
             <section id="marketing-result" class="marketing-result" aria-labelledby="marketing-result-title" hidden>
               <h3 id="marketing-result-title" class="subsection-title">Draft</h3>
               <pre id="marketing-draft" class="marketing-draft"></pre>
-              <button id="marketing-copy" class="button button-quiet" type="button">Copy draft</button>
+              <div class="button-row">
+                <button id="marketing-save" class="button button-primary" type="button" disabled>Save to history</button>
+                <button id="marketing-copy" class="button button-quiet" type="button">Copy draft</button>
+              </div>
+            </section>
+            <section class="marketing-history" aria-labelledby="marketing-history-title">
+              <h3 id="marketing-history-title" class="subsection-title">Saved campaign history</h3>
+              <p class="field-hint">Only drafts you save appear here. History and feedback stay in this workspace and are not added to future AI requests automatically.</p>
+              <div id="marketing-campaign-list" class="stack-list" aria-live="polite">
+                <p class="muted">Loading saved campaigns…</p>
+              </div>
+              <button id="marketing-history-more" class="button button-quiet button-small" type="button" hidden>Load more</button>
             </section>
           </section>
 

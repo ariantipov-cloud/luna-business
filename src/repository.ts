@@ -8,6 +8,15 @@ import type {
   AvailabilityWindowRecord
 } from "./appointments.ts";
 import type {
+  MarketingBrandProfile,
+  MarketingBrandProfileInput,
+  MarketingCampaignFeedback,
+  MarketingCampaignFeedbackInput,
+  MarketingCampaignInput,
+  MarketingCampaignListOptions,
+  MarketingCampaignRecord
+} from "./marketing.ts";
+import type {
   LedgerEntryInput,
   LedgerEntryListOptions,
   LedgerEntryPatch,
@@ -57,6 +66,22 @@ export interface LedgerRepository {
   summarizeLedgerEntries(workspaceId: string, period: LedgerPeriod): Promise<LedgerSummaryRecord[]>;
 }
 
+export interface MarketingRepository {
+  getMarketingBrandProfile(workspaceId: string): Promise<MarketingBrandProfile | undefined>;
+  saveMarketingBrandProfile(
+    workspaceId: string,
+    input: MarketingBrandProfileInput
+  ): Promise<MarketingBrandProfile | undefined>;
+  createMarketingCampaign(workspaceId: string, input: MarketingCampaignInput): Promise<MarketingCampaignRecord | undefined>;
+  listMarketingCampaigns(workspaceId: string, options: MarketingCampaignListOptions): Promise<MarketingCampaignRecord[]>;
+  updateMarketingCampaignFeedback(
+    workspaceId: string,
+    campaignId: string,
+    input: MarketingCampaignFeedbackInput
+  ): Promise<MarketingCampaignFeedback | undefined>;
+  removeMarketingCampaign(workspaceId: string, campaignId: string): Promise<boolean>;
+}
+
 export interface TelegramOwnerBindingRepository {
   bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean>;
   workspaceForOwner(telegramUserId: string): Promise<string | undefined>;
@@ -96,6 +121,7 @@ export interface TenantRepositorySession extends
   BookingRequestRepository,
   AvailabilityRepository,
   LedgerRepository,
+  MarketingRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
   ProcessedUpdateRepository,

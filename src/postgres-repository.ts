@@ -18,6 +18,19 @@ import {
   type LedgerPeriod,
   type LedgerSummaryRecord
 } from "./ledger.ts";
+import {
+  newMarketingCampaignId,
+  parseMarketingBrief,
+  validMarketingCampaignId,
+  type MarketingBrandProfile,
+  type MarketingBrandProfileInput,
+  type MarketingCampaignFeedback,
+  type MarketingCampaignFeedbackInput,
+  type MarketingCampaignInput,
+  type MarketingCampaignListOptions,
+  type MarketingCampaignRecord,
+  type MarketingProvider
+} from "./marketing.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
@@ -113,6 +126,61 @@ function firstValue<Row extends Record<string, unknown>>(result: SqlQueryResult<
   return result.rows[0]?.[key];
 }
 
+function timestampText(value: string | Date): string {
+  return new Date(value).toISOString();
+}
+
+function marketingBrandProfileFromRow(row: {
+  business_name: string;
+  business_summary: string;
+  default_audience: string;
+  brand_voice: string;
+  constraints_text: string;
+  updated_at: string | Date | null;
+}): MarketingBrandProfile {
+  return {
+    businessName: row.business_name,
+    businessSummary: row.business_summary,
+    defaultAudience: row.default_audience,
+    brandVoice: row.brand_voice,
+    constraints: row.constraints_text,
+    updatedAt: row.updated_at === null ? null : timestampText(row.updated_at)
+  };
+}
+
+function marketingCampaignFromRow(row: {
+  campaign_id: string;
+  provider: MarketingProvider;
+  brief: unknown;
+  draft: string;
+  feedback_rating: "helpful" | "needs_changes" | null;
+  feedback_note: string | null;
+  feedback_updated_at: string | Date | null;
+  created_at: string | Date;
+}): MarketingCampaignRecord {
+  const brief = parseMarketingBrief(row.brief);
+  if (brief === undefined) throw new Error("Stored marketing campaign brief is invalid");
+  const feedback: MarketingCampaignFeedback | null = row.feedback_rating === null ||
+      row.feedback_updated_at === null
+    ? null
+    : {
+        rating: row.feedback_rating,
+        ...(row.feedback_note === null ? {} : { note: row.feedback_note }),
+        updatedAt: timestampText(row.feedback_updated_at)
+      };
+  return {
+    campaignId: row.campaign_id,
+    provider: row.provider,
+    brief,
+    draft: row.draft,
+    feedback,
+    createdAt: timestampText(row.created_at)
+  };
+}
+
+const MARKETING_CAMPAIGN_SELECT =
+  "campaign_id, provider, brief, draft, feedback_rating, feedback_note, feedback_updated_at, created_at";
+
 /** PostgreSQL repository. All values are passed separately from SQL text. */
 export class PostgresTenantRepository implements TenantRepository {
   private readonly queryable: SqlQueryable;
@@ -146,6 +214,146 @@ export class PostgresTenantRepository implements TenantRepository {
       [workspaceId]
     );
     return firstValue(result, "public_slug") as string | undefined;
+  }
+
+  async getMarketingBrandProfile(workspaceId: string): Promise<MarketingBrandProfile | undefined> {
+    const result = await this.queryable.query<{
+      business_name: string;
+      business_summary: string;
+      default_audience: string;
+      brand_voice: string;
+      constraints_text: string;
+      updated_at: string | Date | null;
+    }>(
+      [
+        "SELECT COALESCE(profile.business_name, '') AS business_name,",
+        "COALESCE(profile.business_summary, '') AS business_summary,",
+        "COALESCE(profile.default_audience, '') AS default_audience,",
+        "COALESCE(profile.brand_voice, '') AS brand_voice,",
+        "COALESCE(profile.constraints_text, '') AS constraints_text, profile.updated_at",
+        "FROM workspaces AS workspace",
+        "LEFT JOIN marketing_brand_profiles AS profile USING (workspace_id)",
+        "WHERE workspace.workspace_id = $1"
+      ].join(" "),
+      [workspaceId]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : marketingBrandProfileFromRow(row);
+  }
+
+  async saveMarketingBrandProfile(
+    workspaceId: string,
+    input: MarketingBrandProfileInput
+  ): Promise<MarketingBrandProfile | undefined> {
+    const result = await this.queryable.query<{
+      business_name: string;
+      business_summary: string;
+      default_audience: string;
+      brand_voice: string;
+      constraints_text: string;
+      updated_at: string | Date;
+    }>(
+      [
+        "INSERT INTO marketing_brand_profiles",
+        "(workspace_id, business_name, business_summary, default_audience, brand_voice, constraints_text)",
+        "SELECT $1, $2, $3, $4, $5, $6",
+        "WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $1)",
+        "ON CONFLICT (workspace_id) DO UPDATE SET",
+        "business_name = EXCLUDED.business_name,",
+        "business_summary = EXCLUDED.business_summary,",
+        "default_audience = EXCLUDED.default_audience,",
+        "brand_voice = EXCLUDED.brand_voice,",
+        "constraints_text = EXCLUDED.constraints_text,",
+        "updated_at = CURRENT_TIMESTAMP",
+        "RETURNING business_name, business_summary, default_audience, brand_voice, constraints_text, updated_at"
+      ].join(" "),
+      [workspaceId, input.businessName, input.businessSummary, input.defaultAudience, input.brandVoice, input.constraints]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : marketingBrandProfileFromRow(row);
+  }
+
+  async createMarketingCampaign(
+    workspaceId: string,
+    input: MarketingCampaignInput
+  ): Promise<MarketingCampaignRecord | undefined> {
+    const result = await this.queryable.query<{
+      campaign_id: string;
+      provider: MarketingProvider;
+      brief: unknown;
+      draft: string;
+      feedback_rating: "helpful" | "needs_changes" | null;
+      feedback_note: string | null;
+      feedback_updated_at: string | Date | null;
+      created_at: string | Date;
+    }>(
+      [
+        "INSERT INTO marketing_campaigns (campaign_id, workspace_id, provider, brief, draft)",
+        "SELECT $1, $2, $3, $4::jsonb, $5",
+        "WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $2)",
+        "RETURNING " + MARKETING_CAMPAIGN_SELECT
+      ].join(" "),
+      [newMarketingCampaignId(), workspaceId, input.provider, JSON.stringify(input.brief), input.draft]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : marketingCampaignFromRow(row);
+  }
+
+  async listMarketingCampaigns(
+    workspaceId: string,
+    options: MarketingCampaignListOptions
+  ): Promise<MarketingCampaignRecord[]> {
+    const result = await this.queryable.query<{
+      campaign_id: string;
+      provider: MarketingProvider;
+      brief: unknown;
+      draft: string;
+      feedback_rating: "helpful" | "needs_changes" | null;
+      feedback_note: string | null;
+      feedback_updated_at: string | Date | null;
+      created_at: string | Date;
+    }>(
+      "SELECT " + MARKETING_CAMPAIGN_SELECT +
+        " FROM marketing_campaigns WHERE workspace_id = $1 ORDER BY created_at DESC, campaign_id DESC LIMIT $2 OFFSET $3",
+      [workspaceId, options.limit, options.offset]
+    );
+    return result.rows.map(marketingCampaignFromRow);
+  }
+
+  async updateMarketingCampaignFeedback(
+    workspaceId: string,
+    campaignId: string,
+    input: MarketingCampaignFeedbackInput
+  ): Promise<MarketingCampaignFeedback | undefined> {
+    if (!validMarketingCampaignId(campaignId)) return undefined;
+    const result = await this.queryable.query<{
+      feedback_rating: "helpful" | "needs_changes";
+      feedback_note: string | null;
+      feedback_updated_at: string | Date;
+    }>(
+      [
+        "UPDATE marketing_campaigns",
+        "SET feedback_rating = $3, feedback_note = $4, feedback_updated_at = CURRENT_TIMESTAMP",
+        "WHERE workspace_id = $1 AND campaign_id = $2",
+        "RETURNING feedback_rating, feedback_note, feedback_updated_at"
+      ].join(" "),
+      [workspaceId, campaignId, input.rating, input.note ?? null]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      rating: row.feedback_rating,
+      ...(row.feedback_note === null ? {} : { note: row.feedback_note }),
+      updatedAt: timestampText(row.feedback_updated_at)
+    };
+  }
+
+  async removeMarketingCampaign(workspaceId: string, campaignId: string): Promise<boolean> {
+    if (!validMarketingCampaignId(campaignId)) return false;
+    const result = await this.queryable.query<{ campaign_id: string }>(
+      "DELETE FROM marketing_campaigns WHERE workspace_id = $1 AND campaign_id = $2 RETURNING campaign_id",
+      [workspaceId, campaignId]
+    );
+    return result.rows.length === 1;
   }
 
   async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {

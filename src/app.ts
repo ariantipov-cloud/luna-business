@@ -27,6 +27,9 @@ import {
 import {
   MarketingCampaignGenerator,
   MarketingProviderError,
+  parseMarketingBrandProfile,
+  parseMarketingCampaignFeedbackInput,
+  parseMarketingCampaignInput,
   parseMarketingGenerationRequest
 } from "./marketing.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
@@ -274,6 +277,198 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (pathname === "/api/owner/marketing/profile" && request.method === "GET") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const profile = await repository.getMarketingBrandProfile(access.session.workspaceId);
+        if (profile === undefined) {
+          sendJson(response, 503, { error: "marketing_unavailable" });
+          return;
+        }
+        sendJson(response, 200, { profile });
+      } catch {
+        sendJson(response, 503, { error: "marketing_unavailable" });
+      }
+      return;
+    }
+
+    if (pathname === "/api/owner/marketing/profile" && request.method === "PUT") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseMarketingBrandProfile(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_marketing_profile" });
+          return;
+        }
+        const profile = await repository.saveMarketingBrandProfile(access.session.workspaceId, input);
+        if (profile === undefined) {
+          sendJson(response, 503, { error: "marketing_unavailable" });
+          return;
+        }
+        sendJson(response, 200, { profile });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "marketing_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (pathname === "/api/owner/marketing/campaigns" && request.method === "GET") {
+      const offsetValues = requestUrl.searchParams.getAll("offset");
+      const offsetText = offsetValues[0];
+      const offset = offsetText === undefined ? 0 : Number(offsetText);
+      const invalidQuery = [...requestUrl.searchParams.keys()].some((key) => key !== "offset") ||
+        offsetValues.length > 1 || !Number.isSafeInteger(offset) || offset < 0 || offset > 100_000 ||
+        (offsetText !== undefined && !/^(0|[1-9][0-9]{0,5})$/.test(offsetText));
+      if (hasRequestBody(request) || invalidQuery) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const page = await repository.listMarketingCampaigns(access.session.workspaceId, { limit: 26, offset });
+        sendJson(response, 200, { campaigns: page.slice(0, 25), hasMore: page.length > 25, offset });
+      } catch {
+        sendJson(response, 503, { error: "marketing_unavailable" });
+      }
+      return;
+    }
+
+    if (pathname === "/api/owner/marketing/campaigns" && request.method === "POST") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseMarketingCampaignInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_marketing_campaign" });
+          return;
+        }
+        const campaign = await repository.createMarketingCampaign(access.session.workspaceId, input);
+        if (campaign === undefined) {
+          sendJson(response, 503, { error: "marketing_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { campaign });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "marketing_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const campaignFeedbackMatch = request.method === "PATCH"
+      ? /^\/api\/owner\/marketing\/campaigns\/([^/]+)\/feedback$/.exec(pathname)
+      : null;
+    if (campaignFeedbackMatch !== null) {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseMarketingCampaignFeedbackInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_marketing_feedback" });
+          return;
+        }
+        const feedback = await repository.updateMarketingCampaignFeedback(
+          access.session.workspaceId, campaignFeedbackMatch[1] ?? "", input
+        );
+        if (feedback === undefined) {
+          sendJson(response, 404, { error: "marketing_campaign_not_found" });
+          return;
+        }
+        sendJson(response, 200, { feedback });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "marketing_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const campaignDeleteMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/marketing\/campaigns\/([^/]+)$/.exec(pathname)
+      : null;
+    if (campaignDeleteMatch !== null) {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const removed = await repository.removeMarketingCampaign(
+          access.session.workspaceId, campaignDeleteMatch[1] ?? ""
+        );
+        if (!removed) {
+          sendJson(response, 404, { error: "marketing_campaign_not_found" });
+          return;
+        }
+        sendJson(response, 200, { removed: true });
+      } catch {
+        sendJson(response, 503, { error: "marketing_unavailable" });
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/marketing/status") {
       if (hasRequestBody(request) || hasTenantSelectorQuery(requestUrl)) {
         request.resume();
@@ -326,14 +521,26 @@ export function createAppServer(options: AppOptions): Server {
             price: formatter.format(service.priceMinor / 10 ** fractionDigits)
           }];
         });
-        const draft = await marketingGenerator.generate(input.provider, {
+        const profile = await repository.getMarketingBrandProfile(access.session.workspaceId);
+        if (profile === undefined) {
+          sendJson(response, 503, { error: "marketing_unavailable" });
+          return;
+        }
+        const brief = {
+          businessName: profile.businessName,
+          businessSummary: profile.businessSummary,
           goal: input.goal,
           audience: input.audience,
-          brandVoice: input.brandVoice,
-          constraints: input.constraints,
+          brandVoice: input.brandVoice || profile.brandVoice,
+          constraints: [profile.constraints, input.constraints].filter(Boolean).join("\n"),
           services
-        });
-        sendJson(response, 200, { provider: input.provider, draft });
+        };
+        const normalizedBrief = {
+          ...brief,
+          audience: input.audience || profile.defaultAudience
+        };
+        const draft = await marketingGenerator.generate(input.provider, normalizedBrief);
+        sendJson(response, 200, { provider: input.provider, draft, brief: normalizedBrief });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
           const statusCode = error.code === "live_disabled" ? 409

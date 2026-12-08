@@ -73,6 +73,9 @@ revocation. See [Mission 005](docs/MISSION-005.md) for availability routes,
 appointment state transitions, conflict handling, and its concurrency limits.
 See [Mission 008](docs/MISSION-008.md) for the manual ledger schema, owner API,
 validation rules, currency-separated summaries, and rollback behavior.
+See [Mission 012](docs/MISSION-012.md) for mock-first AI campaign generation,
+and [Mission 013](docs/MISSION-013.md) for reusable marketing profiles, saved
+campaign history, owner feedback, workspace isolation, and deletion behavior.
 
 Run the project checks with:
 
