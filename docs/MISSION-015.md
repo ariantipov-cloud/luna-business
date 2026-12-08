@@ -51,9 +51,15 @@ Local verification used synthetic prices and provider stubs only:
 - `pnpm.cmd check:browser`: PASS.
 - `git diff --check`: PASS.
 
-No OpenAI or xAI API calls, production migration, Telegram connection, or
-customer-data processing were part of this mission. Railway development
-deployment status is recorded after release checks complete.
+Railway development deployment from `codex/marketing-promotion-math` completed
+successfully as deployment `0bb0408b-f419-46a9-89b3-3179d675af9a` (commit
+`7eb992ff5c7f8a350e0f1c0bbdf518116089a9bc`). `GET /health` returned HTTP 200
+with `{"status":"ok","mode":"synthetic-foundation"}`. The environment has
+`AI_LIVE_REQUESTS_ENABLED=false`; the OpenAI and xAI key names are present in
+Railway but their values remain hidden from this verification. No OpenAI or
+xAI API calls, production migration, Telegram connection, or customer-data
+processing were performed. A database and Telegram bot token are not configured
+in this environment, so persistent owner login is unavailable.
 
 ## Rollback
 
