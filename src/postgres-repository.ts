@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
@@ -24,6 +26,32 @@ export interface SqlPool extends SqlQueryable {
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
 const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
+const SERVICE_ID_PATTERN = /^[1-9][0-9]{0,18}$/;
+
+function publicSlug(): string {
+  return `ws-${randomBytes(16).toString("hex")}`;
+}
+
+function serviceFromRow(row: {
+  service_id: string;
+  title: string;
+  description: string;
+  duration_minutes: number;
+  price_minor: number;
+  currency: string;
+  is_active: boolean;
+}): ServiceRecord {
+  return {
+    serviceId: row.service_id,
+    title: row.title,
+    description: row.description,
+    durationMinutes: Number(row.duration_minutes),
+    priceMinor: Number(row.price_minor),
+    currency: row.currency,
+    isActive: row.is_active
+  };
+}
 
 function firstValue<Row extends Record<string, unknown>>(result: SqlQueryResult<Row>, key: keyof Row): unknown {
   return result.rows[0]?.[key];
@@ -39,11 +67,11 @@ export class PostgresTenantRepository implements TenantRepository {
     this.pool = pool;
   }
 
-  async createWorkspace(workspaceId: string): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(workspaceId)) return false;
+  async createWorkspace(workspaceId: string, slug = publicSlug()): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(slug)) return false;
     const result = await this.queryable.query<{ workspace_id: string }>(
-      "INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING RETURNING workspace_id",
-      [workspaceId]
+      "INSERT INTO workspaces (workspace_id, public_slug) VALUES ($1, $2) ON CONFLICT (workspace_id) DO NOTHING RETURNING workspace_id",
+      [workspaceId, slug]
     );
     return result.rows.length === 1;
   }
@@ -54,6 +82,119 @@ export class PostgresTenantRepository implements TenantRepository {
       [workspaceId]
     );
     return firstValue(result, "present") === true;
+  }
+
+  async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ public_slug: string }>(
+      "SELECT public_slug FROM workspaces WHERE workspace_id = $1",
+      [workspaceId]
+    );
+    return firstValue(result, "public_slug") as string | undefined;
+  }
+
+  async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `INSERT INTO services (workspace_id, title, description, duration_minutes, price_minor, currency)
+       SELECT $1, $2, $3, $4, $5, $6
+       WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $1)
+       RETURNING service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active`,
+      [workspaceId, input.title, input.description, input.durationMinutes, input.priceMinor, input.currency]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : serviceFromRow(row);
+  }
+
+  async updateService(
+    workspaceId: string,
+    serviceId: string,
+    patch: ServicePatch
+  ): Promise<ServiceRecord | undefined> {
+    if (!SERVICE_ID_PATTERN.test(serviceId)) return undefined;
+    try {
+      if (BigInt(serviceId) > 9_223_372_036_854_775_807n) return undefined;
+    } catch {
+      return undefined;
+    }
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `UPDATE services
+       SET title = COALESCE($3, title),
+           description = COALESCE($4, description),
+           duration_minutes = COALESCE($5, duration_minutes),
+           price_minor = COALESCE($6, price_minor),
+           currency = COALESCE($7, currency),
+           is_active = COALESCE($8, is_active),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE workspace_id = $1 AND service_id = $2
+       RETURNING service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active`,
+      [workspaceId, serviceId, patch.title ?? null, patch.description ?? null,
+        patch.durationMinutes ?? null, patch.priceMinor ?? null, patch.currency ?? null, patch.isActive ?? null]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : serviceFromRow(row);
+  }
+
+  async listServices(workspaceId: string): Promise<ServiceRecord[]> {
+    const result = await this.queryable.query<{
+      service_id: string;
+      title: string;
+      description: string;
+      duration_minutes: number;
+      price_minor: number;
+      currency: string;
+      is_active: boolean;
+    }>(
+      `SELECT service_id::text AS service_id, title, description, duration_minutes, price_minor, currency, is_active
+       FROM services WHERE workspace_id = $1 ORDER BY service_id`,
+      [workspaceId]
+    );
+    return result.rows.map(serviceFromRow);
+  }
+
+  async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {
+    if (!PUBLIC_SLUG_PATTERN.test(publicSlug)) return undefined;
+    const result = await this.queryable.query<{
+      title: string | null;
+      description: string | null;
+      duration_minutes: number | null;
+      price_minor: number | null;
+      currency: string | null;
+    }>(
+      `SELECT service.title, service.description, service.duration_minutes,
+              service.price_minor, service.currency
+       FROM workspaces AS workspace
+       LEFT JOIN services AS service
+         ON service.workspace_id = workspace.workspace_id AND service.is_active = TRUE
+       WHERE workspace.public_slug = $1
+       ORDER BY service.service_id`,
+      [publicSlug]
+    );
+    if (result.rows.length === 0) return undefined;
+    return result.rows.flatMap((row) => row.title === null || row.description === null ||
+        row.duration_minutes === null || row.price_minor === null || row.currency === null
+      ? []
+      : [{
+          title: row.title,
+          description: row.description,
+          durationMinutes: Number(row.duration_minutes),
+          priceMinor: Number(row.price_minor),
+          currency: row.currency
+        }]);
   }
 
   async bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean> {

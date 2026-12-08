@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { parseBookingDeepLink } from "./booking-links.ts";
+import { parseServiceInput, parseServicePatch } from "./catalog.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
-import type { TenantRepository } from "./repository.ts";
+import type { OwnerSession, TenantRepository } from "./repository.ts";
 import { processTelegramUpdate } from "./updates.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -138,10 +139,26 @@ export function createAppServer(options: AppOptions): Server {
   const secureCookies = options.secureCookies ?? process.env.NODE_ENV === "production";
   const sessionPersistenceAvailable = options.sessionPersistenceAvailable ?? options.repository !== undefined;
 
+  async function ownerSession(request: IncomingMessage): Promise<
+    { status: "ok"; session: OwnerSession } | { status: "unauthorized" | "unavailable" }
+  > {
+    if (!sessionPersistenceAvailable) return { status: "unavailable" };
+    const token = sessionTokenFromRequest(request);
+    if (token === undefined) return { status: "unauthorized" };
+    try {
+      const session = await repository.sessionForTokenHash(hashSessionToken(token), nowSeconds());
+      return session === undefined ? { status: "unauthorized" } : { status: "ok", session };
+    } catch {
+      return { status: "unavailable" };
+    }
+  }
+
   return createServer(async (request, response) => {
     let pathname: string;
+    let requestUrl: URL;
     try {
-      pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+      requestUrl = new URL(request.url ?? "/", "http://localhost");
+      pathname = requestUrl.pathname;
     } catch {
       sendJson(response, 400, { error: "invalid_request" });
       return;
@@ -168,6 +185,120 @@ export function createAppServer(options: AppOptions): Server {
           session === undefined ? { error: "unauthorized" } : { authenticated: true });
       } catch {
         sendJson(response, 503, { error: "session_unavailable" });
+      }
+      return;
+    }
+
+    const publicServicesMatch = request.method === "GET"
+      ? /^\/api\/public\/workspaces\/(ws-[a-f0-9]{32})\/services$/.exec(pathname)
+      : null;
+    if (publicServicesMatch !== null) {
+      try {
+        const services = await repository.publicServicesForSlug(publicServicesMatch[1] ?? "");
+        if (services === undefined) {
+          sendJson(response, 404, { error: "workspace_not_found" });
+          return;
+        }
+        sendJson(response, 200, { services });
+      } catch {
+        sendJson(response, 503, { error: "catalog_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/services") {
+      if (["workspaceId", "workspace_id", "tenantId", "tenant_id"]
+        .some((key) => requestUrl.searchParams.has(key))) {
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const [publicSlug, services] = await Promise.all([
+          repository.publicSlugForWorkspace(access.session.workspaceId),
+          repository.listServices(access.session.workspaceId)
+        ]);
+        if (publicSlug === undefined) {
+          sendJson(response, 503, { error: "catalog_unavailable" });
+          return;
+        }
+        sendJson(response, 200, { publicSlug, services });
+      } catch {
+        sendJson(response, 503, { error: "catalog_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/services") {
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseServiceInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_service" });
+          return;
+        }
+        const service = await repository.createService(access.session.workspaceId, input);
+        if (service === undefined) {
+          sendJson(response, 503, { error: "catalog_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { service });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "catalog_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const ownerServiceMatch = request.method === "PATCH"
+      ? /^\/api\/owner\/services\/([^/]+)$/.exec(pathname)
+      : null;
+    if (ownerServiceMatch !== null) {
+      const serviceId = ownerServiceMatch[1] ?? "";
+      if (!/^[1-9][0-9]{0,18}$/.test(serviceId)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_service_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const patch = parseServicePatch(await readJson(request));
+        if (patch === undefined) {
+          sendJson(response, 400, { error: "invalid_service" });
+          return;
+        }
+        const service = await repository.updateService(access.session.workspaceId, serviceId, patch);
+        if (service === undefined) {
+          sendJson(response, 404, { error: "service_not_found" });
+          return;
+        }
+        sendJson(response, 200, { service });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "catalog_unavailable" : "invalid_request"
+        });
       }
       return;
     }

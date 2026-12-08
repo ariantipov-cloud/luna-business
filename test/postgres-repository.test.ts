@@ -34,7 +34,11 @@ function createPostgresHarness(): { database: PGlite; pool: SqlPool } {
 test("PostgreSQL migration tests verify owner and connection tenant constraints", async () => {
   const { pool } = createPostgresHarness();
   try {
-    assert.deepEqual(await runMigrations(pool, "up"), ["0001_tenant_persistence", "0002_owner_sessions"]);
+    assert.deepEqual(await runMigrations(pool, "up"), [
+      "0001_tenant_persistence",
+      "0002_owner_sessions",
+      "0003_service_catalog"
+    ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
 
@@ -57,11 +61,12 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     ), /duplicate key value violates unique constraint/);
 
     const expectedColumns = new Map([
-      ["workspaces", ["created_at", "workspace_id"]],
+      ["workspaces", ["created_at", "public_slug", "workspace_id"]],
       ["telegram_owner_bindings", ["created_at", "telegram_user_id", "workspace_id"]],
       ["business_connections", ["connection_id", "is_enabled", "telegram_user_id", "updated_at", "workspace_id"]],
       ["processed_updates", ["connection_id", "event_type", "processed_at", "update_id"]],
-      ["owner_sessions", ["created_at", "expires_at", "revoked_at", "telegram_user_id", "token_hash", "workspace_id"]]
+      ["owner_sessions", ["created_at", "expires_at", "revoked_at", "telegram_user_id", "token_hash", "workspace_id"]],
+      ["services", ["created_at", "currency", "description", "duration_minutes", "is_active", "price_minor", "service_id", "title", "updated_at", "workspace_id"]]
     ]);
     for (const [tableName, expected] of expectedColumns) {
       const columns = await pool.query<{ column_name: string }>(
@@ -70,6 +75,103 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       );
       assert.deepEqual(columns.rows.map((row) => row.column_name), expected);
     }
+  } finally {
+    await pool.end();
+  }
+});
+
+test("service catalog repositories scope CRUD and public reads by tenant slug", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    const workspaceA = "tenant_catalog_a";
+    const workspaceB = "tenant_catalog_b";
+    const slugA = `ws-${"a".repeat(32)}`;
+    const slugB = `ws-${"b".repeat(32)}`;
+    assert.equal(await repository.createWorkspace(workspaceA, slugA), true);
+    assert.equal(await repository.createWorkspace(workspaceB, slugB), true);
+
+    const serviceA = await repository.createService(workspaceA, {
+      title: "Synthetic haircut",
+      description: "Synthetic service A",
+      durationMinutes: 45,
+      priceMinor: 4_500,
+      currency: "USD"
+    });
+    const serviceASecond = await repository.createService(workspaceA, {
+      title: "Synthetic styling",
+      description: "",
+      durationMinutes: 30,
+      priceMinor: 3_000,
+      currency: "USD"
+    });
+    const serviceB = await repository.createService(workspaceB, {
+      title: "Synthetic massage",
+      description: "Synthetic service B",
+      durationMinutes: 60,
+      priceMinor: 7_000,
+      currency: "EUR"
+    });
+    assert.ok(serviceA !== undefined && serviceASecond !== undefined && serviceB !== undefined);
+    if (serviceA === undefined || serviceASecond === undefined || serviceB === undefined) {
+      throw new Error("Expected synthetic services to be created");
+    }
+
+    assert.deepEqual((await repository.listServices(workspaceA)).map(({ title }) => title), [
+      "Synthetic haircut",
+      "Synthetic styling"
+    ]);
+    assert.deepEqual((await repository.listServices(workspaceB)).map(({ title }) => title), ["Synthetic massage"]);
+    assert.equal(await repository.updateService(workspaceA, serviceB.serviceId, { title: "Cross-tenant edit" }), undefined);
+    assert.equal((await repository.listServices(workspaceB))[0]?.title, "Synthetic massage");
+
+    const edited = await repository.updateService(workspaceA, serviceA.serviceId, {
+      title: "Synthetic haircut updated",
+      priceMinor: 5_000
+    });
+    assert.equal(edited?.title, "Synthetic haircut updated");
+    assert.equal(edited?.priceMinor, 5_000);
+    assert.equal((await repository.updateService(workspaceA, serviceASecond.serviceId, { isActive: false }))?.isActive, false);
+
+    assert.deepEqual(await repository.publicServicesForSlug(slugA), [{
+      title: "Synthetic haircut updated",
+      description: "Synthetic service A",
+      durationMinutes: 45,
+      priceMinor: 5_000,
+      currency: "USD"
+    }]);
+    assert.deepEqual(await repository.publicServicesForSlug(slugB), [{
+      title: "Synthetic massage",
+      description: "Synthetic service B",
+      durationMinutes: 60,
+      priceMinor: 7_000,
+      currency: "EUR"
+    }]);
+    assert.equal(await repository.publicServicesForSlug(`ws-${"c".repeat(32)}`), undefined);
+    assert.equal((await repository.updateService(workspaceA, serviceASecond.serviceId, { isActive: true }))?.isActive, true);
+    assert.equal((await repository.publicServicesForSlug(slugA))?.length, 2);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("catalog migration backfills distinct stable slugs for existing workspaces", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
+    await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog"]);
+    const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
+      "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
+    );
+    assert.equal(rows.rows.length, 2);
+    assert.match(rows.rows[0]?.public_slug ?? "", /^ws-[a-f0-9]{32}$/);
+    assert.match(rows.rows[1]?.public_slug ?? "", /^ws-[a-f0-9]{32}$/);
+    assert.notEqual(rows.rows[0]?.public_slug, rows.rows[1]?.public_slug);
+    assert.notEqual(rows.rows[0]?.workspace_id, rows.rows[0]?.public_slug);
+    assert.equal(await createPostgresTenantRepository(pool).publicSlugForWorkspace("legacy_workspace_a"), rows.rows[0]?.public_slug);
   } finally {
     await pool.end();
   }
@@ -135,18 +237,45 @@ test("migration rollback removes only the latest migration and supports reapply"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    assert.equal(await repository.createWorkspace("tenant_rollback"), true);
+    assert.ok(await repository.createService("tenant_rollback", {
+      title: "Synthetic rollback service",
+      description: "",
+      durationMinutes: 30,
+      priceMinor: 2_500,
+      currency: "USD"
+    }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
+    const serviceTable = await pool.query<{ table_name: string | null }>(
+      "SELECT to_regclass('public.services') AS table_name"
+    );
+    assert.equal(serviceTable.rows[0]?.table_name, null);
+    const workspaceSlug = await pool.query<{ column_name: string | null }>(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'workspaces' AND column_name = 'public_slug'`
+    );
+    assert.equal(workspaceSlug.rows.length, 0);
+    assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
+    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0002_owner_sessions"]);
     const tables = await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.workspaces') AS table_name"
     );
     assert.notEqual(tables.rows[0]?.table_name, null);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0002_owner_sessions"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0002_owner_sessions", "0003_service_catalog"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0002_owner_sessions"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0001_tenant_persistence"]);
     assert.equal((await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.workspaces') AS table_name"
     )).rows[0]?.table_name, null);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0001_tenant_persistence", "0002_owner_sessions"]);
+    assert.deepEqual(await runMigrations(pool, "up"), [
+      "0001_tenant_persistence",
+      "0002_owner_sessions",
+      "0003_service_catalog"
+    ]);
   } finally {
     await pool.end();
   }
@@ -263,17 +392,103 @@ test("Mini App login bootstraps isolated owner sessions with hashed tokens and r
       assert.ok(revoked.rows[0]?.revoked_at instanceof Date);
 
       const ownerBId = "700000002";
-      const ownerBData = buildSignedInitData(SYNTHETIC_BOT_TOKEN, now.seconds, Number(ownerBId));
-      const ownerBLogin = await login(ownerBData, { workspaceId: workspaceA, tenantId: workspaceA });
+      const ownerBInitData = buildSignedInitData(SYNTHETIC_BOT_TOKEN, now.seconds, Number(ownerBId));
+      const ownerBLogin = await login(ownerBInitData, { workspaceId: workspaceA, tenantId: workspaceA });
       assert.equal(ownerBLogin.status, 200);
       const ownerBWorkspace = await repository.workspaceForOwner(ownerBId);
       assert.ok(ownerBWorkspace !== undefined);
       assert.notEqual(ownerBWorkspace, workspaceA);
       assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, ownerBWorkspace), false);
 
+      const ownerACookie = `luna_session=${repeatCookie.token}`;
+      const ownerBCookie = cookieFrom(ownerBLogin);
+      const postService = (cookie: string, body: unknown) => fetch(`${origin}/api/owner/services`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const patchService = (cookie: string, serviceId: string, body: unknown) => fetch(
+        `${origin}/api/owner/services/${serviceId}`,
+        { method: "PATCH", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) }
+      );
+      const syntheticServiceA = {
+        title: "Synthetic catalog service A",
+        description: "Synthetic description A",
+        durationMinutes: 45,
+        priceMinor: 4_500,
+        currency: "USD"
+      };
+      const invalidServiceInputs = [
+        { ...syntheticServiceA, title: " " },
+        { ...syntheticServiceA, description: "x".repeat(2_001) },
+        { ...syntheticServiceA, durationMinutes: 0 },
+        { ...syntheticServiceA, priceMinor: 1.5 },
+        { ...syntheticServiceA, currency: "ZZZ" }
+      ];
+      for (const invalidInput of invalidServiceInputs) {
+        assert.equal((await postService(ownerACookie, invalidInput)).status, 400);
+      }
+      assert.equal((await postService(ownerACookie, { ...syntheticServiceA, workspaceId: ownerBWorkspace })).status, 400);
+      assert.equal((await postService("", syntheticServiceA)).status, 401);
+
+      const createA = await postService(ownerACookie, syntheticServiceA);
+      const createB = await postService(ownerBCookie.header, {
+        title: "Synthetic catalog service B",
+        description: "Synthetic description B",
+        durationMinutes: 60,
+        priceMinor: 7_000,
+        currency: "EUR"
+      });
+      assert.equal(createA.status, 201);
+      assert.equal(createB.status, 201);
+      const createdA = (await createA.json() as { service: { serviceId: string } }).service;
+      const createdB = (await createB.json() as { service: { serviceId: string } }).service;
+
+      assert.equal((await patchService(ownerACookie, createdB.serviceId, { title: "Cross-tenant edit" })).status, 404);
+      assert.equal((await patchService(ownerACookie, createdA.serviceId, { workspaceId: ownerBWorkspace, isActive: false })).status, 400);
+      assert.equal((await fetch(`${origin}/api/owner/services?workspaceId=${ownerBWorkspace}`, {
+        headers: { cookie: ownerACookie }
+      })).status, 400);
+
+      const ownerAList = await fetch(`${origin}/api/owner/services`, { headers: { cookie: ownerACookie } });
+      const ownerBList = await fetch(`${origin}/api/owner/services`, { headers: { cookie: ownerBCookie.header } });
+      assert.equal(ownerAList.status, 200);
+      assert.equal(ownerBList.status, 200);
+      const ownerAData = await ownerAList.json() as { publicSlug: string; services: Array<{ serviceId: string }> };
+      const ownerBListData = await ownerBList.json() as { publicSlug: string; services: Array<{ serviceId: string }> };
+      assert.equal(ownerAData.services.length, 1);
+      assert.equal(ownerAData.services[0]?.serviceId, createdA.serviceId);
+      assert.equal(ownerBListData.services.length, 1);
+      assert.equal(ownerBListData.services[0]?.serviceId, createdB.serviceId);
+      assert.notEqual(ownerAData.publicSlug, ownerBListData.publicSlug);
+
+      assert.equal((await patchService(ownerACookie, createdA.serviceId, { isActive: false })).status, 200);
+      const publicAInactive = await fetch(`${origin}/api/public/workspaces/${ownerAData.publicSlug}/services`);
+      const publicB = await fetch(`${origin}/api/public/workspaces/${ownerBListData.publicSlug}/services`);
+      assert.equal(publicAInactive.status, 200);
+      assert.deepEqual(await publicAInactive.json(), { services: [] });
+      const publicBData = await publicB.json() as { services: Array<Record<string, unknown>> };
+      assert.equal(publicBData.services.length, 1);
+      assert.deepEqual(Object.keys(publicBData.services[0] ?? {}).sort(), [
+        "currency",
+        "description",
+        "durationMinutes",
+        "priceMinor",
+        "title"
+      ]);
+      assert.equal(JSON.stringify(publicBData).includes(ownerBId), false);
+      assert.equal(JSON.stringify(publicBData).includes(ownerBWorkspace), false);
+      assert.equal(JSON.stringify(publicBData).includes(ownerBCookie.token), false);
+      assert.equal((await fetch(`${origin}/api/public/workspaces/ws-${"c".repeat(32)}/services`)).status, 404);
+
+      assert.equal((await patchService(ownerACookie, createdA.serviceId, { isActive: true })).status, 200);
+      const publicAActive = await fetch(`${origin}/api/public/workspaces/${ownerAData.publicSlug}/services`);
+      const publicAData = await publicAActive.json() as { services: Array<{ title: string }> };
+      assert.equal(publicAData.services.length, 1);
+      assert.equal(publicAData.services[0]?.title, syntheticServiceA.title);
+
       now.seconds += OWNER_SESSION_LIFETIME_SECONDS;
       assert.equal((await sessionRequest(`luna_session=${repeatCookie.token}`)).status, 401);
-      const ownerBCookie = cookieFrom(ownerBLogin);
       assert.equal((await sessionRequest(`luna_session=${ownerBCookie.token}`)).status, 401);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

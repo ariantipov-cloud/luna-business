@@ -4,8 +4,9 @@ Personal AI business office for independent professionals.
 ## Local foundation
 
 This repository contains a synthetic-only Telegram foundation with optional
-tenant-scoped PostgreSQL persistence and an authenticated Mini App owner
-session flow. It does not store business message text, send messages, call AI
+tenant-scoped PostgreSQL persistence, an authenticated Mini App owner session
+flow, and an owner-managed service catalog with a public read-only listing. It
+does not accept bookings, store business message text, send messages, call AI
 APIs, or connect to Telegram during tests.
 
 Requirements: Node.js 22.18 or newer and pnpm 11.25.0.
@@ -50,6 +51,9 @@ for storage fields, test limits, and remaining integration blockers.
 
 See [Mission 002](docs/MISSION-002.md) for owner login routes, cookie/session
 behavior, private setup, threat limits, and local-only verification evidence.
+See [Mission 003](docs/MISSION-003.md) for the public workspace slug, service
+fields, owner and public API examples, migration rollback, and booking/privacy
+limitations.
 
 Run the project checks with:
 

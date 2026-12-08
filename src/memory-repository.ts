@@ -1,8 +1,11 @@
+import { randomBytes } from "node:crypto";
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
 
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
 
 interface ConnectionRecord {
   telegramUserId: string;
@@ -12,15 +15,35 @@ interface ConnectionRecord {
 
 interface MemoryState {
   workspaces: Set<string>;
+  publicSlugByWorkspace: Map<string, string>;
+  workspaceByPublicSlug: Map<string, string>;
+  services: Map<string, ServiceRecord & { workspaceId: string }>;
+  nextServiceId: number;
   workspaceByOwner: Map<string, string>;
   connectionById: Map<string, ConnectionRecord>;
   processedUpdates: Map<number, { eventType: TelegramEventType; connectionId: string }>;
   ownerSessions: Map<string, OwnerSession & { revokedAtSeconds?: number }>;
 }
 
+function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
+  return {
+    serviceId: service.serviceId,
+    title: service.title,
+    description: service.description,
+    durationMinutes: service.durationMinutes,
+    priceMinor: service.priceMinor,
+    currency: service.currency,
+    isActive: service.isActive
+  };
+}
+
 function emptyState(): MemoryState {
   return {
     workspaces: new Set(),
+    publicSlugByWorkspace: new Map(),
+    workspaceByPublicSlug: new Map(),
+    services: new Map(),
+    nextServiceId: 1,
     workspaceByOwner: new Map(),
     connectionById: new Map(),
     processedUpdates: new Map(),
@@ -31,6 +54,10 @@ function emptyState(): MemoryState {
 function cloneState(state: MemoryState): MemoryState {
   return {
     workspaces: new Set(state.workspaces),
+    publicSlugByWorkspace: new Map(state.publicSlugByWorkspace),
+    workspaceByPublicSlug: new Map(state.workspaceByPublicSlug),
+    services: new Map([...state.services].map(([id, record]) => [id, { ...record }])),
+    nextServiceId: state.nextServiceId,
     workspaceByOwner: new Map(state.workspaceByOwner),
     connectionById: new Map([...state.connectionById].map(([id, record]) => [id, { ...record }])),
     processedUpdates: new Map([...state.processedUpdates].map(([id, record]) => [id, { ...record }])),
@@ -43,15 +70,62 @@ export class MemoryTenantRepository implements TenantRepository {
   private state = emptyState();
   private transactionTail: Promise<void> = Promise.resolve();
 
-  async createWorkspace(workspaceId: string): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(workspaceId)) return false;
-    if (this.state.workspaces.has(workspaceId)) return false;
+  async createWorkspace(workspaceId: string, publicSlug = `ws-${randomBytes(16).toString("hex")}`): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(publicSlug) ||
+        this.state.workspaces.has(workspaceId) || this.state.workspaceByPublicSlug.has(publicSlug)) return false;
     this.state.workspaces.add(workspaceId);
+    this.state.publicSlugByWorkspace.set(workspaceId, publicSlug);
+    this.state.workspaceByPublicSlug.set(publicSlug, workspaceId);
     return true;
   }
 
   async workspaceExists(workspaceId: string): Promise<boolean> {
     return this.state.workspaces.has(workspaceId);
+  }
+
+  async publicSlugForWorkspace(workspaceId: string): Promise<string | undefined> {
+    return this.state.publicSlugByWorkspace.get(workspaceId);
+  }
+
+  async createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const serviceId = String(this.state.nextServiceId++);
+    const service = { serviceId, ...input, isActive: true, workspaceId };
+    this.state.services.set(serviceId, service);
+    return { serviceId, ...input, isActive: true };
+  }
+
+  async updateService(
+    workspaceId: string,
+    serviceId: string,
+    patch: ServicePatch
+  ): Promise<ServiceRecord | undefined> {
+    const service = this.state.services.get(serviceId);
+    if (service === undefined || service.workspaceId !== workspaceId) return undefined;
+    Object.assign(service, patch);
+    return serviceRecord(service);
+  }
+
+  async listServices(workspaceId: string): Promise<ServiceRecord[]> {
+    return [...this.state.services.values()]
+      .filter((service) => service.workspaceId === workspaceId)
+      .sort((left, right) => Number(left.serviceId) - Number(right.serviceId))
+      .map(serviceRecord);
+  }
+
+  async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {
+    const workspaceId = this.state.workspaceByPublicSlug.get(publicSlug);
+    if (workspaceId === undefined) return undefined;
+    return [...this.state.services.values()]
+      .filter((service) => service.workspaceId === workspaceId && service.isActive)
+      .sort((left, right) => Number(left.serviceId) - Number(right.serviceId))
+      .map(({ title, description, durationMinutes, priceMinor, currency }) => ({
+        title,
+        description,
+        durationMinutes,
+        priceMinor,
+        currency
+      }));
   }
 
   async bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean> {

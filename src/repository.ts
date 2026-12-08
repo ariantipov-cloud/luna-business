@@ -1,3 +1,5 @@
+import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+
 export type TelegramEventType =
   | "business_connection"
   | "business_message"
@@ -5,8 +7,16 @@ export type TelegramEventType =
   | "deleted_business_messages";
 
 export interface WorkspaceRepository {
-  createWorkspace(workspaceId: string): Promise<boolean>;
+  createWorkspace(workspaceId: string, publicSlug?: string): Promise<boolean>;
   workspaceExists(workspaceId: string): Promise<boolean>;
+  publicSlugForWorkspace(workspaceId: string): Promise<string | undefined>;
+}
+
+export interface ServiceCatalogRepository {
+  createService(workspaceId: string, input: ServiceInput): Promise<ServiceRecord | undefined>;
+  updateService(workspaceId: string, serviceId: string, patch: ServicePatch): Promise<ServiceRecord | undefined>;
+  listServices(workspaceId: string): Promise<ServiceRecord[]>;
+  publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined>;
 }
 
 export interface TelegramOwnerBindingRepository {
@@ -44,6 +54,7 @@ export interface OwnerSessionRepository {
 
 export interface TenantRepositorySession extends
   WorkspaceRepository,
+  ServiceCatalogRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
   ProcessedUpdateRepository,
