@@ -4,6 +4,7 @@ import { createAppServer } from "../src/app.ts";
 import {
   MarketingCampaignGenerator,
   MarketingProviderError,
+  calculateDiscountedPriceMinor,
   createMarketingCampaignGeneratorFromEnvironment,
   parseMarketingBrandProfile,
   parseMarketingCampaignFeedbackInput,
@@ -45,6 +46,22 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     serviceIds: ["1"],
     campaignExampleIds: []
   });
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "mock",
+    goal: "Promote a service",
+    audience: "Synthetic audience",
+    serviceIds: ["1"],
+    discountPercent: 15
+  })?.discountPercent, 15);
+  for (const discountPercent of [0, 100, 15.5, "15"]) {
+    assert.equal(parseMarketingGenerationRequest({
+      provider: "mock",
+      goal: "Promote a service",
+      audience: "Synthetic audience",
+      serviceIds: ["1"],
+      discountPercent
+    }), undefined);
+  }
   assert.equal(parseMarketingGenerationRequest({
     provider: "openai",
     goal: "x".repeat(501),
@@ -123,6 +140,32 @@ test("marketing profile, campaign and feedback parsers accept bounded owner data
 
   const campaign = { provider: "mock", brief, draft: "Synthetic saved draft" };
   assert.deepEqual(parseMarketingCampaignInput(campaign), campaign);
+  const promotionalCampaign = {
+    ...campaign,
+    brief: {
+      ...brief,
+      services: [{
+        title: "Synthetic consultation",
+        description: "Synthetic fixture",
+        price: "$45.00",
+        discountPercent: 15,
+        discountedPrice: "$38.25"
+      }]
+    }
+  };
+  assert.deepEqual(parseMarketingCampaignInput(promotionalCampaign), promotionalCampaign);
+  assert.equal(parseMarketingCampaignInput({
+    ...promotionalCampaign,
+    brief: {
+      ...promotionalCampaign.brief,
+      services: [{
+        title: "Synthetic consultation",
+        description: "Synthetic fixture",
+        price: "$45.00",
+        discountPercent: 15
+      }]
+    }
+  }), undefined);
   assert.equal(parseMarketingCampaignInput({ ...campaign, telegramMessages: ["private chat"] }), undefined);
   assert.deepEqual(parseMarketingCampaignFeedbackInput({ rating: "helpful", note: "Use a shorter opening" }), {
     rating: "helpful",
@@ -130,6 +173,15 @@ test("marketing profile, campaign and feedback parsers accept bounded owner data
   });
   assert.equal(parseMarketingCampaignFeedbackInput({ rating: "helpful", workspaceId: "tenant_other" }), undefined);
   assert.equal(parseMarketingCampaignFeedbackInput({ rating: "needs_changes", note: "x".repeat(501) }), undefined);
+});
+
+test("promotion price calculation rounds exact minor units and rejects invalid inputs", () => {
+  assert.equal(calculateDiscountedPriceMinor(45_000, 15), 38_250);
+  assert.equal(calculateDiscountedPriceMinor(1_001, 15), 851);
+  assert.equal(calculateDiscountedPriceMinor(0, 15), 0);
+  assert.equal(calculateDiscountedPriceMinor(45_000, 0), undefined);
+  assert.equal(calculateDiscountedPriceMinor(45_000, 100), undefined);
+  assert.equal(calculateDiscountedPriceMinor(Number.MAX_SAFE_INTEGER + 1, 15), undefined);
 });
 
 test("mock marketing draft never calls a provider", async () => {
@@ -334,6 +386,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
         provider: "mock",
         goal: "Introduce a synthetic service",
         audience: "Synthetic independent professionals",
+        discountPercent: 15,
         serviceIds: [ownerService?.serviceId]
       })
     });
@@ -341,7 +394,13 @@ test("marketing API requires the owner session and only sends that tenant's sele
     const result = await response.json() as {
       provider: string;
       draft: string;
-      brief: { businessName: string; businessSummary: string; brandVoice: string; constraints: string };
+      brief: {
+        businessName: string;
+        businessSummary: string;
+        brandVoice: string;
+        constraints: string;
+        services: Array<{ title: string; description: string; price: string; discountPercent?: number; discountedPrice?: string }>;
+      };
     };
     assert.equal(result.provider, "mock");
     assert.match(result.draft, /Synthetic consultation/);
@@ -350,6 +409,14 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(result.brief.businessSummary, "A fictional independent service business");
     assert.equal(result.brief.brandVoice, "Warm and clear");
     assert.match(result.brief.constraints, /Do not promise results/);
+    assert.deepEqual(result.brief.services[0], {
+      title: "Synthetic consultation",
+      description: "Only this owner-selected service may be sent",
+      price: "$45.00",
+      discountPercent: 15,
+      discountedPrice: "$38.25"
+    });
+    assert.match(result.draft, /Synthetic consultation: \$45\.00 → \$38\.25 \(15% off\)/);
 
     const saveCampaign = await fetch(origin + "/api/owner/marketing/campaigns", {
       method: "POST",

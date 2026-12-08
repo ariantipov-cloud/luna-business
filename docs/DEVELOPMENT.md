@@ -10,7 +10,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
 5. Assistant, retention and marketing: structured outputs, tool permissions, confirmation, token budgets, shareable templates; no autoposting.
-   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. [Mission 014](MISSION-014.md) adds one-request opt-in use of owner-rated helpful drafts as style and structure examples. Generated images and the other planned AI services remain open.
+   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. [Mission 014](MISSION-014.md) adds one-request opt-in use of owner-rated helpful drafts as style and structure examples. [Mission 015](MISSION-015.md) adds owner-selected discount offers with deterministic promotional prices. Availability-based recommendations, branded visual templates, the assistant, and consent-gated CRM assistance remain open.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
@@ -32,6 +32,7 @@ For the responsive owner dashboard ledger interface, see [Mission 009](MISSION-0
 For the first AI marketing campaign draft flow, provider configuration and live-call gates, see [Mission 012](MISSION-012.md).
 For reusable marketing profiles, saved campaign history, owner feedback, and workspace isolation, see [Mission 013](MISSION-013.md).
 For one-request owner selection of useful drafts as provider style examples, see [Mission 014](MISSION-014.md).
+For promotion discounts and exact catalog-based price calculation, see [Mission 015](MISSION-015.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace

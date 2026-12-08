@@ -27,6 +27,7 @@ import {
 import {
   MarketingCampaignGenerator,
   MarketingProviderError,
+  calculateDiscountedPriceMinor,
   parseMarketingBrandProfile,
   parseMarketingCampaignFeedbackInput,
   parseMarketingCampaignInput,
@@ -511,15 +512,24 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 400, { error: "invalid_service_selection" });
           return;
         }
-        const services = selectedServices.flatMap((service) => {
-          if (service === undefined || !service.isActive) return [];
+        const services = selectedServices.map((service) => {
+          if (service === undefined || !service.isActive) throw new Error("invalid_service_selection");
           const formatter = new Intl.NumberFormat("en", { style: "currency", currency: service.currency });
           const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 0;
-          return [{
+          const discountFacts = input.discountPercent === undefined ? {} : (() => {
+            const discountedPriceMinor = calculateDiscountedPriceMinor(service.priceMinor, input.discountPercent);
+            if (discountedPriceMinor === undefined) throw new Error("discounted_price_unavailable");
+            return {
+              discountPercent: input.discountPercent,
+              discountedPrice: formatter.format(discountedPriceMinor / 10 ** fractionDigits)
+            };
+          })();
+          return {
             title: service.title,
             description: service.description,
-            price: formatter.format(service.priceMinor / 10 ** fractionDigits)
-          }];
+            price: formatter.format(service.priceMinor / 10 ** fractionDigits),
+            ...discountFacts
+          };
         });
         const profile = await repository.getMarketingBrandProfile(access.session.workspaceId);
         if (profile === undefined) {

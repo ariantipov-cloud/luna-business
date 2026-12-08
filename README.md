@@ -77,7 +77,8 @@ See [Mission 012](docs/MISSION-012.md) for mock-first AI campaign generation,
 and [Mission 013](docs/MISSION-013.md) for reusable marketing profiles, saved
 campaign history, owner feedback, workspace isolation, and deletion behavior.
 See [Mission 014](docs/MISSION-014.md) for explicit, one-request use of helpful
-saved campaigns as optional style examples.
+saved campaigns as optional style examples. See [Mission 015](docs/MISSION-015.md)
+for owner-selected promotion discounts with deterministic price calculation.
 
 Run the project checks with:
 
