@@ -51,6 +51,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /href="\/owner-dashboard\.css"/);
     assert.match(htmlText, /id="finance-title">Manual ledger/);
     assert.match(htmlText, /do not mean a payment was processed/);
+    assert.match(htmlText, /id="marketing-form"/);
+    assert.match(htmlText, /Preview — no API call/);
+    assert.match(htmlText, /Nothing is posted or sent/);
     assert.doesNotMatch(htmlText, /<script(?:\s[^>]*?)?>\s*[^<]/i);
     assert.doesNotMatch(htmlText, /\son[a-z]+\s*=/i);
 
@@ -62,6 +65,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
     assert.doesNotMatch(scriptText, /\.innerHTML\b/);
     assert.match(scriptText, /credentials:\s*"same-origin"/);
+    assert.match(scriptText, /marketingProviderStatus/);
+    assert.match(scriptText, /marketingDraft\.textContent = result\.draft/);
 
     const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
     assert.equal(ledgerScript.status, 200);

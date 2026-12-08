@@ -24,6 +24,11 @@ import {
   parseLedgerSummaryPeriod,
   validLedgerEntryId
 } from "./ledger.ts";
+import {
+  MarketingCampaignGenerator,
+  MarketingProviderError,
+  parseMarketingGenerationRequest
+} from "./marketing.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
@@ -65,6 +70,7 @@ export interface AppOptions {
   botToken?: string;
   botUsername: string;
   repository?: TenantRepository;
+  marketingGenerator?: MarketingCampaignGenerator;
   nowSeconds?: () => number;
   secureCookies?: boolean;
   sessionPersistenceAvailable?: boolean;
@@ -192,6 +198,7 @@ async function createOwnerSession(
 
 export function createAppServer(options: AppOptions): Server {
   const repository = options.repository ?? new MemoryTenantRepository();
+  const marketingGenerator = options.marketingGenerator ?? new MarketingCampaignGenerator({ liveRequestsEnabled: false });
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const secureCookies = options.secureCookies ?? process.env.NODE_ENV === "production";
   const sessionPersistenceAvailable = options.sessionPersistenceAvailable ?? options.repository !== undefined;
@@ -263,6 +270,84 @@ export function createAppServer(options: AppOptions): Server {
           session === undefined ? { error: "unauthorized" } : { authenticated: true });
       } catch {
         sendJson(response, 503, { error: "session_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/marketing/status") {
+      if (hasRequestBody(request) || hasTenantSelectorQuery(requestUrl)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      sendJson(response, 200, marketingGenerator.status());
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/marketing/generate") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseMarketingGenerationRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_marketing_request" });
+          return;
+        }
+        const ownerServices = await repository.listServices(access.session.workspaceId);
+        const serviceById = new Map(ownerServices.map((service) => [service.serviceId, service]));
+        const selectedServices = input.serviceIds.map((serviceId) => serviceById.get(serviceId));
+        if (selectedServices.some((service) => service === undefined || !service.isActive)) {
+          sendJson(response, 400, { error: "invalid_service_selection" });
+          return;
+        }
+        const services = selectedServices.flatMap((service) => {
+          if (service === undefined || !service.isActive) return [];
+          const formatter = new Intl.NumberFormat("en", { style: "currency", currency: service.currency });
+          const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 0;
+          return [{
+            title: service.title,
+            description: service.description,
+            price: formatter.format(service.priceMinor / 10 ** fractionDigits)
+          }];
+        });
+        const draft = await marketingGenerator.generate(input.provider, {
+          goal: input.goal,
+          audience: input.audience,
+          brandVoice: input.brandVoice,
+          constraints: input.constraints,
+          services
+        });
+        sendJson(response, 200, { provider: input.provider, draft });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "marketing_unavailable" : "invalid_request"
+        });
       }
       return;
     }

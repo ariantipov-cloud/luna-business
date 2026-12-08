@@ -1,5 +1,6 @@
 import { createAppServer } from "./app.ts";
 import { createPostgresTenantRepository, createSqlPool, databaseUrlFromEnvironment } from "./database.ts";
+import { createMarketingCampaignGeneratorFromEnvironment } from "./marketing.ts";
 
 const port = Number(process.env.PORT ?? "3000");
 const host = process.env.HOST ?? "127.0.0.1";
@@ -13,6 +14,7 @@ const pool = databaseUrl === undefined ? undefined : createSqlPool(databaseUrl);
 const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
+  marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(),
   ...(pool === undefined ? {} : { repository: createPostgresTenantRepository(pool) }),
   ...(botToken === undefined ? {} : { botToken }),
   sessionPersistenceAvailable: pool !== undefined

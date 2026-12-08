@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createAppServer } from "../src/app.ts";
+import {
+  MarketingCampaignGenerator,
+  MarketingProviderError,
+  createMarketingCampaignGeneratorFromEnvironment,
+  parseMarketingGenerationRequest
+} from "../src/marketing.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import {
+  buildSignedInitData,
+  SYNTHETIC_BOT_TOKEN,
+  SYNTHETIC_OWNER_ID,
+  SYNTHETIC_TENANT_ID
+} from "../synthetic-fixtures.ts";
+
+const NOW_SECONDS = 1_800_000_000;
+
+const brief = {
+  goal: "Introduce a new service",
+  audience: "Independent professionals",
+  brandVoice: "Warm and clear",
+  constraints: "Do not promise a specific result",
+  services: [{ title: "Synthetic consultation", description: "Synthetic fixture", price: "$45.00" }]
+};
+
+test("marketing request parser accepts a bounded brief and rejects unsafe shapes", () => {
+  assert.deepEqual(parseMarketingGenerationRequest({
+    provider: "mock",
+    goal: "  Introduce a service  ",
+    audience: "Independent professionals",
+    serviceIds: ["1"]
+  }), {
+    provider: "mock",
+    goal: "Introduce a service",
+    audience: "Independent professionals",
+    brandVoice: "",
+    constraints: "",
+    serviceIds: ["1"]
+  });
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "openai",
+    goal: "x".repeat(501),
+    audience: "Audience",
+    serviceIds: ["1"]
+  }), undefined);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "xai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1", "1"]
+  }), undefined);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "mock",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1", "2", "3", "4", "5", "6"]
+  }), undefined);
+  assert.equal(parseMarketingGenerationRequest({
+    provider: "mock",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"],
+    telegramMessages: ["must not be accepted"]
+  }), undefined);
+});
+
+test("mock marketing draft never calls a provider", async () => {
+  let calls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: false,
+    openAiApiKey: "unused-openai-test-key",
+    xaiApiKey: "unused-xai-test-key",
+    fetcher: async () => {
+      calls += 1;
+      throw new Error("Unexpected provider request");
+    }
+  });
+
+  const draft = await generator.generate("mock", brief);
+  assert.match(draft, /Preview draft — no AI provider was called/);
+  assert.match(draft, /Synthetic consultation/);
+  assert.equal(calls, 0);
+  assert.deepEqual(generator.status(), {
+    liveRequestsEnabled: false,
+    providers: {
+      openai: { configured: true, model: "gpt-6-luna" },
+      xai: { configured: true, model: "grok-4.7" }
+    }
+  });
+  assert.doesNotMatch(JSON.stringify(generator.status()), /unused-.*test-key/);
+});
+
+test("each live provider uses its own Responses endpoint with storage disabled", async () => {
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async (input, init = {}) => {
+      requests.push({ url: String(input), init });
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: "Synthetic campaign draft" }] }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+
+  assert.equal(await generator.generate("openai", brief), "Synthetic campaign draft");
+  assert.equal(await generator.generate("xai", brief), "Synthetic campaign draft");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]?.url, "https://api.openai.com/v1/responses");
+  assert.equal(requests[1]?.url, "https://api.x.ai/v1/responses");
+  const openAiBody = JSON.parse(String(requests[0]?.init.body)) as Record<string, unknown>;
+  const xaiBody = JSON.parse(String(requests[1]?.init.body)) as Record<string, unknown>;
+  assert.equal(openAiBody.store, false);
+  assert.equal(xaiBody.store, false);
+  assert.equal(openAiBody.max_output_tokens, 1_200);
+  assert.equal(xaiBody.max_output_tokens, 1_200);
+  assert.equal(new Headers(requests[0]?.init.headers).get("authorization"), "Bearer synthetic-openai-key");
+  assert.equal(new Headers(requests[1]?.init.headers).get("authorization"), "Bearer synthetic-xai-key");
+});
+
+test("live generation is blocked without explicit enablement or a provider key", async () => {
+  let calls = 0;
+  const disabled = new MarketingCampaignGenerator({
+    liveRequestsEnabled: false,
+    openAiApiKey: "synthetic-key",
+    fetcher: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }
+  });
+  await assert.rejects(disabled.generate("openai", brief), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "live_disabled");
+  assert.equal(calls, 0);
+
+  const environmentConfigured = createMarketingCampaignGeneratorFromEnvironment({
+    OPENAI_API_KEY: "synthetic-openai-key",
+    XAI_API_KEY: "synthetic-xai-key"
+  });
+  assert.equal(environmentConfigured.status().liveRequestsEnabled, false);
+  assert.equal(environmentConfigured.status().providers.openai.configured, true);
+  assert.equal(environmentConfigured.status().providers.xai.configured, true);
+  await assert.rejects(environmentConfigured.generate("openai", brief), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "live_disabled");
+
+  const missingKey = new MarketingCampaignGenerator({ liveRequestsEnabled: true });
+  await assert.rejects(missingKey.generate("xai", brief), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "provider_not_configured");
+  assert.equal(calls, 0);
+});
+
+test("marketing API requires the owner session and only sends that tenant's selected services", async () => {
+  const repository = new MemoryTenantRepository();
+  const otherWorkspaceId = "tenant_other_002";
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(otherWorkspaceId), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  const ownerService = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic consultation",
+    description: "Only this owner-selected service may be sent",
+    durationMinutes: 45,
+    priceMinor: 4_500,
+    currency: "USD"
+  });
+  const otherService = await repository.createService(otherWorkspaceId, {
+    title: "Other tenant private offer",
+    description: "Must never appear in this draft",
+    durationMinutes: 30,
+    priceMinor: 2_500,
+    currency: "USD"
+  });
+  assert.ok(ownerService);
+  assert.ok(otherService);
+  const generator = new MarketingCampaignGenerator({ liveRequestsEnabled: false });
+  const server = createAppServer({
+    webhookSecret: "synthetic-marketing-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_marketing_bot",
+    repository,
+    marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const unauthorized = await fetch(`${origin}/api/owner/marketing/status`);
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${origin}/api/mini-app/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS) })
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+    assert.ok(cookie);
+
+    const status = await fetch(`${origin}/api/owner/marketing/status`, { headers: { cookie } });
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), generator.status());
+
+    const response = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "mock",
+        goal: "Introduce a synthetic service",
+        audience: "Synthetic independent professionals",
+        serviceIds: [ownerService?.serviceId]
+      })
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json() as { provider: string; draft: string };
+    assert.equal(result.provider, "mock");
+    assert.match(result.draft, /Synthetic consultation/);
+    assert.doesNotMatch(result.draft, /Other tenant private offer/);
+
+    const crossTenant = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "mock",
+        goal: "Introduce a synthetic service",
+        audience: "Synthetic independent professionals",
+        serviceIds: [otherService?.serviceId]
+      })
+    });
+    assert.equal(crossTenant.status, 400);
+    assert.deepEqual(await crossTenant.json(), { error: "invalid_service_selection" });
+
+    const paidDisabled = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "openai",
+        goal: "Introduce a synthetic service",
+        audience: "Synthetic independent professionals",
+        serviceIds: [ownerService?.serviceId]
+      })
+    });
+    assert.equal(paidDisabled.status, 409);
+    assert.deepEqual(await paidDisabled.json(), { error: "live_generation_disabled" });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
