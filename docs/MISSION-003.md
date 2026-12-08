@@ -74,12 +74,17 @@ workspace IDs, owner IDs, database fields, inactive offerings, and session
 information. An unknown slug returns `404`; an existing workspace with no
 active offerings returns an empty list.
 
+Mission 004 extends each public service object with an opaque, non-sequential
+`publicServiceId` for consent-based booking requests. The internal sequential
+service database ID remains private.
+
 ## Booking and privacy limits
 
 - The public page exposes active offerings to anyone who knows the slug. It
   does not authenticate clients or make the catalog private.
-- There is no customer booking request, slot reservation, availability check,
-  booking confirmation, payment, or calendar integration.
+- Mission 003 did not add customer booking requests, slot reservations,
+  availability checks, booking confirmation, payments, or calendar integration.
+  Mission 004 adds pending requests only; it does not check or reserve time.
 - The catalog does not read or process Telegram chat data and does not send
   Telegram messages. No Telegram research or live Telegram test was part of
   this mission.

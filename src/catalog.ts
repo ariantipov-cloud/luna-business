@@ -21,6 +21,7 @@ export interface ServiceRecord extends ServiceInput {
 }
 
 export interface PublicService {
+  publicServiceId: string;
   title: string;
   description: string;
   durationMinutes: number;

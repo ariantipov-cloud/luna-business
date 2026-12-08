@@ -37,7 +37,8 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0001_tenant_persistence",
       "0002_owner_sessions",
-      "0003_service_catalog"
+      "0003_service_catalog",
+      "0004_booking_requests"
     ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
@@ -66,7 +67,8 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       ["business_connections", ["connection_id", "is_enabled", "telegram_user_id", "updated_at", "workspace_id"]],
       ["processed_updates", ["connection_id", "event_type", "processed_at", "update_id"]],
       ["owner_sessions", ["created_at", "expires_at", "revoked_at", "telegram_user_id", "token_hash", "workspace_id"]],
-      ["services", ["created_at", "currency", "description", "duration_minutes", "is_active", "price_minor", "service_id", "title", "updated_at", "workspace_id"]]
+      ["services", ["created_at", "currency", "description", "duration_minutes", "is_active", "price_minor", "public_service_id", "service_id", "title", "updated_at", "workspace_id"]],
+      ["booking_requests", ["client_name", "consent_version", "consented_at", "contact_method", "contact_value", "created_at", "preferred_at", "preferred_offset_minutes", "request_id", "revocation_token_hash", "revoked_at", "service_id", "status", "workspace_id"]]
     ]);
     for (const [tableName, expected] of expectedColumns) {
       const columns = await pool.query<{ column_name: string }>(
@@ -117,6 +119,12 @@ test("service catalog repositories scope CRUD and public reads by tenant slug", 
     if (serviceA === undefined || serviceASecond === undefined || serviceB === undefined) {
       throw new Error("Expected synthetic services to be created");
     }
+    const publicServiceAId = (await repository.publicServicesForSlug(slugA))?.[0]?.publicServiceId;
+    const publicServiceBId = (await repository.publicServicesForSlug(slugB))?.[0]?.publicServiceId;
+    assert.match(publicServiceAId ?? "", /^ps-[a-f0-9]{32}$/);
+    assert.match(publicServiceBId ?? "", /^ps-[a-f0-9]{32}$/);
+    assert.notEqual(publicServiceAId, serviceA.serviceId);
+    assert.notEqual(publicServiceBId, serviceB.serviceId);
 
     assert.deepEqual((await repository.listServices(workspaceA)).map(({ title }) => title), [
       "Synthetic haircut",
@@ -135,6 +143,7 @@ test("service catalog repositories scope CRUD and public reads by tenant slug", 
     assert.equal((await repository.updateService(workspaceA, serviceASecond.serviceId, { isActive: false }))?.isActive, false);
 
     assert.deepEqual(await repository.publicServicesForSlug(slugA), [{
+      publicServiceId: publicServiceAId,
       title: "Synthetic haircut updated",
       description: "Synthetic service A",
       durationMinutes: 45,
@@ -142,6 +151,7 @@ test("service catalog repositories scope CRUD and public reads by tenant slug", 
       currency: "USD"
     }]);
     assert.deepEqual(await repository.publicServicesForSlug(slugB), [{
+      publicServiceId: publicServiceBId,
       title: "Synthetic massage",
       description: "Synthetic service B",
       durationMinutes: 60,
@@ -160,9 +170,10 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog", "0004_booking_requests"]);
     const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
       "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
     );
@@ -246,6 +257,7 @@ test("migration rollback removes only the latest migration and supports reapply"
       priceMinor: 2_500,
       currency: "USD"
     }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     const serviceTable = await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.services') AS table_name"
@@ -257,14 +269,16 @@ test("migration rollback removes only the latest migration and supports reapply"
     );
     assert.equal(workspaceSlug.rows.length, 0);
     assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
-    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0003_service_catalog", "0004_booking_requests"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0002_owner_sessions"]);
     const tables = await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.workspaces') AS table_name"
     );
     assert.notEqual(tables.rows[0]?.table_name, null);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0002_owner_sessions", "0003_service_catalog"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0002_owner_sessions", "0003_service_catalog", "0004_booking_requests"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0004_booking_requests"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0003_service_catalog"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0002_owner_sessions"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0001_tenant_persistence"]);
@@ -274,7 +288,8 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0001_tenant_persistence",
       "0002_owner_sessions",
-      "0003_service_catalog"
+      "0003_service_catalog",
+      "0004_booking_requests"
     ]);
   } finally {
     await pool.end();
@@ -474,6 +489,7 @@ test("Mini App login bootstraps isolated owner sessions with hashed tokens and r
         "description",
         "durationMinutes",
         "priceMinor",
+        "publicServiceId",
         "title"
       ]);
       assert.equal(JSON.stringify(publicBData).includes(ownerBId), false);

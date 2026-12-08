@@ -1,4 +1,5 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
 
 export type TelegramEventType =
   | "business_connection"
@@ -17,6 +18,13 @@ export interface ServiceCatalogRepository {
   updateService(workspaceId: string, serviceId: string, patch: ServicePatch): Promise<ServiceRecord | undefined>;
   listServices(workspaceId: string): Promise<ServiceRecord[]>;
   publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined>;
+}
+
+export interface BookingRequestRepository {
+  createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean>;
+  listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]>;
+  removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean>;
+  revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
 }
 
 export interface TelegramOwnerBindingRepository {
@@ -55,6 +63,7 @@ export interface OwnerSessionRepository {
 export interface TenantRepositorySession extends
   WorkspaceRepository,
   ServiceCatalogRepository,
+  BookingRequestRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
   ProcessedUpdateRepository,

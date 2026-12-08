@@ -1,6 +1,14 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { parseBookingDeepLink } from "./booking-links.ts";
+import {
+  BOOKING_CONSENT_NOTICE,
+  hashRevocationToken,
+  newBookingRequestId,
+  newRevocationToken,
+  parseBookingRequestInput,
+  validBookingRequestId
+} from "./booking-requests.ts";
 import { parseServiceInput, parseServicePatch } from "./catalog.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
@@ -95,6 +103,17 @@ function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+function hasTenantSelectorQuery(requestUrl: URL): boolean {
+  const tenantSelectors = new Set(["workspaceid", "workspace_id", "tenantid", "tenant_id"]);
+  return [...requestUrl.searchParams.keys()].some((key) => tenantSelectors.has(key.toLowerCase()));
+}
+
+function hasRequestBody(request: IncomingMessage): boolean {
+  const contentLength = request.headers["content-length"];
+  const transferEncoding = request.headers["transfer-encoding"];
+  return (contentLength !== undefined && contentLength !== "0") || transferEncoding !== undefined;
+}
+
 /** Creates a workspace, binds its verified owner, and stores a session atomically. */
 async function createOwnerSession(
   repository: TenantRepository,
@@ -169,6 +188,11 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "GET" && pathname === "/api/public/booking-consent") {
+      sendJson(response, 200, BOOKING_CONSENT_NOTICE);
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/mini-app/session") {
       if (!sessionPersistenceAvailable) {
         sendJson(response, 503, { error: "session_unavailable" });
@@ -206,9 +230,89 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    const publicBookingRequestMatch = request.method === "POST"
+      ? /^\/api\/public\/workspaces\/(ws-[a-f0-9]{32})\/booking-requests$/.exec(pathname)
+      : null;
+    if (publicBookingRequestMatch !== null) {
+      try {
+        const body = await readJson(request);
+        const consentRecord = typeof body === "object" && body !== null && !Array.isArray(body)
+          ? body as Record<string, unknown>
+          : undefined;
+        const input = parseBookingRequestInput(body);
+        if (input === undefined) {
+          const consentMissing = consentRecord?.consent !== true ||
+            consentRecord?.consentVersion !== BOOKING_CONSENT_NOTICE.version;
+          sendJson(response, 400, { error: consentMissing ? "consent_required" : "invalid_booking_request" });
+          return;
+        }
+        const revocationToken = newRevocationToken();
+        const revocationTokenHash = hashRevocationToken(revocationToken);
+        if (revocationTokenHash === undefined) {
+          sendJson(response, 503, { error: "booking_request_unavailable" });
+          return;
+        }
+        const created = await repository.transaction((transaction) => transaction.createBookingRequest(
+          publicBookingRequestMatch[1] ?? "",
+          {
+            ...input,
+            requestId: newBookingRequestId(),
+            consentedAtSeconds: nowSeconds(),
+            revocationTokenHash
+          }
+        ));
+        if (!created) {
+          sendJson(response, 404, { error: "active_service_not_found" });
+          return;
+        }
+        sendJson(response, 201, { status: "pending", revocationToken });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "booking_request_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/public/booking-requests/revoke") {
+      try {
+        const body = await readJson(request);
+        if (typeof body !== "object" || body === null || Array.isArray(body) ||
+            Object.keys(body).length !== 1 || !Object.hasOwn(body, "revocationToken")) {
+          sendJson(response, 400, { error: "invalid_revocation_request" });
+          return;
+        }
+        const tokenValue = (body as Record<string, unknown>).revocationToken;
+        if (typeof tokenValue !== "string") {
+          sendJson(response, 400, { error: "invalid_revocation_token" });
+          return;
+        }
+        const revocationTokenHash = hashRevocationToken(tokenValue);
+        if (revocationTokenHash === undefined) {
+          sendJson(response, 400, { error: "invalid_revocation_token" });
+          return;
+        }
+        const revoked = await repository.transaction((transaction) =>
+          transaction.revokeBookingRequest(revocationTokenHash, nowSeconds()));
+        if (!revoked) {
+          sendJson(response, 404, { error: "booking_request_not_found" });
+          return;
+        }
+        sendJson(response, 200, { revoked: true });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "booking_request_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/services") {
-      if (["workspaceId", "workspace_id", "tenantId", "tenant_id"]
-        .some((key) => requestUrl.searchParams.has(key))) {
+      if (hasTenantSelectorQuery(requestUrl)) {
         sendJson(response, 400, { error: "invalid_request" });
         return;
       }
@@ -230,6 +334,61 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, 200, { publicSlug, services });
       } catch {
         sendJson(response, 503, { error: "catalog_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/booking-requests") {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const requests = await repository.listPendingBookingRequests(access.session.workspaceId);
+        sendJson(response, 200, { requests });
+      } catch {
+        sendJson(response, 503, { error: "booking_requests_unavailable" });
+      }
+      return;
+    }
+
+    const ownerBookingRequestMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/booking-requests\/(br-[a-f0-9]{32})$/.exec(pathname)
+      : null;
+    if (ownerBookingRequestMatch !== null) {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const requestId = ownerBookingRequestMatch[1] ?? "";
+      if (!validBookingRequestId(requestId)) {
+        sendJson(response, 400, { error: "invalid_request_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const removed = await repository.transaction((transaction) =>
+          transaction.removePendingBookingRequest(access.session.workspaceId, requestId));
+        if (!removed) {
+          sendJson(response, 404, { error: "booking_request_not_found" });
+          return;
+        }
+        sendJson(response, 200, { removed: true });
+      } catch {
+        sendJson(response, 503, { error: "booking_requests_unavailable" });
       }
       return;
     }
