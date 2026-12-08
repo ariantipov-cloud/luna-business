@@ -12,7 +12,7 @@
     "start": "node --experimental-strip-types src/server.ts",
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts up",
     "db:rollback": "node --experimental-strip-types scripts/migrate.ts down",
-    "check:browser": "node --check public/owner-dashboard.js && node --check public/ledger-dashboard.js",
+    "check:browser": "node --check public/owner-dashboard.js && node --check public/ledger-dashboard.js && node --check public/marketing-visuals.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test --test-isolation=none"
