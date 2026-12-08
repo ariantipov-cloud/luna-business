@@ -109,6 +109,12 @@
               <label>Who is it for?<textarea name="audience" rows="2" maxlength="500" required placeholder="Describe the people you want to reach"></textarea></label>
               <label>Brand voice <span class="muted">(optional)</span><input name="brandVoice" type="text" maxlength="300" autocomplete="off" placeholder="Warm, calm, expert"></label>
               <label>Campaign-specific facts to emphasize or avoid <span class="muted">(optional)</span><textarea name="constraints" rows="2" maxlength="500" placeholder="Only include claims you can verify"></textarea></label>
+              <button id="marketing-ideas-button" class="button button-quiet" type="button">Suggest three campaign ideas</button>
+              <section id="marketing-ideas-panel" class="marketing-ideas-panel" aria-labelledby="marketing-ideas-title" hidden>
+                <h3 id="marketing-ideas-title" class="subsection-title">Campaign ideas</h3>
+                <p id="marketing-ideas-status" class="field-hint" role="status" aria-live="polite"></p>
+                <div id="marketing-ideas-list" class="stack-list"></div>
+              </section>
               <p id="marketing-provider-hint" class="field-hint">Preview mode does not use OpenAI, Grok, or API credits.</p>
               <button class="button button-primary" type="submit">Create campaign draft</button>
             </form>

@@ -53,6 +53,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /do not mean a payment was processed/);
     assert.match(htmlText, /id="marketing-form"/);
     assert.match(htmlText, /id="marketing-profile-form"/);
+    assert.match(htmlText, /Suggest three campaign ideas/);
+    assert.match(htmlText, /id="marketing-ideas-panel"/);
     assert.match(htmlText, /id="marketing-save"/);
     assert.match(htmlText, /id="marketing-visual-panel"/);
     assert.match(htmlText, /id="marketing-visual-canvas"/);
@@ -82,6 +84,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /selectedMarketingExampleIds/);
     assert.match(scriptText, /campaignExampleIds: exampleIds/);
     assert.match(scriptText, /tone and structure only/);
+    assert.match(scriptText, /\/api\/owner\/marketing\/ideas/);
+    assert.match(scriptText, /applyMarketingIdea/);
+    assert.match(scriptText, /approvedFactsHash/);
+    assert.match(scriptText, /does not send prices, calendar data, client details, or chat messages/);
     assert.match(scriptText, /openMarketingVisuals/);
     assert.match(scriptText, /createMarketingCardModel/);
 

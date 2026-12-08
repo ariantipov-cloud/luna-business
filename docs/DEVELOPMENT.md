@@ -10,7 +10,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
 5. Assistant, retention and marketing: structured outputs, tool permissions, confirmation, token budgets, shareable templates; no autoposting.
-   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. [Mission 014](MISSION-014.md) adds one-request opt-in use of owner-rated helpful drafts as style and structure examples. [Mission 015](MISSION-015.md) adds owner-selected discount offers with deterministic promotional prices. [Mission 016](MISSION-016.md) adds optional owner-selected calendar periods after removing confirmed appointments. [Mission 017](MISSION-017.md) adds downloadable branded campaign cards rendered locally from one selected service and its catalog prices. Campaign strategy, the assistant, and consent-gated CRM assistance remain open.
+   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. [Mission 014](MISSION-014.md) adds one-request opt-in use of owner-rated helpful drafts as style and structure examples. [Mission 015](MISSION-015.md) adds owner-selected discount offers with deterministic promotional prices. [Mission 016](MISSION-016.md) adds optional owner-selected calendar periods after removing confirmed appointments. [Mission 017](MISSION-017.md) adds downloadable branded campaign cards rendered locally from one selected service and its catalog prices. [Mission 018](MISSION-018.md) adds owner-reviewed campaign goal and audience ideas from selected business facts. The assistant, retention workflows, and consent-gated CRM assistance remain open.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
@@ -35,6 +35,7 @@ For one-request owner selection of useful drafts as provider style examples, see
 For promotion discounts and exact catalog-based price calculation, see [Mission 015](MISSION-015.md).
 For optional campaign calendar periods and privacy-preserving availability facts, see [Mission 016](MISSION-016.md).
 For client-side branded campaign image cards, see [Mission 017](MISSION-017.md).
+For owner-reviewed AI campaign strategy ideas, see [Mission 018](MISSION-018.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace

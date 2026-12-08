@@ -9,7 +9,9 @@ import {
   parseMarketingBrandProfile,
   parseMarketingCampaignFeedbackInput,
   parseMarketingCampaignInput,
-  parseMarketingGenerationRequest
+  parseMarketingGenerationRequest,
+  parseMarketingStrategyIdeas,
+  parseMarketingStrategyRequest
 } from "../src/marketing.ts";
 import { calculateOpenMarketingWindows } from "../src/marketing-availability.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
@@ -31,6 +33,41 @@ const brief = {
   constraints: "Do not promise a specific result",
   services: [{ title: "Synthetic consultation", description: "Synthetic fixture", price: "$45.00" }]
 };
+const strategyFacts = {
+  businessName: "Synthetic Studio",
+  businessSummary: "A fictional independent service business",
+  defaultAudience: "Synthetic independent professionals",
+  brandVoice: "Warm and clear",
+  constraints: "Do not promise results",
+  services: [{ title: "Synthetic consultation", description: "A short fictional service description" }]
+};
+
+test("strategy request and idea parsers accept only bounded owner-scoped shapes", () => {
+  assert.deepEqual(parseMarketingStrategyRequest({ provider: "mock", serviceIds: ["1"] }), {
+    provider: "mock",
+    serviceIds: ["1"]
+  });
+  assert.deepEqual(parseMarketingStrategyRequest({
+    provider: "openai",
+    serviceIds: ["1"],
+    approvedFactsHash: "a".repeat(64)
+  }), { provider: "openai", serviceIds: ["1"], approvedFactsHash: "a".repeat(64) });
+  for (const value of [
+    { provider: "mock", serviceIds: ["1"], workspaceId: "tenant_other" },
+    { provider: "mock", serviceIds: ["1", "1"] },
+    { provider: "openai", serviceIds: ["1"] },
+    { provider: "xai", serviceIds: ["1"], approvedFactsHash: "bad" }
+  ]) assert.equal(parseMarketingStrategyRequest(value), undefined);
+
+  const ideaJson = JSON.stringify({ ideas: [
+    { title: "First", goal: "Explain the service", audience: "People considering it" },
+    { title: "Second", goal: "Share useful facts", audience: "Interested people" },
+    { title: "Third", goal: "Invite questions", audience: "New visitors" }
+  ] });
+  assert.equal(parseMarketingStrategyIdeas(ideaJson)?.length, 3);
+  assert.equal(parseMarketingStrategyIdeas(JSON.stringify({ ideas: [{ title: "Only one" }] })), undefined);
+  assert.equal(parseMarketingStrategyIdeas(ideaJson.replace('"audience":"New visitors"', '"audience":"New visitors","extra":"unsafe"')), undefined);
+});
 
 test("marketing request parser accepts a bounded brief and rejects unsafe shapes", () => {
   assert.deepEqual(parseMarketingGenerationRequest({
@@ -309,6 +346,51 @@ test("mock marketing draft never calls a provider", async () => {
     }
   });
   assert.doesNotMatch(JSON.stringify(generator.status()), /unused-.*test-key/);
+  const ideas = await generator.suggestIdeas("mock", strategyFacts);
+  assert.equal(ideas.length, 3);
+  assert.match(ideas[0]?.goal ?? "", /Synthetic consultation/);
+  assert.equal(ideas[0]?.audience, "Synthetic independent professionals");
+  assert.equal(calls, 0);
+});
+
+test("campaign strategy uses the selected provider, private Responses calls, and strict JSON output", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const responseText = JSON.stringify({ ideas: [
+    { title: "First step", goal: "Explain the selected service", audience: "Synthetic audience" },
+    { title: "Useful answer", goal: "Answer a common service question", audience: "People considering it" },
+    { title: "Service fit", goal: "Help people decide what to ask", audience: "Potential clients" }
+  ] });
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async (input, init = {}) => {
+      calls.push({ url: String(input), body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      return new Response(JSON.stringify({ output_text: responseText }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  assert.equal((await generator.suggestIdeas("openai", strategyFacts)).length, 3);
+  assert.equal((await generator.suggestIdeas("xai", strategyFacts)).length, 3);
+  assert.equal(calls[0]?.url, "https://api.openai.com/v1/responses");
+  assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
+  for (const call of calls) {
+    assert.equal(call.body.store, false);
+    assert.equal(call.body.max_output_tokens, 700);
+    const input = call.body.input as Array<{ content: string }>;
+    assert.deepEqual(JSON.parse(input[1]?.content ?? "{}").business, strategyFacts);
+    assert.doesNotMatch(input[1]?.content ?? "", /price|appointment|clientName|chatHistory/);
+  }
+
+  const invalid = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    fetcher: async () => new Response(JSON.stringify({ output_text: "not json" }), { status: 200 })
+  });
+  await assert.rejects(invalid.suggestIdeas("openai", strategyFacts), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "provider_failed");
 });
 
 test("each live provider uses its own Responses endpoint with storage disabled", async () => {
@@ -375,6 +457,8 @@ test("live generation is blocked without explicit enablement or a provider key",
     }
   });
   await assert.rejects(disabled.generate("openai", brief), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "live_disabled");
+  await assert.rejects(disabled.suggestIdeas("openai", strategyFacts), (error: unknown) =>
     error instanceof MarketingProviderError && error.code === "live_disabled");
   assert.equal(calls, 0);
 
@@ -755,6 +839,149 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.equal(deletedCampaign.status, 200);
     const emptyHistory = await fetch(origin + "/api/owner/marketing/campaigns", { headers: { cookie } });
     assert.deepEqual(await emptyHistory.json(), { campaigns: [], hasMore: false, offset: 0 });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("campaign idea API uses only the signed-in owner's selected profile and services", async () => {
+  const repository = new MemoryTenantRepository();
+  const otherWorkspaceId = "tenant_strategy_other";
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(otherWorkspaceId), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  const ownerService = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic strategy consultation",
+    description: "A fictional description for idea generation",
+    durationMinutes: 45,
+    priceMinor: 7_500,
+    currency: "USD"
+  });
+  const privateService = await repository.createService(otherWorkspaceId, {
+    title: "Other tenant private service",
+    description: "Must never leave its workspace",
+    durationMinutes: 30,
+    priceMinor: 3_000,
+    currency: "USD"
+  });
+  assert.ok(ownerService);
+  assert.ok(privateService);
+  await repository.saveMarketingBrandProfile(SYNTHETIC_TENANT_ID, {
+    businessName: "Synthetic Studio",
+    businessSummary: "A fictional service business",
+    defaultAudience: "Synthetic local professionals",
+    brandVoice: "Warm and concise",
+    constraints: "Do not promise results"
+  });
+  let providerCalls = 0;
+  const server = createAppServer({
+    webhookSecret: "synthetic-strategy-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_strategy_bot",
+    repository,
+    marketingGenerator: new MarketingCampaignGenerator({
+      liveRequestsEnabled: false,
+      openAiApiKey: "synthetic-key",
+      xaiApiKey: "synthetic-key",
+      fetcher: async () => {
+        providerCalls += 1;
+        throw new Error("Disabled strategy generation must not call a provider");
+      }
+    }),
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const unauthorized = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", serviceIds: [ownerService.serviceId] })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${origin}/api/mini-app/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS) })
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+    assert.ok(cookie);
+
+    const preview = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", serviceIds: [ownerService.serviceId] })
+    });
+    assert.equal(preview.status, 200);
+    const previewBody = await preview.json() as {
+      provider: string;
+      facts: { businessName: string; defaultAudience: string; services: Array<{ title: string; description: string }> };
+      factsHash: string;
+      ideas: Array<{ title: string; goal: string; audience: string }>;
+    };
+    assert.equal(previewBody.provider, "mock");
+    assert.equal(previewBody.facts.businessName, "Synthetic Studio");
+    assert.deepEqual(previewBody.facts.services, [{
+      title: "Synthetic strategy consultation",
+      description: "A fictional description for idea generation"
+    }]);
+    assert.equal(previewBody.ideas.length, 3);
+    assert.match(previewBody.ideas[0]?.audience ?? "", /Synthetic local professionals/);
+    assert.match(previewBody.factsHash, /^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(previewBody), /Other tenant private service|7500|priceMinor|clientName|appointment/);
+
+    const crossTenant = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", serviceIds: [privateService.serviceId] })
+    });
+    assert.equal(crossTenant.status, 400);
+    assert.deepEqual(await crossTenant.json(), { error: "invalid_service_selection" });
+
+    await repository.saveMarketingBrandProfile(SYNTHETIC_TENANT_ID, {
+      businessName: "Updated Synthetic Studio",
+      businessSummary: "Changed after the review",
+      defaultAudience: "Synthetic local professionals",
+      brandVoice: "Warm and concise",
+      constraints: "Do not promise results"
+    });
+    const stale = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "openai",
+        serviceIds: [ownerService.serviceId],
+        approvedFactsHash: previewBody.factsHash
+      })
+    });
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await stale.json(), { error: "marketing_facts_changed" });
+
+    const refreshedPreview = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", serviceIds: [ownerService.serviceId] })
+    });
+    const refreshedHash = (await refreshedPreview.json() as { factsHash: string }).factsHash;
+    const disabledLive = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "xai",
+        serviceIds: [ownerService.serviceId],
+        approvedFactsHash: refreshedHash
+      })
+    });
+    assert.equal(disabledLive.status, 409);
+    assert.deepEqual(await disabledLive.json(), { error: "live_generation_disabled" });
+    assert.equal(providerCalls, 0);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

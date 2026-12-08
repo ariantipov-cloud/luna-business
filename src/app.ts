@@ -31,7 +31,8 @@ import {
   parseMarketingBrandProfile,
   parseMarketingCampaignFeedbackInput,
   parseMarketingCampaignInput,
-  parseMarketingGenerationRequest
+  parseMarketingGenerationRequest,
+  parseMarketingStrategyRequest
 } from "./marketing.ts";
 import { calculateOpenMarketingWindows, type MarketingOpenWindowFact } from "./marketing-availability.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
@@ -485,6 +486,73 @@ export function createAppServer(options: AppOptions): Server {
         return;
       }
       sendJson(response, 200, marketingGenerator.status());
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/marketing/ideas") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseMarketingStrategyRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_marketing_idea_request" });
+          return;
+        }
+        const ownerServices = await repository.listServices(access.session.workspaceId);
+        const serviceById = new Map(ownerServices.map((service) => [service.serviceId, service]));
+        const selectedServices = input.serviceIds.map((serviceId) => serviceById.get(serviceId));
+        if (selectedServices.some((service) => service === undefined || !service.isActive)) {
+          sendJson(response, 400, { error: "invalid_service_selection" });
+          return;
+        }
+        const profile = await repository.getMarketingBrandProfile(access.session.workspaceId);
+        if (profile === undefined) {
+          sendJson(response, 503, { error: "marketing_unavailable" });
+          return;
+        }
+        const facts = {
+          businessName: profile.businessName,
+          businessSummary: profile.businessSummary,
+          defaultAudience: profile.defaultAudience,
+          brandVoice: profile.brandVoice,
+          constraints: profile.constraints,
+          services: selectedServices.map((service) => {
+            if (service === undefined || !service.isActive) throw new Error("invalid_service_selection");
+            return { title: service.title, description: service.description };
+          })
+        };
+        const factsHash = createHash("sha256").update(JSON.stringify(facts)).digest("hex");
+        if (input.provider !== "mock" && input.approvedFactsHash !== factsHash) {
+          sendJson(response, 409, { error: "marketing_facts_changed" });
+          return;
+        }
+        const ideas = await marketingGenerator.suggestIdeas(input.provider, facts);
+        sendJson(response, 200, { provider: input.provider, ideas, facts, factsHash });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "marketing_unavailable" : "invalid_request"
+        });
+      }
       return;
     }
 
