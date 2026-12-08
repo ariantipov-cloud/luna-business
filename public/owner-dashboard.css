@@ -145,6 +145,13 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .ledger-entry [aria-label] { white-space: normal; }
 .checkbox-label { grid-template-columns: auto 1fr; align-items: center; }
 .checkbox-label input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+.marketing-services { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.marketing-services legend { padding: 0 5px; color: #454c44; font-size: .77rem; font-weight: 700; }
+.marketing-service-option { padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.marketing-service-option span span { display: block; }
+.marketing-status { margin: 12px 0 0; padding: 10px 11px; border-radius: 10px; color: var(--green-deep); background: var(--green-pale); font-size: .8rem; line-height: 1.45; }
+.marketing-result { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.marketing-draft { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: #fff; font: inherit; font-size: .88rem; line-height: 1.6; }
 .load-error { display: grid; justify-items: start; gap: 7px; padding: 13px; border: 1px solid #efd1cb; border-radius: 12px; color: #7b2e28; background: var(--red-pale); }
 .load-error p { margin: 0; font-size: .86rem; }
 

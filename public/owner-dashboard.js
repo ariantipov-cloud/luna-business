@@ -23,6 +23,13 @@ const ledgerSummaryList = document.getElementById("ledger-summary-list");
 const ledgerEntryList = document.getElementById("ledger-entry-list");
 const ledgerFormSummary = document.getElementById("ledger-form-summary");
 const ledgerCancelEditButton = document.getElementById("ledger-cancel-edit");
+const marketingForm = document.getElementById("marketing-form");
+const marketingServiceOptions = document.getElementById("marketing-service-options");
+const marketingProviderStatus = document.getElementById("marketing-provider-status");
+const marketingProviderHint = document.getElementById("marketing-provider-hint");
+const marketingResult = document.getElementById("marketing-result");
+const marketingDraft = document.getElementById("marketing-draft");
+const marketingCopyButton = document.getElementById("marketing-copy");
 
 let authenticated = false;
 let sessionExpired = false;
@@ -30,6 +37,7 @@ let services = [];
 let requests = [];
 let availabilityWindows = [];
 let appointments = [];
+let marketingStatus = null;
 const dirtyForms = new Set();
 
 class ApiError extends Error {
@@ -386,6 +394,7 @@ async function updateService(form, service, card) {
     const updated = result.service;
     services = services.map((item) => item.serviceId === updated.serviceId ? updated : item);
     card.replaceWith(serviceCard(updated));
+    renderMarketingServices();
     setNotice("Service updated.", "success");
   } catch (error) {
     showApiFailure("Saving the service", error);
@@ -399,9 +408,126 @@ async function loadServices() {
     const result = await requestJson("/api/owner/services");
     services = result.services;
     renderServices();
+    renderMarketingServices();
   } catch (error) {
     renderLoadError(serviceList, "Could not load services.", loadServices);
+    marketingServiceOptions.replaceChildren(emptyState("Could not load services for the campaign."));
     showApiFailure("Loading services", error);
+  }
+}
+
+function renderMarketingServices() {
+  marketingServiceOptions.replaceChildren();
+  const activeServices = services.filter((service) => service.isActive);
+  if (activeServices.length === 0) {
+    marketingServiceOptions.append(emptyState("Add or activate a service before creating a campaign."));
+    return;
+  }
+  for (const service of activeServices) {
+    const label = document.createElement("label");
+    label.className = "checkbox-label marketing-service-option";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "serviceIds";
+    checkbox.value = String(service.serviceId);
+    checkbox.addEventListener("change", updateMarketingServiceSelectionLimit);
+    const detail = document.createElement("span");
+    detail.append(textElement("span", service.title));
+    detail.append(textElement("span", formatMinorCurrency(service.priceMinor, service.currency), "muted"));
+    label.append(checkbox, detail);
+    marketingServiceOptions.append(label);
+  }
+  updateMarketingServiceSelectionLimit();
+}
+
+function updateMarketingServiceSelectionLimit() {
+  const checkboxes = [...marketingServiceOptions.querySelectorAll("input[name='serviceIds']")];
+  const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+  for (const checkbox of checkboxes) checkbox.disabled = !checkbox.checked && selectedCount >= 5;
+}
+
+function renderMarketingProviderStatus() {
+  const providerSelect = marketingForm.elements.namedItem("provider");
+  if (!(providerSelect instanceof HTMLSelectElement) || marketingStatus === null) return;
+  const openai = providerSelect.querySelector("option[value='openai']");
+  const xai = providerSelect.querySelector("option[value='xai']");
+  openai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.openai.configured;
+  xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.xai.configured;
+
+  if (!marketingStatus.liveRequestsEnabled) {
+    marketingProviderStatus.textContent = "Preview mode is active. Live AI requests are disabled; no provider credits can be spent.";
+  } else {
+    const available = [
+      marketingStatus.providers.openai.configured ? "OpenAI" : "",
+      marketingStatus.providers.xai.configured ? "Grok" : ""
+    ].filter(Boolean);
+    marketingProviderStatus.textContent = available.length > 0
+      ? `Live generation is enabled for ${available.join(" and ")}. A selected request uses that provider's API credits.`
+      : "Live generation is enabled, but no provider API keys are configured.";
+  }
+  updateMarketingProviderHint();
+}
+
+async function loadMarketingStatus() {
+  try {
+    marketingStatus = await requestJson("/api/owner/marketing/status");
+    renderMarketingProviderStatus();
+  } catch {
+    marketingProviderStatus.textContent = "AI setup status is unavailable. Preview mode remains available.";
+  }
+}
+
+function updateMarketingProviderHint() {
+  const provider = formValue(marketingForm, "provider");
+  marketingProviderHint.textContent = provider === "mock"
+    ? "Preview mode does not use OpenAI, Grok, or API credits."
+    : "This sends selected service details and your campaign brief to the chosen provider, using its API credits. The feature does not read Telegram chats or client booking records.";
+}
+
+async function createMarketingDraft(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  const form = marketingForm;
+  const provider = formValue(form, "provider");
+  const serviceIds = [...marketingServiceOptions.querySelectorAll("input[name='serviceIds']:checked")]
+    .map((checkbox) => checkbox.value);
+  if (serviceIds.length === 0) {
+    setNotice("Select at least one active service for this campaign.", "error");
+    return;
+  }
+  if (provider !== "mock" && !window.confirm("This request uses paid API credits from the selected provider. Continue?")) return;
+  setBusy(form, true);
+  try {
+    const result = await requestJson("/api/owner/marketing/generate", {
+      method: "POST",
+      body: JSON.stringify({
+        provider,
+        serviceIds,
+        goal: formValue(form, "goal"),
+        audience: formValue(form, "audience"),
+        brandVoice: formValue(form, "brandVoice"),
+        constraints: formValue(form, "constraints")
+      })
+    });
+    marketingDraft.textContent = result.draft;
+    marketingResult.hidden = false;
+    marketingDraft.dataset.provider = result.provider;
+    setNotice(result.provider === "mock" ? "Preview draft created without an AI API call." : "Campaign draft created.", "success");
+  } catch (error) {
+    showApiFailure("Creating the campaign draft", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function copyMarketingDraft() {
+  const text = marketingDraft.textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    setNotice("Campaign draft copied.", "success");
+  } catch {
+    setNotice("Could not copy the draft. Select its text and copy it manually.", "error");
   }
 }
 
@@ -747,7 +873,7 @@ async function deleteLedgerEntry(entry) {
 }
 
 async function loadDashboard() {
-  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger()]);
+  await Promise.all([loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(), loadMarketingStatus()]);
 }
 
 async function createService(event) {
@@ -769,6 +895,7 @@ async function createService(event) {
     services.push(result.service);
     if (services.length === 1) serviceList.replaceChildren();
     serviceList.append(serviceCard(result.service));
+    renderMarketingServices();
     setNotice("Service created.", "success");
   } catch (error) {
     showApiFailure("Creating the service", error);
@@ -834,6 +961,8 @@ async function initialize() {
   watchForm(serviceCreateForm);
   watchForm(availabilityForm);
   watchForm(ledgerEntryForm);
+  watchForm(marketingForm);
+  marketingForm.addEventListener("change", updateMarketingProviderHint);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
   ledgerPeriodForm.addEventListener("submit", (event) => {
@@ -841,6 +970,8 @@ async function initialize() {
     void loadLedger();
   });
   ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
+  marketingForm.addEventListener("submit", (event) => { void createMarketingDraft(event); });
+  marketingCopyButton.addEventListener("click", () => { void copyMarketingDraft(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {

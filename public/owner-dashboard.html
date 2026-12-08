@@ -60,6 +60,44 @@
             </details>
           </section>
 
+          <section class="panel marketing-panel" aria-labelledby="marketing-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">AI MARKETING COPILOT</p>
+                <h2 id="marketing-title">Campaign draft</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✧</span>
+            </div>
+            <p class="field-hint">Creates a draft from the business details and services you select. Nothing is posted or sent. Do not include private customer information.</p>
+            <p id="marketing-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
+            <form id="marketing-form" class="form-stack">
+              <label>AI provider
+                <select name="provider" required>
+                  <option value="mock">Preview — no API call</option>
+                  <option value="openai" disabled>OpenAI</option>
+                  <option value="xai" disabled>Grok</option>
+                </select>
+              </label>
+              <fieldset class="marketing-services">
+                <legend>Services to promote (select up to 5)</legend>
+                <div id="marketing-service-options" class="stack-list">
+                  <p class="muted">Loading your services…</p>
+                </div>
+              </fieldset>
+              <label>Campaign goal<textarea name="goal" rows="2" maxlength="500" required placeholder="For example: introduce a new service"></textarea></label>
+              <label>Who is it for?<textarea name="audience" rows="2" maxlength="500" required placeholder="Describe the people you want to reach"></textarea></label>
+              <label>Brand voice <span class="muted">(optional)</span><input name="brandVoice" type="text" maxlength="300" autocomplete="off" placeholder="Warm, calm, expert"></label>
+              <label>Facts to emphasize or avoid <span class="muted">(optional)</span><textarea name="constraints" rows="2" maxlength="500" placeholder="Only include claims you can verify"></textarea></label>
+              <p id="marketing-provider-hint" class="field-hint">Preview mode does not use OpenAI, Grok, or API credits.</p>
+              <button class="button button-primary" type="submit">Create campaign draft</button>
+            </form>
+            <section id="marketing-result" class="marketing-result" aria-labelledby="marketing-result-title" hidden>
+              <h3 id="marketing-result-title" class="subsection-title">Draft</h3>
+              <pre id="marketing-draft" class="marketing-draft"></pre>
+              <button id="marketing-copy" class="button button-quiet" type="button">Copy draft</button>
+            </section>
+          </section>
+
           <section class="panel requests-panel" aria-labelledby="requests-title">
             <div class="section-heading">
               <div>

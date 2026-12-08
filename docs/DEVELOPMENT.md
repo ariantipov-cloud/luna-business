@@ -3,13 +3,14 @@ Status: the local tenant-scoped PostgreSQL foundation, authenticated owner
 sessions, services, booking requests, appointment confirmation, and manual
 income and expense ledger are implemented and tested with PGlite. A live
 PostgreSQL service, Telegram account and deployment have not been tested.
-Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI. Modular monolith initially.
+Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI and xAI/Grok. Modular monolith initially.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
 1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days.
 3. Public booking and finance: atomic reservations, cancel/reschedule, owner approval, campaign attribution; no revenue until confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner.
 5. Assistant, retention and marketing: structured outputs, tool permissions, confirmation, token budgets, shareable templates; no autoposting.
+   AI marketing work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. Persistent brand preferences, campaign history, owner feedback learning, generated images, and the other planned AI services remain open.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
@@ -28,6 +29,7 @@ local verification, and rollback notes, see
 [Mission 006](MISSION-006.md).
 For the manual income and expense ledger, see [Mission 008](MISSION-008.md).
 For the responsive owner dashboard ledger interface, see [Mission 009](MISSION-009.md).
+For the first AI marketing campaign draft flow, provider configuration and live-call gates, see [Mission 012](MISSION-012.md).
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace
