@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Owner = 'ariantipov-cloud'
 $Repository = 'luna-business'
 $RepositoryFullName = "$Owner/$Repository"
+$BuildBranch = 'codex/luna-runner-bootstrap'
 $AllowedRemotePattern = '^(https://github\.com/ariantipov-cloud/luna-business(?:\.git)?|git@github\.com:ariantipov-cloud/luna-business(?:\.git)?)$'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $StateRoot = Join-Path $env:LOCALAPPDATA 'LunaBusinessRunner'
@@ -63,6 +64,11 @@ function Assert-AllowedCheckout {
         throw 'Runner is not located at the root of its luna-business checkout.'
     }
 
+    $branch = (Invoke-Git -At $RepoRoot -GitArgs @('branch', '--show-current')).Trim()
+    if ($branch -ne $BuildBranch) {
+        throw "Runner checkout must be on the cumulative draft branch $BuildBranch."
+    }
+
     $remoteText = Invoke-Git -At $RepoRoot -GitArgs @('remote')
     $remotes = @($remoteText -split "`n" | Where-Object { $_.Trim() })
     if ($remotes.Count -ne 1 -or $remotes[0].Trim() -ne 'origin') {
@@ -79,12 +85,55 @@ function Assert-AllowedCheckout {
     if ($status) { throw 'Runner checkout has local changes; inspect and commit or discard them before starting.' }
 }
 
+function Sync-BuildBranch {
+    Invoke-Git -At $RepoRoot -GitArgs @('fetch', 'origin', $BuildBranch, 'main', '--prune') | Out-Null
+    $localCommit = (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', 'HEAD')).Trim()
+    $remoteCommit = (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', "origin/$BuildBranch")).Trim()
+    if ($localCommit -eq $remoteCommit) { return $localCommit }
+
+    $commonCommit = (Invoke-Git -At $RepoRoot -GitArgs @('merge-base', 'HEAD', "origin/$BuildBranch")).Trim()
+    if ($commonCommit -ne $localCommit) {
+        throw 'The cumulative draft branch has local commits or has diverged from GitHub; inspect it before continuing.'
+    }
+
+    Invoke-Git -At $RepoRoot -GitArgs @('merge', '--ff-only', "origin/$BuildBranch") | Out-Null
+    return (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', 'HEAD')).Trim()
+}
+
+function Get-BuildPullRequest {
+    $json = Invoke-Gh -GhArgs @(
+        'pr', 'list', '--repo', $RepositoryFullName, '--state', 'open',
+        '--head', $BuildBranch, '--base', 'main',
+        '--json', 'number,title,url,isDraft,baseRefName,headRefName'
+    )
+    $pullRequests = @($json | ConvertFrom-Json)
+    if ($pullRequests.Count -ne 1 -or -not $pullRequests[0].isDraft -or
+        $pullRequests[0].headRefName -ne $BuildBranch -or $pullRequests[0].baseRefName -ne 'main') {
+        throw 'Exactly one open draft PR from the cumulative LUNA branch to main is required.'
+    }
+    return $pullRequests[0]
+}
+
+function Add-MissionToBuildPullRequest {
+    param([Parameter(Mandatory = $true)][int]$Number)
+
+    $buildPr = Get-BuildPullRequest
+    $body = Invoke-Gh -GhArgs @('pr', 'view', "$($buildPr.number)", '--repo', $RepositoryFullName, '--json', 'body', '--jq', '.body')
+    if ($body -notmatch '(?m)^## Missions\s*$') { $body += "`n`n## Missions`n" }
+    if ($body -notmatch "(?im)^Closes #$Number\s*$") { $body += "`nCloses #$Number" }
+
+    $bodyPath = Join-Path $ResultsRoot "build-pr-$($buildPr.number)-body.md"
+    [IO.File]::WriteAllText($bodyPath, $body.Trim() + "`n", [Text.UTF8Encoding]::new($false))
+    Invoke-Gh -GhArgs @('pr', 'edit', "$($buildPr.number)", '--repo', $RepositoryFullName, '--body-file', $bodyPath) | Out-Null
+    return [string]$buildPr.url
+}
+
 function Find-SecretSignals {
     param([Parameter(Mandatory = $true)][string]$Root)
 
     $findingsList = [System.Collections.Generic.List[string]]::new()
     $secretPattern = '(?i)(\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[0-9A-Za-z-]{10,}\b|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*["'']?[A-Za-z0-9/+=._-]{24,})'
-    $skipDirectories = '\\(?:\.git|node_modules|\.next|\.output|dist|coverage|\.cache)(?:\\|$)'
+    $skipDirectories = '\\(?:\.git|node_modules|\.pnpm-store|\.yarn|\.next|\.output|dist|coverage|\.cache|\.turbo|\.vite|\.parcel-cache)(?:\\|$)'
 
     $files = Get-ChildItem -LiteralPath $Root -File -Recurse -Force -ErrorAction SilentlyContinue |
         Where-Object {
@@ -178,7 +227,7 @@ function Invoke-Issue {
         return
     }
 
-    Invoke-Git -At $RepoRoot -GitArgs @('fetch', 'origin', 'main', '--prune') | Out-Null
+    $buildBase = Sync-BuildBranch
     $localBranch = (Invoke-Git -At $RepoRoot -GitArgs @('branch', '--list', $branch)).Trim()
     $remoteBranch = (Invoke-Git -At $RepoRoot -GitArgs @('ls-remote', '--heads', 'origin', $branch)).Trim()
     if ($localBranch -or $remoteBranch) {
@@ -190,7 +239,7 @@ function Invoke-Issue {
         Set-IssueState -Number $number -State 'working'
         $claimed = $true
 
-        Invoke-Git -At $RepoRoot -GitArgs @('worktree', 'add', '-b', $branch, $worktree, 'origin/main') | Out-Null
+        Invoke-Git -At $RepoRoot -GitArgs @('worktree', 'add', '-b', $branch, $worktree, $buildBase) | Out-Null
 
         $initialFindings = @(Find-SecretSignals -Root $worktree)
         if ($initialFindings.Count -gt 0) { throw 'Secret scan found a sensitive filename or credential pattern before the run.' }
@@ -254,31 +303,20 @@ $issueData
         Invoke-Git -At $worktree -GitArgs @('diff', '--cached', '--check') | Out-Null
 
         Invoke-Git -At $worktree -GitArgs @('commit', '-m', "Mission #$number") | Out-Null
+        Invoke-Git -At $RepoRoot -GitArgs @('fetch', 'origin', $BuildBranch) | Out-Null
+        $latestBuildCommit = (Invoke-Git -At $RepoRoot -GitArgs @('rev-parse', "origin/$BuildBranch")).Trim()
+        if ($latestBuildCommit -ne $buildBase) {
+            throw 'The cumulative draft branch advanced during this mission; the tested branch was kept separate for review.'
+        }
         Invoke-Git -At $RepoRoot -GitArgs @('push', '--set-upstream', 'origin', $branch) | Out-Null
         $branchPushed = $true
 
-        $cleanTitle = ([string]$Issue.title -replace '[\r\n]+', ' ').Trim()
-        if ($cleanTitle.Length -gt 80) { $cleanTitle = $cleanTitle.Substring(0, 77) + '...' }
-        $prTitle = "Mission #${number}: $cleanTitle"
-        $prBody = @"
-Closes #$number
-
-Created by the local LUNA Runner from the owner-authored, `codex:ready` issue.
-
-The runner required `Test status: PASS`, checked the branch for secret patterns, and opened this as a draft for human review. No merge or deployment was performed.
-"@
-        $prBodyPath = Join-Path $ResultsRoot "$runId-pr-body.md"
-        [IO.File]::WriteAllText($prBodyPath, $prBody, [Text.UTF8Encoding]::new($false))
-        $prOutput = Invoke-Gh -GhArgs @(
-            'pr', 'create', '--draft', '--repo', $RepositoryFullName,
-            '--base', 'main', '--head', $branch, '--title', $prTitle,
-            '--body-file', $prBodyPath
-        )
-        $prUrl = ($prOutput -split "`n" | Where-Object { $_ -match '^https://github\.com/' } | Select-Object -Last 1).Trim()
-        if (-not $prUrl) { throw 'Draft PR creation returned no review URL.' }
+        Invoke-Git -At $RepoRoot -GitArgs @('merge', '--ff-only', $branch) | Out-Null
+        Invoke-Git -At $RepoRoot -GitArgs @('push', 'origin', "HEAD:refs/heads/$BuildBranch") | Out-Null
+        $prUrl = Add-MissionToBuildPullRequest -Number $number
 
         Set-IssueState -Number $number -State 'pr-open'
-        Add-IssueNote -Number $number -Body "Runner completed the task and opened a draft PR for review: $prUrl`n`nThe runner recorded the final report and execution log locally. No merge or deployment was performed."
+        Add-IssueNote -Number $number -Body "Runner completed the task and added it to the cumulative draft PR for review: $prUrl`n`nThe runner recorded the final report and execution log locally. No merge or deployment was performed."
         Write-Host "Issue #$number completed; draft PR: $prUrl"
 
         try {
@@ -292,7 +330,7 @@ The runner required `Test status: PASS`, checked the branch for secret patterns,
         if ($claimed) {
             try {
                 Set-IssueState -Number $number -State 'blocked'
-                $note = "Runner stopped before opening a draft PR. No merge or deployment was performed."
+                $note = "Runner stopped before adding this mission to the cumulative draft PR. No merge or deployment was performed."
                 if ($prUrl) { $note += " Draft PR: $prUrl" }
                 elseif ($branchPushed) { $note += " The branch was pushed as ``$branch``; no PR URL was confirmed." }
                 $note += " Inspect the LUNA Runner window and local runner results before requeueing."
@@ -306,12 +344,14 @@ The runner required `Test status: PASS`, checked the branch for secret patterns,
 Assert-AllowedCheckout
 $activeUser = (Invoke-Gh -GhArgs @('api', 'user', '--jq', '.login')).Trim()
 if ($activeUser -ne $Owner) { throw "GitHub CLI must be logged in as $Owner; found $activeUser." }
-Invoke-Git -At $RepoRoot -GitArgs @('fetch', 'origin', 'main', '--prune') | Out-Null
+$null = Sync-BuildBranch
+$null = Get-BuildPullRequest
 
-Write-Host "LUNA Runner watching $RepositoryFullName. Poll interval: $PollSeconds seconds. Press Ctrl+C to stop."
+Write-Host "LUNA Runner watching $RepositoryFullName on cumulative draft branch $BuildBranch. Poll interval: $PollSeconds seconds. Press Ctrl+C to stop."
 do {
     try {
         Assert-AllowedCheckout
+        $null = Sync-BuildBranch
         $readyIssue = Get-ReadyIssue
         if ($null -ne $readyIssue) { Invoke-Issue -Issue $readyIssue }
     }
