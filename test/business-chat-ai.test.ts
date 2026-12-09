@@ -228,6 +228,23 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     const deliver = async (update: unknown) => fetch(`${origin}/telegram/webhook`, {
       method: "POST", headers, body: JSON.stringify(update)
     });
+
+    const unmappedMessage = {
+      update_id: 100_000,
+      business_message: {
+        message_id: 22,
+        date: NOW_SECONDS,
+        business_connection_id: SYNTHETIC_CONNECTION_ID,
+        chat: { id: 900_000_001, type: "private" },
+        from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" },
+        text: "Synthetic inquiry on an unmapped connection"
+      }
+    };
+    assert.equal((await deliver(unmappedMessage)).status, 200);
+    assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+    assert.equal((await repository.listBusinessChatAiSuggestions(SYNTHETIC_TENANT_ID, NOW_SECONDS)).length, 0);
+    assert.equal(providerCalls, 0, "an unmapped Business connection must never reach an AI provider");
+
     assert.equal((await deliver(syntheticConnectionUpdate)).status, 200);
     const linkedStatus = await fetch(`${origin}/api/owner/business-chat-ai/status`, { headers: owner });
     assert.equal((await linkedStatus.json() as { businessConnectionMapped: boolean }).businessConnectionMapped, true);
