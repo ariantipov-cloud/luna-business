@@ -56,6 +56,12 @@ Local checks completed for this change:
 - `pnpm.cmd test`: passed (69 tests).
 - `git diff --check`: passed with the final documentation and code changes.
 
+Remote verification:
+
+- GitHub Actions [CI run 39](https://github.com/ariantipov-cloud/luna-business/actions/runs/48221857397): passed for commit `bbfd0fbe8d609cb30df5b6026d069cc029fad194`.
+- Railway Development [deployment e4da4f0f-8e5d-4ebe-9665-e59edd7059a8](https://railway.com/project/cd328378-8757-4d2a-bff6-dc2768805055/service/3e7f60e3-a42d-45c8-94c7-b27ad879a770?id=e4da4f0f-8e5d-4ebe-9665-e59edd7059a8&environmentId=b6694366-98d6-4be7-a2c7-2ddd3b1a0cb6): succeeded with one replica online.
+- The deployed `/health`, `/booking`, `/booking/revoke`, `/booking.js`, and `/booking-revoke.js` routes returned HTTP 200.
+
 These checks validate the API and static page/script wiring, not a real-browser
 booking session. No real client data, provider request, Telegram message,
 external database, or paid API call was used. Railway Development has no
