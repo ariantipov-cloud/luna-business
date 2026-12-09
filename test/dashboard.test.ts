@@ -69,9 +69,11 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="telegram-setup-steps"/);
     assert.match(htmlText, /Secretary Mode/);
     assert.match(htmlText, /Only Selected Chats/);
-    assert.match(htmlText, /leave Reply to Messages and other permissions off/);
+    assert.match(htmlText, /leave Reply to Messages and all other permissions off/);
     assert.match(htmlText, /press “Refresh status” to check whether Telegram sent its Business account link to LUNA/);
-    assert.match(htmlText, /same Telegram account you used to open this LUNA workspace/);
+    assert.match(htmlText, /First open this LUNA workspace in Telegram with the account that owns the Business chats, and wait for the owner dashboard to load/);
+    assert.match(htmlText, /connect this bot from that same account/);
+    assert.match(htmlText, /If the link is still missing, disconnect and reconnect only this test chat/);
     assert.match(htmlText, /id="telegram-webhook-check"[^>]*>Refresh status/);
     assert.match(htmlText, /does not enable AI or send replies/);
     assert.match(htmlText, /id="assistant-message-review"/);
