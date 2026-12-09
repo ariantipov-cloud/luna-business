@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAppServer } from "../src/app.ts";
+import { BOOKING_CONSENT_NOTICE } from "../src/booking-requests.ts";
 import {
   MarketingCampaignGenerator,
   MarketingProviderError,
@@ -1190,7 +1191,8 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
 
 test("AI provider outage leaves owner CRM services available", async () => {
   const repository = new MemoryTenantRepository();
-  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  const publicSlug = `ws-${"e".repeat(32)}`;
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID, publicSlug), true);
   assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
   const service = await repository.createService(SYNTHETIC_TENANT_ID, {
     title: "Synthetic consultation",
@@ -1200,6 +1202,8 @@ test("AI provider outage leaves owner CRM services available", async () => {
     currency: "USD"
   });
   assert.ok(service);
+  const publicService = (await repository.publicServicesForSlug(publicSlug))?.[0];
+  assert.ok(publicService);
 
   let providerCalls = 0;
   const generator = new MarketingCampaignGenerator({
@@ -1269,6 +1273,32 @@ test("AI provider outage leaves owner CRM services available", async () => {
     assert.deepEqual(serviceList.services.map(({ serviceId, title }) => ({ serviceId, title })), [
       { serviceId: service.serviceId, title: "Synthetic consultation" }
     ]);
+
+    const booking = await fetch(`${origin}/api/public/workspaces/${publicSlug}/booking-requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        publicServiceId: publicService.publicServiceId,
+        preferredAt: "2027-03-15T10:30:00+08:00",
+        clientName: "Synthetic AI-outage client",
+        contactMethod: "email",
+        contactValue: "synthetic.ai-outage@example.test",
+        consent: true,
+        consentVersion: BOOKING_CONSENT_NOTICE.version
+      })
+    });
+    assert.equal(booking.status, 201);
+    assert.deepEqual(await booking.json().then((body: unknown) => Object.keys(body as object).sort()), [
+      "revocationToken", "status"
+    ]);
+
+    const ownerRequests = await fetch(`${origin}/api/owner/booking-requests`, { headers: { cookie } });
+    assert.equal(ownerRequests.status, 200);
+    const requestList = await ownerRequests.json() as { requests: Array<{ clientName: string; status: string }> };
+    assert.deepEqual(requestList.requests.map(({ clientName, status }) => ({ clientName, status })), [
+      { clientName: "Synthetic AI-outage client", status: "pending" }
+    ]);
+    assert.equal(providerCalls, 1, "booking intake must not trigger another provider call");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

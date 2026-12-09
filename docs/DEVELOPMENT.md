@@ -34,6 +34,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
     [Mission 051](MISSION-051.md) bounds successful AI provider response bodies at 256 KiB, discards HTTP error bodies, and records malformed or oversized responses as uncertain usage without retrying or switching providers.
     [Mission 052](MISSION-052.md) adds an HTTP integration regression proving that a failed AI campaign request does not prevent an authenticated owner from reading their own service catalog.
     [Mission 053](MISSION-053.md) orders Telegram Business connection-state updates per connection, preserves disabled mappings when disconnects arrive before earlier connects, and accepts a lower update ID after Telegram's documented one-week sequence reset interval. The local suite passed 128/128; CI run #94 and Development deployment `f34cfb04-b330-41dc-9633-66ab1e9eeae8` succeeded, applying migration `0014_business_connection_update_order`; `/health` returned HTTP 200.
+    [Mission 054](MISSION-054.md) extends the synthetic AI-outage integration test: after a mock provider failure, an owner can still read services, a client can submit a booking request, and the owner can review it without another provider call. The full local suite passed 128/128; no paid API or Telegram request was made.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner
