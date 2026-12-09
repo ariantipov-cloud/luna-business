@@ -37,16 +37,32 @@ user-facing message.
   passed, 0 failed; full suite 121 passed, 0 failed.
 - `pnpm.cmd lint`, `pnpm.cmd typecheck`, `pnpm.cmd check:browser`,
   `pnpm.cmd check:secrets`, and `git diff --check`: passed.
-- No live Telegram request, AI request, provider spend, message, configuration
-  change, migration, or customer data is used. API spend: $0.
+- The automated synthetic tests made no live Telegram or AI request, sent no
+  message, changed no configuration or data, and used no customer data. API
+  spend: $0.
+
+### Development status refresh
+
+- After commit `4b2d015` deployed, the authenticated owner used the read-only
+  Check connection action. It returned HTTP 200 and confirmed Telegram
+  Business updates are connected to LUNA.
+- The workspace still has no mapped Business account. Development HTTP logs
+  show nine `/telegram/webhook` requests returning HTTP 200 in the setup window,
+  but do not retain event types. The first request preceded the authenticated
+  Mini App session by about four minutes, which could explain why a connection
+  update was not associated; this is not confirmed.
+- No AI-provider DNS request is evidenced in the setup window. No AI request
+  or provider spend was initiated by the status refresh.
 
 ## Limits and next step
 
-The observed live check is not classified because the earlier server response
-discarded Telegram's status category. After this change reaches Development,
-refreshing status will show whether the configured bot credential was rejected
-or the API/network failed. The Business account link remains unverified until
-LUNA receives the selected synthetic chat's connection update.
+The initial HTTP 502 did not reproduce on the latest read-only status check:
+Telegram responded and the webhook is connected. The cause of the earlier 502
+is not established. The Business account link remains
+unverified until LUNA receives and associates the selected synthetic chat's
+connection update. Reconnect only that synthetic chat under the same Telegram
+identity used to open LUNA, then refresh status. The available request logs do
+not reveal the update type or prove why the link has not been associated.
 
 ## Rollback
 
