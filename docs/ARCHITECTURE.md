@@ -11,7 +11,8 @@ created empty database. Railway reports 11 migration records and zero business
 rows; both the API and database are online with one replica each. The current
 deployed health response is HTTP 200 with `{"status":"ok"}`; `/health` is a
 liveness check, not a database-readiness probe.
-`TELEGRAM_BOT_TOKEN` is not configured, so real owner login is not yet usable.
+`TELEGRAM_BOT_TOKEN` is present in protected Railway Development variables,
+but a real owner login from Telegram has not yet been verified.
 Both live-AI switches are explicitly false. Railway Development has owner-
 approved global and workspace monthly caps configured across OpenAI and xAI
 together; exact budget amounts are kept out of this public repository. No

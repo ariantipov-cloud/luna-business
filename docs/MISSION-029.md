@@ -81,14 +81,15 @@ tables. The API and database each report one running replica and no active
 Railway warnings. The current deployment returns HTTP 200 from `/health` with
 `{"status":"ok"}`; this is a liveness check, not a database-readiness probe.
 The API has the database reference configured, and migration diagnostics
-confirm the complete schema. `TELEGRAM_BOT_TOKEN` is not configured, so owner
-login is not yet verified.
+confirm the complete schema. `TELEGRAM_BOT_TOKEN` is present in protected
+Railway Development variables, but an owner login from Telegram has not yet
+been verified.
 
 Both Railway AI live-request flags are explicitly `false`. Railway
 `development` has an owner-approved global monthly cap and a per-workspace
 monthly cap configured across OpenAI and xAI together. Exact budget amounts
 are kept out of this public repository. The request guard remains fail-closed
-while owner login is unavailable, and no paid provider call or client-data
+while owner login is unverified, and no paid provider call or client-data
 transfer has occurred.
 Provider key values were not read or changed. The Postgres volume has 50 GB
 capacity and currently uses about 845 MB; Railway pricing bills used volume
