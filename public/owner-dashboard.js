@@ -1433,7 +1433,7 @@ function renderBusinessChatAiStatus() {
   const providers = businessChatAiStatus?.providers ?? {};
   telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
     ? "The Telegram Business account is linked to this LUNA workspace. Each chat still needs its own client opt-in before AI analysis."
-    : "The Telegram Business account is not linked to this workspace yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business for only this selected test chat. Keep “Only selected chats” and “Read messages” only, then press “Refresh status” below. Until linked, LUNA cannot match this chat or send it for AI analysis.";
+    : "The Telegram Business account is not linked to this workspace yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business from the same Telegram account used to open this LUNA workspace, for only this selected test chat. Keep “Only selected chats” and “Read messages” only, then press “Refresh status” below. Until linked, LUNA cannot match this chat or send it for AI analysis.";
   const enabledNames = [
     providers.openai?.enabled ? "OpenAI" : "",
     providers.xai?.enabled ? "xAI (Grok)" : ""
