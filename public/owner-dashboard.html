@@ -45,6 +45,15 @@
             <div id="service-list" class="stack-list" aria-live="polite">
               <p class="muted">Loading services…</p>
             </div>
+            <div id="public-booking-link-panel" class="booking-link-panel" hidden>
+              <p class="subsection-title">Public booking page</p>
+              <p class="field-hint">Share this link so clients can send a booking request. The owner still reviews and confirms every request.</p>
+              <div class="booking-link-row">
+                <a id="public-booking-link" href="/booking" target="_blank" rel="noopener noreferrer">Open booking page</a>
+                <button id="copy-public-booking-link" class="button button-quiet" type="button">Copy link</button>
+              </div>
+              <p id="public-booking-link-status" class="field-hint" role="status" aria-live="polite"></p>
+            </div>
             <details class="form-disclosure" open>
               <summary>Add a service</summary>
               <form id="service-create-form" class="form-stack">

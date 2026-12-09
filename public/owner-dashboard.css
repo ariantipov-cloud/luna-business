@@ -113,6 +113,11 @@ h1 { margin-bottom: 9px; font-family: Georgia, "Times New Roman", serif; font-si
 
 .form-disclosure { margin-top: 17px; padding-top: 15px; border-top: 1px solid var(--line); }
 .form-disclosure summary { color: var(--green-deep); font-size: .88rem; font-weight: 750; cursor: pointer; }
+.booking-link-panel { display: grid; gap: 9px; margin-top: 17px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: rgb(255 254 250 / 78%); }
+.booking-link-panel[hidden] { display: none; }
+.booking-link-panel .subsection-title, .booking-link-panel .field-hint { margin: 0; }
+.booking-link-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.booking-link-row a { min-width: 0; overflow-wrap: anywhere; font-size: .83rem; }
 .form-stack { display: grid; gap: 12px; margin-top: 14px; }
 label { display: grid; gap: 6px; color: #454c44; font-size: .77rem; font-weight: 700; }
 label .muted { display: inline; font-weight: 400; }

@@ -89,6 +89,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /History and feedback stay in this workspace/);
     assert.match(htmlText, /Preview — no API call/);
     assert.match(htmlText, /Nothing is posted or sent/);
+    assert.match(htmlText, /id="public-booking-link-panel"/);
+    assert.match(htmlText, /Share this link so clients can send a booking request/);
     assert.doesNotMatch(htmlText, /<script(?:\s[^>]*?)?>\s*[^<]/i);
     assert.doesNotMatch(htmlText, /\son[a-z]+\s*=/i);
 
@@ -112,6 +114,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /JSON\.stringify\(exampleText\)/);
     assert.match(scriptText, /No client names, contacts, booking records, appointment details, or chat messages are loaded/);
     assert.match(scriptText, /marketingCampaignCard/);
+    assert.match(scriptText, /publicBookingLink\.href/);
+    assert.match(scriptText, /navigator\.clipboard\.writeText\(publicBookingLink\.href\)/);
     assert.match(scriptText, /marketingProfileForm/);
     assert.match(scriptText, /selectedMarketingExampleIds/);
     assert.match(scriptText, /campaignExampleIds: exampleIds/);
@@ -177,6 +181,35 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(stylesheetText, /\.marketing-visual-panel\[hidden\]\s*\{\s*display:\s*none;/);
     assert.match(stylesheetText, /\.assistant-review\[hidden\]/);
     assert.match(stylesheetText, /@media \(max-width: 760px\)/);
+
+    const bookingPage = await fetch(`${origin}/booking?workspace=ws-${"a".repeat(32)}`);
+    assert.equal(bookingPage.status, 200);
+    assert.match(bookingPage.headers.get("content-type") ?? "", /^text\/html; charset=utf-8$/);
+    assert.equal(bookingPage.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const bookingPageText = await bookingPage.text();
+    assert.match(bookingPageText, /id="booking-form"/);
+    assert.match(bookingPageText, /not confirmed until the service owner approves it/);
+    assert.match(bookingPageText, /does not send your details to OpenAI, Grok, or another AI provider/);
+
+    const bookingScript = await fetch(`${origin}/booking.js`);
+    assert.equal(bookingScript.status, 200);
+    assert.match(bookingScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    const bookingScriptText = await bookingScript.text();
+    assert.match(bookingScriptText, /api\/public\/booking-consent/);
+    assert.match(bookingScriptText, /api\/public\/workspaces\/\$\{encodeURIComponent\(workspaceSlug\)\}\/booking-requests/);
+    assert.doesNotMatch(bookingScriptText, /\.innerHTML\b/);
+    assert.doesNotMatch(bookingScriptText, /\b(?:localStorage|sessionStorage)\b/);
+
+    const revokePage = await fetch(`${origin}/booking/revoke`);
+    assert.equal(revokePage.status, 200);
+    assert.match(await revokePage.text(), /Withdraw a booking request/);
+    const revokeScript = await fetch(`${origin}/booking-revoke.js`);
+    assert.equal(revokeScript.status, 200);
+    assert.match(await revokeScript.text(), /api\/public\/booking-requests\/revoke/);
+
+    const bookingStylesheet = await fetch(`${origin}/booking.css`);
+    assert.equal(bookingStylesheet.status, 200);
+    assert.match(bookingStylesheet.headers.get("content-type") ?? "", /^text\/css/);
 
     const health = await fetch(`${origin}/health`);
     assert.equal(health.headers.get("content-security-policy")?.startsWith(SECURITY_POLICY_PREFIX), true);

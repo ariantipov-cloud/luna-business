@@ -14,6 +14,10 @@ const dashboard = document.getElementById("dashboard");
 const notice = document.getElementById("notice");
 const logoutButton = document.getElementById("logout-button");
 const serviceList = document.getElementById("service-list");
+const publicBookingLinkPanel = document.getElementById("public-booking-link-panel");
+const publicBookingLink = document.getElementById("public-booking-link");
+const copyPublicBookingLinkButton = document.getElementById("copy-public-booking-link");
+const publicBookingLinkStatus = document.getElementById("public-booking-link-status");
 const requestList = document.getElementById("request-list");
 const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
@@ -449,14 +453,32 @@ async function loadServices() {
   try {
     const result = await requestJson("/api/owner/services");
     services = result.services;
+    if (typeof result.publicSlug === "string" && /^ws-[a-f0-9]{32}$/.test(result.publicSlug)) {
+      publicBookingLink.href = `${window.location.origin}/booking?workspace=${encodeURIComponent(result.publicSlug)}`;
+      publicBookingLink.textContent = publicBookingLink.href;
+      publicBookingLinkPanel.hidden = false;
+    } else {
+      publicBookingLinkPanel.hidden = true;
+    }
     renderServices();
     renderMarketingServices();
   } catch (error) {
     renderLoadError(serviceList, "Could not load services.", loadServices);
+    publicBookingLinkPanel.hidden = true;
     marketingServiceOptions.replaceChildren(emptyState("Could not load services for the campaign."));
     showApiFailure("Loading services", error);
   }
 }
+
+copyPublicBookingLinkButton.addEventListener("click", async () => {
+  if (!publicBookingLink.href || publicBookingLinkPanel.hidden) return;
+  try {
+    await navigator.clipboard.writeText(publicBookingLink.href);
+    publicBookingLinkStatus.textContent = "Booking link copied.";
+  } catch {
+    publicBookingLinkStatus.textContent = "Could not copy automatically. Select the link and copy it manually.";
+  }
+});
 
 function renderMarketingServices() {
   marketingServiceOptions.replaceChildren();

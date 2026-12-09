@@ -88,6 +88,11 @@ const SECURITY_HEADERS = {
 const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
   ["/owner", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/booking", { file: new URL("../public/booking.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/booking/revoke", { file: new URL("../public/booking-revoke.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/booking.css", { file: new URL("../public/booking.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
+  ["/booking.js", { file: new URL("../public/booking.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/booking-revoke.js", { file: new URL("../public/booking-revoke.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
@@ -267,7 +272,8 @@ export function createAppServer(options: AppOptions): Server {
         response.writeHead(200, {
           ...SECURITY_HEADERS,
           "content-type": staticAsset.contentType,
-          "cache-control": pathname === "/" || pathname === "/owner" ? "no-cache" : "public, max-age=300"
+          "cache-control": ["/", "/owner", "/booking", "/booking/revoke"].includes(pathname)
+            ? "no-cache" : "public, max-age=300"
         });
         response.end(request.method === "HEAD" ? undefined : contents);
       } catch {
@@ -1096,7 +1102,7 @@ export function createAppServer(options: AppOptions): Server {
           ? body as Record<string, unknown>
           : undefined;
         const input = parseBookingRequestInput(body);
-        if (input === undefined) {
+        if (input === undefined || Date.parse(input.preferredAt) <= nowSeconds() * 1_000) {
           const consentMissing = consentRecord?.consent !== true ||
             consentRecord?.consentVersion !== BOOKING_CONSENT_NOTICE.version;
           sendJson(response, 400, { error: consentMissing ? "consent_required" : "invalid_booking_request" });

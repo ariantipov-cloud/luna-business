@@ -132,6 +132,9 @@ test("booking requests require current consent, use opaque services, isolate own
         preferredAt: "2027-02-30T10:30:00+08:00"
       }))).status, 400);
       assert.equal((await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
+        preferredAt: "2026-12-01T10:30:00+08:00"
+      }))).status, 400, "past preferred dates must not create booking requests");
+      assert.equal((await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
         contactMethod: "email",
         contactValue: "not-an-email"
       }))).status, 400);
