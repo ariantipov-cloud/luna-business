@@ -114,9 +114,15 @@ export async function processTelegramUpdate(
 
     let tenantId: string | undefined;
     if (details.connectionUpdate !== undefined) {
-      tenantId = details.connectionUpdate.enabled
-        ? await transaction.enableConnection(details.connectionId, details.connectionUpdate.ownerId)
-        : await transaction.disableConnection(details.connectionId, details.connectionUpdate.ownerId);
+      const connectionUpdate = await transaction.applyBusinessConnectionUpdate(
+        details.connectionId,
+        details.connectionUpdate.ownerId,
+        details.connectionUpdate.enabled,
+        updateId,
+        options.nowSeconds
+      );
+      if (connectionUpdate !== undefined && !connectionUpdate.applied) return { status: "ignored" };
+      tenantId = connectionUpdate?.workspaceId;
     } else {
       tenantId = await transaction.tenantForEnabledConnection(details.connectionId);
     }

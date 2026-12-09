@@ -1243,42 +1243,61 @@ export class PostgresTenantRepository implements TenantRepository {
     return firstValue(result, "workspace_id") as string | undefined;
   }
 
-  async enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !TELEGRAM_ID_PATTERN.test(telegramUserId)) return undefined;
-    const result = await this.queryable.query<{ workspace_id: string }>(
-      `INSERT INTO business_connections (connection_id, telegram_user_id, workspace_id, is_enabled)
-       SELECT $1, owner.telegram_user_id, owner.workspace_id, TRUE
+  async applyBusinessConnectionUpdate(
+    connectionId: string,
+    telegramUserId: string,
+    enabled: boolean,
+    updateId: number,
+    receivedAtSeconds: number
+  ): Promise<{ workspaceId: string; applied: boolean } | undefined> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
+        !Number.isSafeInteger(updateId) || updateId < 0 || !Number.isSafeInteger(receivedAtSeconds)) return undefined;
+    const applied = await this.queryable.query<{ workspace_id: string }>(
+      `INSERT INTO business_connections
+         (connection_id, telegram_user_id, workspace_id, is_enabled, updated_at, last_update_id)
+       SELECT $1, owner.telegram_user_id, owner.workspace_id, $3, to_timestamp($5), $4
        FROM telegram_owner_bindings AS owner
        WHERE owner.telegram_user_id = $2
        ON CONFLICT (connection_id) DO UPDATE
-         SET is_enabled = TRUE, updated_at = CURRENT_TIMESTAMP
+         SET is_enabled = EXCLUDED.is_enabled,
+             updated_at = EXCLUDED.updated_at,
+             last_update_id = EXCLUDED.last_update_id
          WHERE business_connections.telegram_user_id = EXCLUDED.telegram_user_id
            AND business_connections.workspace_id = EXCLUDED.workspace_id
+           AND (business_connections.last_update_id IS NULL
+             OR EXCLUDED.last_update_id > business_connections.last_update_id
+             OR business_connections.updated_at <= EXCLUDED.updated_at - INTERVAL '7 days')
        RETURNING workspace_id`,
+      [connectionId, telegramUserId, enabled, updateId, receivedAtSeconds]
+    );
+    const workspaceId = firstValue(applied, "workspace_id") as string | undefined;
+    if (workspaceId !== undefined) {
+      if (!enabled) await this.removeBusinessConnectionAiConsent(workspaceId, connectionId);
+      return { workspaceId, applied: true };
+    }
+
+    const current = await this.queryable.query<{ workspace_id: string }>(
+      `SELECT connection.workspace_id
+       FROM business_connections AS connection
+       JOIN telegram_owner_bindings AS owner
+         ON owner.telegram_user_id = connection.telegram_user_id
+        AND owner.workspace_id = connection.workspace_id
+       WHERE connection.connection_id = $1 AND connection.telegram_user_id = $2`,
       [connectionId, telegramUserId]
     );
-    return firstValue(result, "workspace_id") as string | undefined;
+    const currentWorkspaceId = firstValue(current, "workspace_id") as string | undefined;
+    return currentWorkspaceId === undefined ? undefined : { workspaceId: currentWorkspaceId, applied: false };
   }
 
-  async disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
-    const result = await this.queryable.query<{ workspace_id: string }>(
-      `UPDATE business_connections SET is_enabled = FALSE, updated_at = CURRENT_TIMESTAMP
-       WHERE connection_id = $1 AND telegram_user_id = $2
-       RETURNING workspace_id`,
-      [connectionId, telegramUserId]
+  private async removeBusinessConnectionAiConsent(workspaceId: string, connectionId: string): Promise<void> {
+    await this.queryable.query(
+      "DELETE FROM business_chat_ai_consents WHERE workspace_id = $1 AND connection_id = $2",
+      [workspaceId, connectionId]
     );
-    const workspaceId = firstValue(result, "workspace_id") as string | undefined;
-    if (workspaceId !== undefined) {
-      await this.queryable.query(
-        "DELETE FROM business_chat_ai_consents WHERE workspace_id = $1 AND connection_id = $2",
-        [workspaceId, connectionId]
-      );
-      await this.queryable.query(
-        "DELETE FROM business_chat_ai_consent_commands WHERE workspace_id = $1 AND connection_id = $2",
-        [workspaceId, connectionId]
-      );
-    }
-    return workspaceId;
+    await this.queryable.query(
+      "DELETE FROM business_chat_ai_consent_commands WHERE workspace_id = $1 AND connection_id = $2",
+      [workspaceId, connectionId]
+    );
   }
 
   async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {

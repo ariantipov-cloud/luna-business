@@ -1,8 +1,15 @@
 # LUNA commercial architecture review
 
-**Application snapshot:** branch `codex/owner-ai-assistant`, commit `c4026a3`,
+**Application snapshot:** branch `codex/owner-ai-assistant`, commit `d666cbf`,
 2026-12-10. This is an evidence-based architecture audit, not a production
 certification.
+Mission 053's local changes add per-connection Telegram Business update
+watermarks and disabled connection tombstones. Synthetic checks cover stale
+enable-after-disable ordering and the documented weekly update-ID reset. The
+local full suite passed 128/128 with lint, typecheck, browser syntax, secret
+scan, and diff checks; this code and its migration are not yet in the last
+verified Development deployment. Remote CI and Development migration checks
+remain pending.
 The Mission 050 AI input-cost guard and request-idempotency handling are
 deployed to Railway `development`. Mission 051 adds a provider-response size
 guard. Its local checks passed, GitHub Actions CI run #90 succeeded, and

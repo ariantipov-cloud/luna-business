@@ -106,9 +106,19 @@ export interface TelegramOwnerBindingRepository {
   workspaceForOwner(telegramUserId: string): Promise<string | undefined>;
 }
 
+export interface BusinessConnectionUpdateResult {
+  workspaceId: string;
+  applied: boolean;
+}
+
 export interface BusinessConnectionMappingRepository {
-  enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
-  disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
+  applyBusinessConnectionUpdate(
+    connectionId: string,
+    telegramUserId: string,
+    enabled: boolean,
+    updateId: number,
+    receivedAtSeconds: number
+  ): Promise<BusinessConnectionUpdateResult | undefined>;
   tenantForEnabledConnection(connectionId: string): Promise<string | undefined>;
   ownerForEnabledConnection(connectionId: string): Promise<string | undefined>;
   hasEnabledConnectionForWorkspace(workspaceId: string): Promise<boolean>;

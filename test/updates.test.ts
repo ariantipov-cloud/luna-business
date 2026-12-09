@@ -74,12 +74,92 @@ test("disabled connections stop routing messages", async () => {
   assert.equal((await processTelegramUpdate({ ...syntheticBusinessMessageUpdate, update_id: 100_021 }, repository)).status, "ignored");
 });
 
+test("a stale enable cannot undo a newer disable, including when disable arrives first", async () => {
+  const repository = await boundRepository();
+  const disabled = {
+    update_id: 100_020,
+    business_connection: { ...syntheticConnectionUpdate.business_connection, is_enabled: false }
+  };
+  const staleEnable = structuredClone(syntheticConnectionUpdate);
+  staleEnable.update_id = 100_010;
+
+  assert.equal((await processTelegramUpdate(disabled, repository)).status, "accepted");
+  assert.deepEqual(await processTelegramUpdate(staleEnable, repository), { status: "ignored" });
+  assert.deepEqual(await processTelegramUpdate(staleEnable, repository), { status: "duplicate", updateId: 100_010 });
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+
+  const newerEnable = structuredClone(syntheticConnectionUpdate);
+  newerEnable.update_id = 100_021;
+  assert.equal((await processTelegramUpdate(newerEnable, repository)).status, "accepted");
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
+});
+
+test("a stale disable does not revoke consent after a newer connection update", async () => {
+  const repository = await boundRepository();
+  const nowSeconds = 1_800_000_000;
+  const processAt = (update: unknown) => processTelegramUpdate(update, repository, {
+    nowSeconds,
+    chatHashSecret: "",
+    aiReadyProviders: []
+  });
+  const enabled = structuredClone(syntheticConnectionUpdate);
+  enabled.update_id = 100_020;
+  assert.equal((await processAt(enabled)).status, "accepted");
+
+  await repository.grantBusinessChatAiConsent(SYNTHETIC_TENANT_ID, {
+    connectionId: SYNTHETIC_CONNECTION_ID,
+    chatHash: "a".repeat(64),
+    clientLabel: "Synthetic Client",
+    provider: "openai",
+    grantedAt: new Date(nowSeconds * 1_000).toISOString(),
+    grantedMessageId: 51,
+    expiresAt: new Date((nowSeconds + 60 * 60) * 1_000).toISOString()
+  });
+
+  const staleDisable = structuredClone(enabled);
+  staleDisable.update_id = 100_010;
+  staleDisable.business_connection.is_enabled = false;
+  assert.deepEqual(await processAt(staleDisable), { status: "ignored" });
+  assert.notEqual(await repository.activeBusinessChatAiConsent(
+    SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, "a".repeat(64), nowSeconds
+  ), undefined);
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
+});
+
+test("a lower update ID is accepted after Telegram's documented sequence reset interval", async () => {
+  const repository = await boundRepository();
+  const firstReceivedAt = 1_800_000_000;
+  const processAt = (update: unknown, nowSeconds: number) => processTelegramUpdate(update, repository, {
+    nowSeconds,
+    chatHashSecret: "",
+    aiReadyProviders: []
+  });
+  const disabled = {
+    update_id: 200,
+    business_connection: { ...syntheticConnectionUpdate.business_connection, is_enabled: false }
+  };
+  const resetEnable = structuredClone(syntheticConnectionUpdate);
+  resetEnable.update_id = 10;
+
+  assert.equal((await processAt(disabled, firstReceivedAt)).status, "accepted");
+  assert.equal((await processAt(resetEnable, firstReceivedAt + 8 * 24 * 60 * 60)).status, "accepted");
+  assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
+});
+
 test("storage failure rolls back the update claim and connection change", async () => {
   class FailingRepository extends MemoryTenantRepository {
     failOnce = true;
 
-    override async enableConnection(connectionId: string, ownerId: string): Promise<string | undefined> {
-      const result = await super.enableConnection(connectionId, ownerId);
+    override async applyBusinessConnectionUpdate(
+      connectionId: string,
+      ownerId: string,
+      enabled: boolean,
+      updateId: number,
+      receivedAtSeconds: number
+    ): Promise<{ workspaceId: string; applied: boolean } | undefined> {
+      const result = await super.applyBusinessConnectionUpdate(
+        connectionId, ownerId, enabled, updateId, receivedAtSeconds
+      );
       if (this.failOnce) {
         this.failOnce = false;
         throw new Error("synthetic storage failure");

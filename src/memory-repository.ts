@@ -113,6 +113,8 @@ interface ConnectionRecord {
   telegramUserId: string;
   workspaceId: string;
   enabled: boolean;
+  lastUpdateId: number;
+  updatedAtMilliseconds: number;
 }
 
 interface MemoryAiUsagePeriod {
@@ -860,7 +862,13 @@ export class MemoryTenantRepository implements TenantRepository {
     return this.state.workspaceByOwner.get(telegramUserId);
   }
 
-  async enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
+  async applyBusinessConnectionUpdate(
+    connectionId: string,
+    telegramUserId: string,
+    enabled: boolean,
+    updateId: number,
+    receivedAtSeconds: number
+  ): Promise<{ workspaceId: string; applied: boolean } | undefined> {
     if (!IDENTIFIER_PATTERN.test(connectionId)) return undefined;
     const workspaceId = this.state.workspaceByOwner.get(telegramUserId);
     if (workspaceId === undefined) return undefined;
@@ -869,27 +877,33 @@ export class MemoryTenantRepository implements TenantRepository {
     if (current !== undefined &&
         (current.telegramUserId !== telegramUserId || current.workspaceId !== workspaceId)) return undefined;
 
-    this.state.connectionById.set(connectionId, { telegramUserId, workspaceId, enabled: true });
-    return workspaceId;
-  }
+    const receivedAtMilliseconds = receivedAtSeconds * 1_000;
+    const canApply = current === undefined || updateId > current.lastUpdateId ||
+      receivedAtMilliseconds - current.updatedAtMilliseconds >= 7 * 24 * 60 * 60 * 1_000;
+    if (!canApply) return { workspaceId, applied: false };
 
-  async disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined> {
-    const current = this.state.connectionById.get(connectionId);
-    if (current === undefined || current.telegramUserId !== telegramUserId || !current.enabled) return undefined;
-    current.enabled = false;
-    for (const [key, consent] of this.state.businessChatAiConsents) {
-      if (consent.connectionId !== connectionId) continue;
-      this.state.businessChatAiConsents.delete(key);
-      for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
-        if (suggestion.connectionId === connectionId && suggestion.chatHash === consent.chatHash) {
-          this.state.businessChatAiSuggestions.delete(suggestionId);
+    this.state.connectionById.set(connectionId, {
+      telegramUserId,
+      workspaceId,
+      enabled,
+      lastUpdateId: updateId,
+      updatedAtMilliseconds: receivedAtMilliseconds
+    });
+    if (!enabled) {
+      for (const [key, consent] of this.state.businessChatAiConsents) {
+        if (consent.connectionId !== connectionId) continue;
+        this.state.businessChatAiConsents.delete(key);
+        for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+          if (suggestion.connectionId === connectionId && suggestion.chatHash === consent.chatHash) {
+            this.state.businessChatAiSuggestions.delete(suggestionId);
+          }
         }
       }
+      for (const [key, command] of this.state.businessChatAiConsentCommands) {
+        if (command.connectionId === connectionId) this.state.businessChatAiConsentCommands.delete(key);
+      }
     }
-    for (const [key, command] of this.state.businessChatAiConsentCommands) {
-      if (command.connectionId === connectionId) this.state.businessChatAiConsentCommands.delete(key);
-    }
-    return current.workspaceId;
+    return { workspaceId, applied: true };
   }
 
   async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {

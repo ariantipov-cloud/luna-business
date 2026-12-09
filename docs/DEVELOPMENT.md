@@ -33,6 +33,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
     [Mission 050](MISSION-050.md) rejects oversized paid AI requests before usage reservation, keeping standard-rate estimates from crossing the documented long-context pricing tiers.
     [Mission 051](MISSION-051.md) bounds successful AI provider response bodies at 256 KiB, discards HTTP error bodies, and records malformed or oversized responses as uncertain usage without retrying or switching providers.
     [Mission 052](MISSION-052.md) adds an HTTP integration regression proving that a failed AI campaign request does not prevent an authenticated owner from reading their own service catalog.
+    [Mission 053](MISSION-053.md) orders Telegram Business connection-state updates per connection, preserves disabled mappings when disconnects arrive before earlier connects, and accepts a lower update ID after Telegram's documented one-week sequence reset interval.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner
@@ -76,6 +77,7 @@ For safe owner-facing diagnostics when the Telegram webhook secret is missing, s
 For owner-only webhook inspection, conflict protection, and explicit manual registration, see [Mission 034](MISSION-034.md).
 For a conflict-safe Telegram webhook disconnect that preserves pending updates, see [Mission 035](MISSION-035.md).
 For fail-closed processing of Telegram updates delivered out of order, see [Mission 036](MISSION-036.md).
+For ordered Telegram Business connection enable/disable state and weekly update-ID resets, see [Mission 053](MISSION-053.md).
 For a final consent check before provider dispatch and cancellation of pre-send reservations, see [Mission 038](MISSION-038.md).
 For a hard limit on provider response size and safe uncertain-usage handling, see [Mission 051](MISSION-051.md).
 For promotion discounts and exact catalog-based price calculation, see [Mission 015](MISSION-015.md).

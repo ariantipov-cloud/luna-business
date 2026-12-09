@@ -309,6 +309,7 @@ test("follow-up consent is separate, tenant scoped, revocable, and expires from 
       );
       assert.deepEqual(lateRow.rows[0], { follow_up_consent_status: "expired", client_name: null },
         "a visit marked complete after its 12-month period is anonymized immediately");
+      assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
