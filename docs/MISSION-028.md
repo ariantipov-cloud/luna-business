@@ -65,13 +65,19 @@ No client records or real secrets were used. API spend: $0 for this mission.
 
 ## Limits and next steps
 
-Railway is not ready for a live Telegram check: the verified development
-service lacks a database and Telegram bot token, and the new chat-AI gate has
-not been enabled. No live consent can currently be collected through the
-deployed service. Before real use, review the client notice and provider data
-retention settings, set an explicit owner-approved AI cost ceiling, establish
-durable database and Telegram webhook configuration, and test with dedicated
-synthetic Telegram accounts.
+At the time this mission was completed, Railway Development did not yet have a
+database or Telegram bot token. Those prerequisites were added later:
+Development now has PostgreSQL and the bot token, and Mission 031 verified the
+owner-facing Mini App and eight paid AI requests with synthetic business data.
+Owner-facing provider requests use an approved global/workspace budget; the
+separate `AI_CHAT_LIVE_REQUESTS_ENABLED` gate remains false.
+
+A live Business-chat consent flow has still not been verified. The Telegram
+webhook must be registered for the Development API, then tested with a
+dedicated synthetic Telegram Business account before enabling chat analysis.
+Until that test passes, keep business-chat AI disabled. Do not use a real
+client's messages. Review the client notice and provider retention settings
+before any future customer-facing use.
 
 Before paid real-user traffic, the commercial architecture gate in
 [ARCHITECTURE.md](ARCHITECTURE.md) requires per-workspace and global usage

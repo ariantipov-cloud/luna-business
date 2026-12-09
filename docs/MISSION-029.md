@@ -82,15 +82,17 @@ Railway warnings. The current deployment returns HTTP 200 from `/health` with
 `{"status":"ok"}`; this is a liveness check, not a database-readiness probe.
 The API has the database reference configured, and migration diagnostics
 confirm the complete schema. `TELEGRAM_BOT_TOKEN` is present in protected
-Railway Development variables, but an owner login from Telegram has not yet
-been verified.
+Railway Development variables. At the time Mission 029 was completed, an
+owner login from Telegram had not yet been verified.
 
 The owner-facing AI live-request flag is `true` in Railway `development`;
 `AI_CHAT_LIVE_REQUESTS_ENABLED` remains `false`, so Telegram business-chat
 analysis stays disabled. Owner-approved global and per-workspace monthly caps
 apply across OpenAI and xAI together. Exact budget amounts are kept out of this
-public repository. No owner login or paid provider call has yet been verified,
-and no client-data transfer has occurred.
+public repository. At the time Mission 029 was completed, no owner login or
+paid provider call had yet been verified. Mission 031 later verified the
+Telegram Mini App owner login and eight paid provider requests using only the
+synthetic business profile and service; no client data was transferred.
 Provider key values were not read or changed. The Postgres volume has 50 GB
 capacity and currently uses about 845 MB; Railway pricing bills used volume
 storage. A manual database
@@ -98,10 +100,10 @@ resource-limit override triggered Railway's warning that such edits may move
 the managed database outside its support scope. Keep this service in
 development and verify the effective limits/support state before production.
 Owner-facing live calls are available only after owner authentication and are
-bounded by the configured monthly caps. Complete a bounded development
-validation after the owner launches the Mini App from Telegram. Keep business-
-chat analysis disabled until its per-chat consent flow receives a separate
-live validation.
+bounded by the configured monthly caps. Mission 031 completed the bounded
+Development validation. Keep business-chat analysis disabled until its
+registered webhook and per-chat consent flow pass a separate end-to-end check
+with a dedicated synthetic Telegram Business account.
 
 ## Verification and rollback
 
