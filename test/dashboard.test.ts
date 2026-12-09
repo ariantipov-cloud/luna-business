@@ -173,6 +173,13 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const ownerDashboardScript = await fetch(`${origin}/owner-dashboard.js`);
     assert.equal(ownerDashboardScript.status, 200);
     const ownerDashboardScriptText = await ownerDashboardScript.text();
+    assert.match(ownerDashboardScriptText, /from \"\.\/ai-provider-selection\.js\"/);
+    const providerSelectionScript = await fetch(`${origin}/ai-provider-selection.js`);
+    assert.equal(providerSelectionScript.status, 200);
+    assert.match(providerSelectionScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(providerSelectionScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const providerSelectionText = await providerSelectionScript.text();
+    assert.match(providerSelectionText, /readyProviders\.openai === true \? \"openai\" : \"mock\"/);
     assert.match(ownerDashboardScriptText, /Prepare AI return-visit draft/);
     assert.match(ownerDashboardScriptText, /openReturnVisitDraft\(contact\.serviceId\)/);
     assert.match(assistantScriptText, /Dictation added to the question/);

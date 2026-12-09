@@ -106,6 +106,7 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/booking-follow-up-opt-out.js", { file: new URL("../public/booking-follow-up-opt-out.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/ai-provider-selection.js", { file: new URL("../public/ai-provider-selection.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ai-provider-review.js", { file: new URL("../public/ai-provider-review.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ai-idempotency.js", { file: new URL("../public/ai-idempotency.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/api-errors.js", { file: new URL("../public/api-errors.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
