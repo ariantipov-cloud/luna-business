@@ -22,7 +22,8 @@ export function syntheticAiUsageController(): FakeAiUsageBudgetController {
         model: call.model,
         inputMicroUsdPerMillionTokens: 2_000_000n,
         outputMicroUsdPerMillionTokens: 8_000_000n,
-        fixedMicroUsdPerRequest: 0n
+        fixedMicroUsdPerRequest: 0n,
+        possiblePolicyViolationFeeMicroUsd: call.provider === "xai" ? 50_000n : 0n
       };
       return {
         requestId: `synthetic-${controller.reservations.length}`,

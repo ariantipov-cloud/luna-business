@@ -15,6 +15,7 @@ export interface AiProviderPrice {
   inputMicroUsdPerMillionTokens: bigint;
   outputMicroUsdPerMillionTokens: bigint;
   fixedMicroUsdPerRequest: bigint;
+  possiblePolicyViolationFeeMicroUsd: bigint;
 }
 
 export interface AiUsagePolicy {
@@ -122,6 +123,7 @@ export class AiUsageError extends Error {
 
 const USD_MICRO_SCALE = 1_000_000n;
 const TOKEN_RATE_SCALE = 1_000_000n;
+const XAI_POLICY_VIOLATION_FEE_MICRO_USD = 50_000n;
 const MAX_USD_WHOLE_DIGITS = 9;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{12,128}$/;
 const FEATURE_SET = new Set<AiUsageFeature>([
@@ -164,14 +166,19 @@ function parseProviderPrice(
   const fixedMicroUsdPerRequest = parseUsdMicro(
     environment[`${prefix}_FIXED_FEE_USD_PER_REQUEST`], true
   );
+  const possiblePolicyViolationFeeMicroUsd = provider === "xai"
+    ? parseUsdMicro(environment.AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST, true)
+    : 0n;
   if (model === undefined || model.trim() !== expectedModel ||
       inputMicroUsdPerMillionTokens === undefined || outputMicroUsdPerMillionTokens === undefined ||
-      fixedMicroUsdPerRequest === undefined) return undefined;
+      fixedMicroUsdPerRequest === undefined || possiblePolicyViolationFeeMicroUsd === undefined ||
+      (provider === "xai" && possiblePolicyViolationFeeMicroUsd < XAI_POLICY_VIOLATION_FEE_MICRO_USD)) return undefined;
   return {
     model,
     inputMicroUsdPerMillionTokens,
     outputMicroUsdPerMillionTokens,
-    fixedMicroUsdPerRequest
+    fixedMicroUsdPerRequest,
+    possiblePolicyViolationFeeMicroUsd
   };
 }
 
@@ -197,7 +204,8 @@ function policyFromEnvironment(
       model: price.model,
       inputMicroUsdPerMillionTokens: price.inputMicroUsdPerMillionTokens.toString(),
       outputMicroUsdPerMillionTokens: price.outputMicroUsdPerMillionTokens.toString(),
-      fixedMicroUsdPerRequest: price.fixedMicroUsdPerRequest.toString()
+      fixedMicroUsdPerRequest: price.fixedMicroUsdPerRequest.toString(),
+      possiblePolicyViolationFeeMicroUsd: price.possiblePolicyViolationFeeMicroUsd.toString()
     }]))
   }) };
 }
@@ -250,7 +258,7 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
     const estimatedInputTokens = Buffer.byteLength(call.requestBody, "utf8") + 512;
     const reservedMicroUsd = estimateTokenCost(estimatedInputTokens, price.inputMicroUsdPerMillionTokens) +
       estimateTokenCost(call.maxOutputTokens, price.outputMicroUsdPerMillionTokens) +
-      price.fixedMicroUsdPerRequest;
+      price.fixedMicroUsdPerRequest + price.possiblePolicyViolationFeeMicroUsd;
     if (reservedMicroUsd <= 0n) throw new AiUsageError("not_configured");
 
     const requestId = randomUUID();

@@ -17,7 +17,8 @@ const LIMITS = {
   AI_XAI_PRICING_MODEL: MODELS.xai,
   AI_XAI_INPUT_USD_PER_MILLION_TOKENS: "10",
   AI_XAI_OUTPUT_USD_PER_MILLION_TOKENS: "10",
-  AI_XAI_FIXED_FEE_USD_PER_REQUEST: "0"
+  AI_XAI_FIXED_FEE_USD_PER_REQUEST: "0",
+  AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST: "0.05"
 };
 const FIXED_TIME = new Date("2026-12-09T10:00:00.000Z");
 
@@ -94,6 +95,65 @@ test("AI usage accounting enforces the global limit and isolates monthly totals"
       guard.reserve(request("tenant_ai_a", "request-idempotency-a-0001"), FIXED_TIME),
       (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
     );
+  } finally {
+    await pool.end();
+  }
+});
+
+test("xAI policy violation fees are reserved before calls and released for successful token usage", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_xai_fee");
+    const guard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_GLOBAL_MONTHLY_BUDGET_USD: "1",
+      AI_WORKSPACE_MONTHLY_BUDGET_USD: "1"
+    }, MODELS);
+    const xaiRequest = {
+      ...request("tenant_ai_xai_fee", "xai-policy-fee-success-001"),
+      provider: "xai" as const,
+      model: MODELS.xai
+    };
+
+    const reservation = await guard.reserve(xaiRequest, FIXED_TIME);
+    assert.equal(reservation.price.possiblePolicyViolationFeeMicroUsd, 50_000n);
+    assert.equal(reservation.reservedMicroUsd, 56_260n);
+    await guard.complete(reservation, { inputTokens: 20, outputTokens: 10 }, FIXED_TIME);
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_xai_fee", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "1.000000",
+      spentUsd: "0.000300",
+      reservedUsd: "0.000000",
+      requestCount: 1
+    });
+
+    const uncertainReservation = await guard.reserve({
+      ...xaiRequest,
+      idempotencyKey: "xai-policy-fee-uncertain-001"
+    }, FIXED_TIME);
+    await guard.markUncertain(uncertainReservation, FIXED_TIME);
+    const uncertainSummary = await guard.workspaceSummary("tenant_ai_xai_fee", FIXED_TIME);
+    assert.equal(uncertainSummary.spentUsd, "0.056560");
+    assert.equal(uncertainSummary.reservedUsd, "0.000000");
+    assert.equal(uncertainSummary.requestCount, 2);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("xAI spend accounting remains disabled when its possible policy fee is under-reserved", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    const repository = createPostgresTenantRepository(pool);
+    const guard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST: "0.049999"
+    }, MODELS);
+    assert.equal(guard.configuredFor("openai", MODELS.openai), false);
+    assert.equal(guard.configuredFor("xai", MODELS.xai), false);
   } finally {
     await pool.end();
   }

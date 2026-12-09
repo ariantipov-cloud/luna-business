@@ -20,6 +20,11 @@ to one selected provider.
 - Requires explicit monthly global/workspace budgets and exact-model input,
   output, and fixed per-request cost settings for both providers. Costs are
   stored in integer micro-USD to avoid floating-point budget comparisons.
+- For xAI, reserves at least the documented $0.05 usage-guideline violation
+  fee before a call. A successful response settles from reported token usage
+  and releases that conditional reserve; an error, timeout, malformed response,
+  or missing usage keeps the full conservative reservation charged. The runtime
+  rejects a lower xAI fee configuration.
 - Settles completed calls using provider-reported token counts. A timeout,
   malformed result, provider failure, or missing usage is conservatively
   counted at the reservation amount. There are no automatic paid retries.
@@ -46,11 +51,14 @@ models as of 2026-12-09: GPT-6 Luna at $0.10/$0.50 per million input/output
 tokens and Grok 4.7 at $2/$6 per million tokens for the global endpoint and
 short context. These standard rates conservatively count cached input at the
 uncached rate; the configured request body limit keeps prompts below xAI's
-long-context threshold. Live calls remain off by default. Configure only
-through a protected runtime environment; never put secrets in chat or source
-control. Before enabling a provider, recheck the provider's current price for
-the exact deployed model and endpoint, then set an owner-approved monthly
-limit. Current provider price references:
+long-context threshold. xAI also documents a $0.05 fee for Responses requests
+stopped for usage-guideline violations. The guard reserves this possible fee
+for xAI before contact and releases it when successful token usage is settled.
+Live calls remain off by default. Configure only through a protected runtime
+environment; never put secrets in chat or source control. Before enabling a
+provider, recheck the provider's current price for the exact deployed model and
+endpoint, then set an owner-approved monthly limit. Current provider price
+references:
 [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) and
 [xAI API pricing](https://docs.x.ai/developers/pricing).
 
