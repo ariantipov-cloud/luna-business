@@ -12,7 +12,12 @@ import {
   fetchAiRequestWithIdempotency,
   isAiRequestPath
 } from "./ai-idempotency.js";
-import { ApiError, aiFailureMessage, apiErrorFromResponse } from "./api-errors.js";
+import {
+  ApiError,
+  aiFailureMessage,
+  apiErrorFromResponse,
+  telegramWebhookFailureMessage
+} from "./api-errors.js";
 import { confirmProviderReview } from "./ai-provider-review.js";
 import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 
@@ -89,6 +94,7 @@ let appointments = [];
 let followUpContacts = [];
 let businessChatAiStatus = null;
 let telegramWebhookStatus = null;
+let telegramWebhookFailureCode = null;
 let businessChatAiSuggestions = [];
 let marketingStatus = null;
 let marketingProfile = null;
@@ -203,6 +209,11 @@ function showApiFailure(action, error) {
   const aiMessage = error instanceof ApiError ? aiFailureMessage(error.code) : undefined;
   if (aiMessage !== undefined) {
     setNotice(aiMessage, "error");
+    return;
+  }
+  const telegramMessage = error instanceof ApiError ? telegramWebhookFailureMessage(error.code) : undefined;
+  if (telegramMessage !== undefined) {
+    setNotice(telegramMessage, "error");
     return;
   }
   const detail = error instanceof ApiError ? ` (HTTP ${error.status})` : "";
@@ -1474,7 +1485,8 @@ async function loadBusinessChatAiStatus() {
 
 function renderTelegramWebhookStatus() {
   if (telegramWebhookStatus === null) {
-    telegramWebhookStatusLabel.textContent = "Telegram connection could not be checked. No changes were made.";
+    telegramWebhookStatusLabel.textContent = telegramWebhookFailureMessage(telegramWebhookFailureCode) ??
+      "Telegram connection could not be checked. No changes were made.";
     telegramWebhookConnectButton.disabled = true;
     telegramWebhookDisconnectButton.disabled = true;
     return;
@@ -1504,8 +1516,10 @@ async function loadTelegramWebhookStatus() {
   telegramWebhookCheckButton.disabled = true;
   try {
     telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook");
+    telegramWebhookFailureCode = null;
   } catch (error) {
     telegramWebhookStatus = null;
+    telegramWebhookFailureCode = error instanceof ApiError ? error.code ?? null : null;
     showApiFailure("Checking Telegram connection", error);
   } finally {
     renderTelegramWebhookStatus();

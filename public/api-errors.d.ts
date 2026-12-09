@@ -7,3 +7,5 @@ export class ApiError extends Error {
 export function apiErrorFromResponse(response: Response): Promise<ApiError>;
 
 export function aiFailureMessage(code: unknown): string | undefined;
+
+export function telegramWebhookFailureMessage(code: unknown): string | undefined;

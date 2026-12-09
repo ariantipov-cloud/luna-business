@@ -42,9 +42,26 @@ export class TelegramWebhookConfigurationError extends Error {
 }
 
 export class TelegramWebhookApiError extends Error {
-  constructor() {
+  readonly code: TelegramWebhookApiErrorCode;
+
+  constructor(code: TelegramWebhookApiErrorCode) {
     super("Telegram webhook API request failed");
+    this.code = code;
   }
+}
+
+export type TelegramWebhookApiErrorCode =
+  | "telegram_credentials_rejected"
+  | "telegram_api_unavailable"
+  | "telegram_api_unreachable"
+  | "telegram_api_rejected"
+  | "telegram_api_invalid_response"
+  | "telegram_webhook_state_mismatch";
+
+function telegramFailureCode(status: number): TelegramWebhookApiErrorCode {
+  if (status === 401 || status === 404) return "telegram_credentials_rejected";
+  if (status >= 500) return "telegram_api_unavailable";
+  return "telegram_api_rejected";
 }
 
 export type TelegramWebhookControllerOptions = {
@@ -94,25 +111,35 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
         signal: AbortSignal.timeout(5_000)
       });
     } catch {
-      throw new TelegramWebhookApiError();
+      throw new TelegramWebhookApiError("telegram_api_unreachable");
     }
 
     let text: string;
     try {
       text = await response.text();
     } catch {
-      throw new TelegramWebhookApiError();
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
-    if (!response.ok || text.length > 32_768) throw new TelegramWebhookApiError();
+    if (text.length > 32_768) throw new TelegramWebhookApiError("telegram_api_invalid_response");
 
     let envelope: TelegramApiEnvelope<T>;
     try {
       envelope = JSON.parse(text) as TelegramApiEnvelope<T>;
     } catch {
-      throw new TelegramWebhookApiError();
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
-    if (typeof envelope !== "object" || envelope === null || envelope.ok !== true || !("result" in envelope)) {
-      throw new TelegramWebhookApiError();
+    if (!response.ok) throw new TelegramWebhookApiError(telegramFailureCode(response.status));
+
+    if (typeof envelope !== "object" || envelope === null) {
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
+    }
+    if (envelope.ok !== true) {
+      const apiErrorCode = "error_code" in envelope && typeof envelope.error_code === "number"
+        ? envelope.error_code : response.status;
+      throw new TelegramWebhookApiError(telegramFailureCode(apiErrorCode));
+    }
+    if (!("result" in envelope)) {
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
     return envelope.result as T;
   }
@@ -120,7 +147,9 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
   async function inspectRemote(): Promise<{ url: string; info: TelegramWebhookInfo }> {
     if (!inspectable || options.webhookUrl === undefined) throw new TelegramWebhookConfigurationError();
     const info = await call<TelegramWebhookInfo>("getWebhookInfo");
-    if (!isWebhookInfo(info) || typeof info.url !== "string") throw new TelegramWebhookApiError();
+    if (!isWebhookInfo(info) || typeof info.url !== "string") {
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
+    }
     return { url: info.url, info };
   }
 
@@ -173,7 +202,9 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
       drop_pending_updates: false
     });
     const result = await status();
-    if (!result.registered || !result.businessUpdatesEnabled) throw new TelegramWebhookApiError();
+    if (!result.registered || !result.businessUpdatesEnabled) {
+      throw new TelegramWebhookApiError("telegram_webhook_state_mismatch");
+    }
     return result;
   }
 
@@ -185,10 +216,10 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     }
     if (current.url === options.webhookUrl) {
       const removed = await call<boolean>("deleteWebhook", { drop_pending_updates: false });
-      if (removed !== true) throw new TelegramWebhookApiError();
+      if (removed !== true) throw new TelegramWebhookApiError("telegram_webhook_state_mismatch");
     }
     const result = await status();
-    if (result.registered) throw new TelegramWebhookApiError();
+    if (result.registered) throw new TelegramWebhookApiError("telegram_webhook_state_mismatch");
     if (result.conflict) throw new TelegramWebhookConflictError();
     return result;
   }

@@ -68,7 +68,8 @@ import { isValidWebhookSecret } from "./telegram/webhook.ts";
 import {
   createTelegramWebhookController,
   TelegramWebhookConfigurationError,
-  TelegramWebhookConflictError
+  TelegramWebhookConflictError,
+  TelegramWebhookApiError
 } from "./telegram/webhook-control.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
 import type { OwnerSession, TenantRepository } from "./repository.ts";
@@ -989,8 +990,10 @@ export function createAppServer(options: AppOptions): Server {
       }
       try {
         sendJson(response, 200, await telegramWebhook.status());
-      } catch {
-        sendJson(response, 502, { error: "telegram_webhook_check_failed" });
+      } catch (error) {
+        sendJson(response, 502, {
+          error: error instanceof TelegramWebhookApiError ? error.code : "telegram_webhook_check_failed"
+        });
       }
       return;
     }
@@ -1019,7 +1022,9 @@ export function createAppServer(options: AppOptions): Server {
         } else if (error instanceof TelegramWebhookConfigurationError) {
           sendJson(response, 503, { error: "telegram_webhook_not_configured" });
         } else {
-          sendJson(response, 502, { error: "telegram_webhook_registration_failed" });
+          sendJson(response, 502, {
+            error: error instanceof TelegramWebhookApiError ? error.code : "telegram_webhook_registration_failed"
+          });
         }
       }
       return;
@@ -1049,7 +1054,9 @@ export function createAppServer(options: AppOptions): Server {
         } else if (error instanceof TelegramWebhookConfigurationError) {
           sendJson(response, 503, { error: "telegram_webhook_not_configured" });
         } else {
-          sendJson(response, 502, { error: "telegram_webhook_removal_failed" });
+          sendJson(response, 502, {
+            error: error instanceof TelegramWebhookApiError ? error.code : "telegram_webhook_removal_failed"
+          });
         }
       }
       return;

@@ -328,3 +328,86 @@ test("owner webhook controls authenticate and enforce same-origin confirmation",
     }
   });
 });
+
+test("owner webhook status reports safe Telegram failure categories without returning API details", async (t) => {
+  const cases: Array<{
+    name: string;
+    fetcher: typeof fetch;
+    expectedCode: string;
+  }> = [
+    {
+      name: "rejected bot credentials",
+      fetcher: async () => new Response(JSON.stringify({
+        ok: false,
+        error_code: 401,
+        description: `Unauthorized token ${BOT_TOKEN}`
+      }), { status: 401, headers: { "content-type": "application/json" } }),
+      expectedCode: "telegram_credentials_rejected"
+    },
+    {
+      name: "Telegram service failure",
+      fetcher: async () => new Response(JSON.stringify({
+        ok: false,
+        error_code: 503,
+        description: "Synthetic upstream detail"
+      }), { status: 503, headers: { "content-type": "application/json" } }),
+      expectedCode: "telegram_api_unavailable"
+    },
+    {
+      name: "network failure",
+      fetcher: async () => { throw new Error(`Synthetic transport failure for ${BOT_TOKEN}`); },
+      expectedCode: "telegram_api_unreachable"
+    },
+    {
+      name: "invalid Telegram response",
+      fetcher: async () => new Response(`Invalid ${BOT_TOKEN}`, { status: 200 }),
+      expectedCode: "telegram_api_invalid_response"
+    }
+  ];
+
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      const app = await createOwnerServer(scenario.fetcher);
+      try {
+        const response = await fetch(`${app.origin}/api/owner/telegram/webhook`, {
+          headers: app.ownerHeaders
+        });
+        assert.equal(response.status, 502);
+        const body = await response.json() as { error: string };
+        assert.deepEqual(body, { error: scenario.expectedCode });
+        assert.equal(JSON.stringify(body).includes(BOT_TOKEN), false);
+        assert.equal(JSON.stringify(body).includes("Synthetic upstream detail"), false);
+      } finally {
+        await app.close();
+      }
+    });
+  }
+});
+
+test("webhook register and disconnect keep Telegram failure details private", async (t) => {
+  const fetcher: typeof fetch = async () => new Response(JSON.stringify({
+    ok: false,
+    error_code: 401,
+    description: `Unauthorized token ${BOT_TOKEN}`
+  }), { status: 401, headers: { "content-type": "application/json" } });
+  const app = await createOwnerServer(fetcher);
+  try {
+    for (const action of [
+      { name: "register", method: "POST", path: "/api/owner/telegram/webhook/register" },
+      { name: "disconnect", method: "DELETE", path: "/api/owner/telegram/webhook" }
+    ]) {
+      await t.test(action.name, async () => {
+        const response = await fetch(`${app.origin}${action.path}`, {
+          method: action.method,
+          headers: { ...app.ownerHeaders, origin: "https://luna-development.example" }
+        });
+        assert.equal(response.status, 502);
+        const body = await response.json() as { error: string };
+        assert.deepEqual(body, { error: "telegram_credentials_rejected" });
+        assert.equal(JSON.stringify(body).includes(BOT_TOKEN), false);
+      });
+    }
+  } finally {
+    await app.close();
+  }
+});

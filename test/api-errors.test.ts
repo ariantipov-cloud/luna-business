@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aiFailureMessage, apiErrorFromResponse, ApiError } from "../public/api-errors.js";
+import {
+  aiFailureMessage,
+  apiErrorFromResponse,
+  ApiError,
+  telegramWebhookFailureMessage
+} from "../public/api-errors.js";
 
 test("API errors preserve stable server error codes without consuming the response body", async () => {
   const response = new Response(JSON.stringify({ error: "ai_request_already_processed" }), {
@@ -27,4 +32,12 @@ test("AI failures explain paid-request and duplicate-attempt outcomes", () => {
   assert.match(aiFailureMessage("ai_provider_failed") ?? "", /may have used credits/);
   assert.match(aiFailureMessage("ai_usage_accounting_unavailable") ?? "", /paid requests are blocked/);
   assert.equal(aiFailureMessage("unknown_error"), undefined);
+});
+
+test("Telegram webhook failures explain safe owner actions without exposing credentials", () => {
+  assert.match(telegramWebhookFailureMessage("telegram_credentials_rejected") ?? "", /verify the bot token in Railway/);
+  assert.match(telegramWebhookFailureMessage("telegram_api_unavailable") ?? "", /temporarily unavailable/);
+  assert.match(telegramWebhookFailureMessage("telegram_api_unreachable") ?? "", /could not reach Telegram/);
+  assert.match(telegramWebhookFailureMessage("telegram_api_invalid_response") ?? "", /invalid response/);
+  assert.equal(telegramWebhookFailureMessage("unknown_error"), undefined);
 });

@@ -9,6 +9,15 @@ const AI_FAILURE_MESSAGES = new Map([
   ["ai_request_id_required", "LUNA could not protect this AI request from duplicate billing. Refresh and try again."]
 ]);
 
+const TELEGRAM_WEBHOOK_FAILURE_MESSAGES = new Map([
+  ["telegram_credentials_rejected", "Telegram rejected the bot credentials stored on the server. No connection settings changed. Ask the platform owner to verify the bot token in Railway."],
+  ["telegram_api_unavailable", "Telegram is temporarily unavailable. No connection settings changed. Refresh the status later."],
+  ["telegram_api_unreachable", "LUNA could not reach Telegram. No connection settings changed. Refresh the status later."],
+  ["telegram_api_rejected", "Telegram rejected the status request. No connection settings changed. Check the server configuration before trying again."],
+  ["telegram_api_invalid_response", "LUNA received an invalid response from Telegram. No connection settings changed. Refresh the status later."],
+  ["telegram_webhook_state_mismatch", "Telegram did not confirm the requested connection change. Review the current status before trying again."]
+]);
+
 export class ApiError extends Error {
   constructor(status, code) {
     super(`HTTP ${status}`);
@@ -31,4 +40,8 @@ export async function apiErrorFromResponse(response) {
 
 export function aiFailureMessage(code) {
   return typeof code === "string" ? AI_FAILURE_MESSAGES.get(code) : undefined;
+}
+
+export function telegramWebhookFailureMessage(code) {
+  return typeof code === "string" ? TELEGRAM_WEBHOOK_FAILURE_MESSAGES.get(code) : undefined;
 }
