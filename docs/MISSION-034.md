@@ -24,15 +24,18 @@ isolated synthetic Telegram Business chat passes end-to-end validation.
 - `pnpm.cmd test`: 99 passed, 0 failed.
 - `pnpm.cmd typecheck`, `pnpm.cmd lint`, and `pnpm.cmd check:browser`: passed.
 - `git diff --check`: passed.
+- A random webhook secret was generated in memory and stored only in Railway
+  Development; its value was not displayed or added to the repository.
 - No Telegram Bot API request, AI provider request, customer message, database
-  change, Railway setting, webhook registration, or production change was made
-  by this mission.
+  change, webhook registration, or production change was made by this mission.
 
 ## Known limitation
 
-The Development webhook secret is not yet configured in Railway. The owner
-dashboard will report this and keep registration disabled. A real Telegram
-Business connection and synthetic end-to-end test remain outstanding.
+The Development webhook secret is configured. The webhook has not been
+registered with Telegram, and no Telegram messages have been routed to LUNA.
+The owner can inspect its current state and register it from the dashboard only
+after verifying the bot is dedicated to LUNA and a synthetic Business chat is
+ready. A real synthetic end-to-end test remains outstanding.
 
 ## Rollback
 
