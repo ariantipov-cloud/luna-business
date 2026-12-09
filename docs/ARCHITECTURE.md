@@ -12,8 +12,10 @@ rows; both the API and database are online with one replica each. The current
 deployed health response is HTTP 200 with `{"status":"ok"}`; `/health` is a
 liveness check, not a database-readiness probe.
 `TELEGRAM_BOT_TOKEN` is not configured, so real owner login is not yet usable.
-Both live-AI switches are explicitly false, no monthly budget is configured,
-and no provider request has been made. Automated repository tests use
+Both live-AI switches are explicitly false. Railway Development has owner-
+approved global and workspace monthly caps configured across OpenAI and xAI
+together; exact budget amounts are kept out of this public repository. No
+provider request has been made. Automated repository tests use
 synthetic data and do not prove production behavior.
 
 The product decisions for workspace-specific applications and Super Admin are

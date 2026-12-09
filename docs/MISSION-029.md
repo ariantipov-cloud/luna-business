@@ -84,16 +84,20 @@ The API has the database reference configured, and migration diagnostics
 confirm the complete schema. `TELEGRAM_BOT_TOKEN` is not configured, so owner
 login is not yet verified.
 
-Both Railway AI live-request flags are explicitly `false`; no monthly budget
-variables are configured. The request guard remains fail-closed, and no paid
-provider call or client-data transfer occurred. No provider keys or budget
-values were changed. The Postgres volume has 50 GB capacity and currently uses
-about 845 MB; Railway pricing bills used volume storage. A manual database
+Both Railway AI live-request flags are explicitly `false`. Railway
+`development` has an owner-approved global monthly cap and a per-workspace
+monthly cap configured across OpenAI and xAI together. Exact budget amounts
+are kept out of this public repository. The request guard remains fail-closed
+while owner login is unavailable, and no paid provider call or client-data
+transfer has occurred.
+Provider key values were not read or changed. The Postgres volume has 50 GB
+capacity and currently uses about 845 MB; Railway pricing bills used volume
+storage. A manual database
 resource-limit override triggered Railway's warning that such edits may move
 the managed database outside its support scope. Keep this service in
 development and verify the effective limits/support state before production.
-Do not enable paid calls until exact-model prices and an owner-approved budget
-are configured securely.
+Keep live calls disabled until owner authentication is configured and a
+bounded development validation can run under the approved monthly cap.
 
 ## Verification and rollback
 
@@ -103,7 +107,7 @@ page refresh, uncertain-call charging, migration constraints, and refusal to
 drop recorded usage. They do not verify external provider billing or
 production database locking. The current local working tree passed:
 
-- `pnpm.cmd test`: 85 tests passed, 0 failed.
+- `pnpm.cmd test`: 88 tests passed, 0 failed.
 - `pnpm.cmd typecheck`: passed.
 - `pnpm.cmd lint`: passed.
 - `pnpm.cmd check:browser`: passed.
