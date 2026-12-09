@@ -22,8 +22,12 @@ or booking flow has been exercised during an outage.
 ## Verification
 
 - Focused AI outage/service-catalog integration test: passed.
-- Full test suite, lint, typecheck, browser syntax, secret scan, and diff check:
-  pending.
+- Full test suite: 124 passed, 0 failed.
+- Lint, typecheck, browser syntax, secret scan, and diff check: passed.
+- GitHub Actions CI run #92: success.
+- Railway Development deployment `f1cfa4a8-3260-4065-bff1-b4f0364820dd` for
+  commit `973151f`: success. API and PostgreSQL are online with no active
+  failures or pending work; `/health` returned HTTP 200.
 - No paid AI request, Telegram message, database migration, or production
   change was made.
 

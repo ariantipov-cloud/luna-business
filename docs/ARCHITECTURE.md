@@ -10,8 +10,11 @@ Railway Development deployment `d5c85d2a-e309-4231-b597-f689a274377c` for
 commit `22a634f` succeeded. The API and PostgreSQL were online with no active
 failures or pending work; `/health` returned HTTP 200. Mission 052 adds an
 HTTP regression proving that an AI provider failure does not prevent the
-authenticated owner from reading the tenant's service catalog; its local
-focused test passed, with CI and Development verification pending push.
+authenticated owner from reading the tenant's service catalog. The focused
+test and full suite passed (124/124); CI run #92 and Railway Development
+deployment `f1cfa4a8-3260-4065-bff1-b4f0364820dd` for code commit `973151f`
+succeeded. API and PostgreSQL were online without active failures or pending
+work; `/health` returned HTTP 200.
 GitHub CI run 88 passed; Railway deployment
 `83d9fd61-de22-4a5e-bbea-e3f946c03e58` is online, both API and Postgres are
 healthy, and `/health` and `/owner` returned HTTP 200. Eight bounded owner-only
