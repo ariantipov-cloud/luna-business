@@ -66,6 +66,11 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="assistant-review"/);
     assert.match(htmlText, /id="assistant-message-form"/);
     assert.match(htmlText, /id="follow-up-contact-list"/);
+    assert.match(htmlText, /id="telegram-setup-steps"/);
+    assert.match(htmlText, /Secretary Mode/);
+    assert.match(htmlText, /Only Selected Chats/);
+    assert.match(htmlText, /leave Reply to Messages and other permissions off/);
+    assert.match(htmlText, /does not enable AI or send replies/);
     assert.match(htmlText, /id="assistant-message-review"/);
     assert.match(htmlText, /id="assistant-message-review-confirm"/);
     assert.match(htmlText, /id="assistant-message-draft"/);

@@ -492,6 +492,14 @@
             <section class="assistant-action" aria-labelledby="telegram-webhook-title">
               <h3 id="telegram-webhook-title" class="subsection-title">Telegram Business connection</h3>
               <p class="field-hint">Connect only when this bot is dedicated to LUNA and you are ready to test with synthetic messages. Connecting changes where Telegram sends new updates. You can disconnect here later; pending updates are preserved. It does not enable AI analysis or automatic replies.</p>
+              <details id="telegram-setup-steps" class="telegram-setup" open>
+                <summary>Setup steps</summary>
+                <ol>
+                  <li>In @BotFather, select your bot under /mybots, then open Bot Settings and turn on Secretary Mode.</li>
+                  <li>In Telegram Settings → Telegram Business → Chatbots, connect this bot and choose Only Selected Chats. Start with one test chat. For suggestions only, leave Reply to Messages and other permissions off.</li>
+                  <li>Return here and check the connection. Connect for test only when Telegram is not using a different webhook. This sends Business updates to LUNA; it does not enable AI or send replies.</li>
+                </ol>
+              </details>
               <p id="telegram-webhook-status" class="field-hint" role="status" aria-live="polite">Checking Telegram connection…</p>
               <div class="button-row">
                 <button id="telegram-webhook-check" class="button button-quiet" type="button">Check connection</button>
