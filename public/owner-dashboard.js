@@ -1433,7 +1433,7 @@ function renderBusinessChatAiStatus() {
   const providers = businessChatAiStatus?.providers ?? {};
   telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
     ? "Telegram Business account is registered with this LUNA workspace."
-    : "LUNA has not received the Telegram Business account link yet, so chat messages cannot be matched to this workspace.";
+    : "LUNA has not received the Telegram Business account link yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business for this selected test chat. Keep “Only selected chats” and “Read messages” only. LUNA will not send client replies.";
   const enabledNames = [
     providers.openai?.enabled ? "OpenAI" : "",
     providers.xai?.enabled ? "xAI (Grok)" : ""
@@ -1959,7 +1959,13 @@ async function initialize() {
   });
   businessChatAiPrepareConsentButton.addEventListener("click", () => { void prepareBusinessChatAiConsent(); });
   businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
-  telegramWebhookCheckButton.addEventListener("click", () => { void loadTelegramWebhookStatus(); });
+  telegramWebhookCheckButton.addEventListener("click", () => {
+    void Promise.all([
+      loadTelegramWebhookStatus(),
+      loadBusinessChatAiStatus(),
+      loadBusinessChatAiSuggestions()
+    ]);
+  });
   telegramWebhookConnectButton.addEventListener("click", () => { void connectTelegramWebhook(); });
   telegramWebhookDisconnectButton.addEventListener("click", () => { void disconnectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);

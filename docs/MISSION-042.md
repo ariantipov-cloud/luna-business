@@ -20,10 +20,18 @@ does not expose other workspaces' connections.
 
 ## Limits and next step
 
-These results are local test evidence. Deploy to Development, inspect the
-workspace-only connection status, then use it to determine whether Telegram
-needs a one-time reconnection. Do not repeat client messages until the mapping
-is confirmed. Production is not part of this mission.
+Commit `c3b6c71` is deployed successfully to Railway Development. The owner
+dashboard and authenticated status endpoint both report that no enabled
+Business connection is mapped to this workspace, even though Telegram webhook
+delivery and the webhook status check succeed. This means webhook health alone
+does not prove that Telegram sent LUNA the `business_connection` event.
+
+Railway logs show the test webhook deliveries returned HTTP 200, with no
+OpenAI/xAI DNS or egress observed in the test interval. No extra provider call
+is evidenced. Reconnect the LUNA Business bot to the same selected synthetic
+chat so Telegram sends a fresh Business connection update. Only after the
+workspace mapping reads as registered should the test chat resend its opt-in
+and synthetic message. Production is not part of this mission.
 
 ## Rollback
 

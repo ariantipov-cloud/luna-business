@@ -329,4 +329,6 @@ test("browser dashboard script is a local static asset", async () => {
   const script = await readFile(new URL("../public/owner-dashboard.js", import.meta.url), "utf8");
   assert.match(script, /async function initialize\(\)/);
   assert.match(script, /window\.confirm\("Cancel this appointment\?/);
+  assert.match(script, /disconnect and reconnect LUNA Business for this selected test chat/);
+  assert.match(script, /loadBusinessChatAiStatus\(\),\s*loadBusinessChatAiSuggestions\(\)/);
 });
