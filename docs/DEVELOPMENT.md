@@ -20,7 +20,8 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
    [Mission 037](MISSION-037.md) makes OpenAI the default for owner-facing AI only after its API key, live flag, and spend guards are ready. Preview remains the default otherwise; a manually selected Grok or preview choice is preserved. Provider selection itself never triggers a request.
    [Mission 038](MISSION-038.md) rechecks Telegram Business-chat consent after spend reservation and immediately before the provider request. If consent was revoked or cannot be checked, LUNA cancels the reservation and sends no message text to the provider.
    [Mission 039](MISSION-039.md) adds a short, mobile-friendly Telegram Business setup checklist to the owner dashboard, including selected-chat scope and least-privilege permission guidance.
-   [Mission 040](MISSION-040.md) updates the Telegram AI consent notice with provider-specific retention disclosures and invalidates older consent versions for new provider requests. Railway Development's separate Business-chat AI gate is enabled, but the v3 consent update has not been deployed and a synthetic chat opt-in/request has not yet been exercised.
+   [Mission 040](MISSION-040.md) updates the Telegram AI consent notice with provider-specific retention disclosures and invalidates older consent versions for new provider requests. Railway Development automatically deployed commit `ef146e4`; migration `0013_business_chat_consent_v3` was applied and the API health check passed. A synthetic chat opt-in/request has not yet been exercised.
+   [Mission 041](MISSION-041.md) adds a regression test proving that OpenAI and xAI reservations across separate workspaces share the same global monthly cap before provider dispatch.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner

@@ -20,19 +20,19 @@ old records and refuses rollback after a v3 consent has been stored.
   v3 opt-in continues through the existing consent, cost, and privacy gates.
 - Tests use provider stubs only. No real Telegram message or provider request
   was sent; API spend for this mission is $0.
-- The migration and v3 notice are local branch changes only. Railway Development
-  has not received this code or migration.
+- After commit `ef146e4` was pushed, Railway automatically deployed it to
+  Development. The deployment succeeded, `/health` passed, and Railway logs
+  confirmed migration `0013_business_chat_consent_v3` was applied. No manual
+  deployment command was run; Production was not touched.
 
 ## Limits and next step
 
-The Railway Development Business-chat gate is enabled and the API deployment
-is online, but the v3 notice must be deployed before asking the test account to
-opt in. After an approved Development deployment, use only the owner's isolated
-test chat to verify notice delivery, explicit OpenAI or xAI opt-in, one synthetic
-message, provider routing, opt-out, deletion, and usage settlement. Do not use
-client messages. Provider billing should be reconciled separately before
-routine customer use; `store:false` is not a provider-wide zero-retention
-guarantee.
+The Railway Development Business-chat gate is enabled and the v3 notice is
+deployed. The owner-controlled test account still needs to receive the notice
+and send explicit OpenAI or xAI opt-in before one synthetic message can test
+provider routing, opt-out, deletion, and usage settlement. No client data may
+be used. Provider billing should be reconciled separately before routine
+customer use; `store:false` is not a provider-wide zero-retention guarantee.
 
 ## Rollback
 

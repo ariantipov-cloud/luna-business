@@ -100,6 +100,55 @@ test("AI usage accounting enforces the global limit and isolates monthly totals"
   }
 });
 
+test("the global monthly cap combines providers and workspaces before provider dispatch", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_global_openai");
+    await repository.createWorkspace("tenant_ai_global_xai");
+    const guard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_GLOBAL_MONTHLY_BUDGET_USD: "0.06",
+      AI_WORKSPACE_MONTHLY_BUDGET_USD: "1.00"
+    }, MODELS);
+
+    const openaiReservation = await guard.reserve(
+      request("tenant_ai_global_openai", "shared-global-openai-request-01"), FIXED_TIME
+    );
+    assert.equal(openaiReservation.reservedMicroUsd, 6_260n);
+
+    const xaiRequest = {
+      ...request("tenant_ai_global_xai", "shared-global-xai-request-001"),
+      provider: "xai" as const,
+      model: MODELS.xai
+    };
+    await assert.rejects(
+      guard.reserve(xaiRequest, FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "budget_exceeded"
+    );
+
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_global_openai", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "1.000000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.006260",
+      requestCount: 1
+    });
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_global_xai", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "1.000000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.000000",
+      requestCount: 0
+    });
+  } finally {
+    await pool.end();
+  }
+});
+
 test("a provider request cancelled by a failed pre-send consent check releases its reservation", async () => {
   const { pool } = createPostgresHarness();
   try {
