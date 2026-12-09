@@ -304,7 +304,36 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
 
     assert.equal((await deliver(clientMessage(100_508, 57, "A fourth synthetic inquiry"))).status, 200);
     assert.equal(providerCalls, 4);
+    const raceChatHash = hashBusinessChatId(
+      SYNTHETIC_TENANT_ID,
+      SYNTHETIC_CONNECTION_ID,
+      900_000_001,
+      SYNTHETIC_WEBHOOK_SECRET
+    );
+    const consentBeforeRevocation = await repository.activeBusinessChatAiConsent(
+      SYNTHETIC_TENANT_ID,
+      SYNTHETIC_CONNECTION_ID,
+      raceChatHash,
+      NOW_SECONDS
+    );
+    assert.ok(consentBeforeRevocation !== undefined);
+    const inFlightSuggestionId = await repository.createPendingBusinessChatAiSuggestion(SYNTHETIC_TENANT_ID, {
+      connectionId: SYNTHETIC_CONNECTION_ID,
+      chatHash: raceChatHash,
+      clientLabel: consentBeforeRevocation.clientLabel,
+      provider: consentBeforeRevocation.provider,
+      sourceMessageId: 61,
+      createdAtSeconds: NOW_SECONDS,
+      expiresAt: consentBeforeRevocation.expiresAt
+    });
+    assert.ok(inFlightSuggestionId !== undefined);
     assert.equal((await deliver(clientMessage(100_509, 58, "#LUNA_AI_STOP"))).status, 200);
+    assert.equal(await repository.completeBusinessChatAiSuggestion(
+      SYNTHETIC_TENANT_ID,
+      inFlightSuggestionId,
+      NOW_SECONDS,
+      { serviceRequest: "Late synthetic result", agreedPrice: null, bookingStatus: "inquiry" }
+    ), false, "a provider result arriving after opt-out must not be persisted");
     assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
       suggestions: []
     });
