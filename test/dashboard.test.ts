@@ -66,9 +66,13 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="assistant-voice-button"/);
     assert.match(htmlText, /id="assistant-voice-language"/);
     assert.match(htmlText, /id="assistant-availability-form"/);
+    assert.match(htmlText, /id="assistant-availability-voice-button"/);
+    assert.match(htmlText, /id="assistant-availability-voice-status"/);
     assert.match(htmlText, /id="assistant-action-provider-review"/);
     assert.match(htmlText, /id="assistant-action-save-confirm"/);
     assert.match(htmlText, /id="assistant-ledger-entry-form"/);
+    assert.match(htmlText, /id="assistant-ledger-entry-voice-button"/);
+    assert.match(htmlText, /id="assistant-ledger-entry-voice-status"/);
     assert.match(htmlText, /id="assistant-ledger-entry-provider-review"/);
     assert.match(htmlText, /id="assistant-ledger-entry-save-confirm"/);
     assert.match(htmlText, /on-device speech recognition/);
@@ -115,6 +119,12 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /Recognition\.available/);
     assert.match(assistantScriptText, /Recognition\.install/);
     assert.match(assistantScriptText, /Dictation added to the question/);
+    assert.match(assistantScriptText, /Dictation added to the schedule command/);
+    assert.match(assistantScriptText, /Dictation added to the ledger command/);
+    assert.match(assistantScriptText, /startVoiceInput\(voiceControls\[1\]/);
+    assert.match(assistantScriptText, /startVoiceInput\(voiceControls\[2\]/);
+    assert.match(assistantScriptText, /controls\.input\.value = combined/);
+    assert.match(assistantScriptText, /if \(voiceInProgress\(\)\)/);
     assert.match(assistantScriptText, /approvedCommandHash/);
     assert.match(assistantScriptText, /availability\/confirm/);
     assert.match(assistantScriptText, /ledger-entry\/confirm/);
@@ -122,6 +132,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /ledgerEntryAmount\.textContent/);
     assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
     assert.doesNotMatch(assistantScriptText, /webkitSpeechRecognition/);
+    assert.doesNotMatch(assistantScriptText, /\b(?:form|availabilityForm|ledgerEntryForm)\.submit\(/);
 
     const marketingVisualsScript = await fetch(`${origin}/marketing-visuals.js`);
     assert.equal(marketingVisualsScript.status, 200);

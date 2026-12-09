@@ -207,6 +207,8 @@
               <p class="field-hint">LUNA can prepare one calendar window from your command. It does not load client or appointment records. Do not include client names, contact details, or chat text. Review the exact command before sending it to OpenAI or Grok; the window is added only after a separate confirmation.</p>
               <form id="assistant-availability-form" class="form-stack">
                 <label>Schedule command<textarea name="command" rows="2" maxlength="500" required placeholder="2026-12-15 10:00 to 12:00 UTC+08:00"></textarea></label>
+                <button id="assistant-availability-voice-button" class="button button-quiet" type="button" disabled>Dictate command on this device</button>
+                <p id="assistant-availability-voice-status" class="field-hint" role="status" aria-live="polite">Dictation stays on this device. Review the command before continuing.</p>
                 <p class="field-hint">Use an explicit date, start time, end time, and UTC offset. In mock mode, use the example format above. No provider call is made.</p>
                 <label>AI provider
                   <select name="provider" required>
@@ -248,6 +250,8 @@
               <p class="field-hint">Give one owner command with the amount, currency, kind, category, and exact date. Do not include customer names or contact details. Review the exact command before any live AI request; LUNA saves the entry only after a separate confirmation.</p>
               <form id="assistant-ledger-entry-form" class="form-stack">
                 <label>Ledger command<textarea name="command" rows="2" maxlength="500" required placeholder="income 125.50 USD on 2026-12-09 category:consultation"></textarea></label>
+                <button id="assistant-ledger-entry-voice-button" class="button button-quiet" type="button" disabled>Dictate command on this device</button>
+                <p id="assistant-ledger-entry-voice-status" class="field-hint" role="status" aria-live="polite">Dictation stays on this device. Review the command before continuing.</p>
                 <p class="field-hint">Mock mode accepts this explicit format: <code>income|expense amount CURRENCY on YYYY-MM-DD category:name</code>. Add <code>description:text</code> only when needed. Mock mode makes no provider request.</p>
                 <label>AI provider
                   <select name="provider" required>

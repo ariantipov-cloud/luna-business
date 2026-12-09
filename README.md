@@ -91,6 +91,7 @@ See [Mission 019](docs/MISSION-019.md) for the read-only owner business assistan
 See [Mission 020](docs/MISSION-020.md) for on-device voice input to read-only assistant questions.
 See [Mission 021](docs/MISSION-021.md) for the owner-reviewed assistant flow to prepare and separately confirm one-time calendar availability.
 See [Mission 022](docs/MISSION-022.md) for assistant-prepared manual ledger entries, exact currency conversion, workspace isolation, and the separate save confirmation.
+See [Mission 023](docs/MISSION-023.md) for on-device dictation of assistant questions, calendar commands, and ledger commands.
 
 Run the project checks with:
 

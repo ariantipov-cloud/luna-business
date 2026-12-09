@@ -84,6 +84,10 @@ export function createAssistantDashboard({
   const voiceButton = document.getElementById("assistant-voice-button");
   const voiceLanguage = document.getElementById("assistant-voice-language");
   const voiceStatus = document.getElementById("assistant-voice-status");
+  const availabilityVoiceButton = document.getElementById("assistant-availability-voice-button");
+  const availabilityVoiceStatus = document.getElementById("assistant-availability-voice-status");
+  const ledgerEntryVoiceButton = document.getElementById("assistant-ledger-entry-voice-button");
+  const ledgerEntryVoiceStatus = document.getElementById("assistant-ledger-entry-voice-status");
   const availabilityForm = document.getElementById("assistant-availability-form");
   const availabilityProviderReview = document.getElementById("assistant-action-provider-review");
   const availabilityProviderSummary = document.getElementById("assistant-action-provider-summary");
@@ -125,6 +129,11 @@ export function createAssistantDashboard({
   const providerInput = form.elements.namedItem("provider");
   const availabilityCommandInput = availabilityForm.elements.namedItem("command");
   const availabilityProviderInput = availabilityForm.elements.namedItem("provider");
+  const voiceControls = [
+    { button: voiceButton, status: voiceStatus, input: questionInput, label: "question", kind: "question" },
+    { button: availabilityVoiceButton, status: availabilityVoiceStatus, input: availabilityCommandInput, label: "schedule command", kind: "schedule" },
+    { button: ledgerEntryVoiceButton, status: ledgerEntryVoiceStatus, input: ledgerEntryCommandInput, label: "ledger command", kind: "ledger" }
+  ];
   let pendingReview = null;
   let pendingAvailabilityProviderReview = null;
   let pendingAvailabilityWindow = null;
@@ -135,6 +144,7 @@ export function createAssistantDashboard({
   let activeRecognition = null;
   let voiceStarting = false;
   let voiceError = false;
+  let assistantBusy = false;
 
   function onDeviceRecognitionConstructor() {
     const constructor = window.SpeechRecognition;
@@ -142,6 +152,20 @@ export function createAssistantDashboard({
         typeof constructor.available !== "function" ||
         !("processLocally" in constructor.prototype)) return undefined;
     return constructor;
+  }
+
+  function voiceInProgress() {
+    return voiceStarting || activeRecognition !== null;
+  }
+
+  function updateVoiceButtons() {
+    const unavailable = onDeviceRecognitionConstructor() === undefined;
+    const busy = voiceInProgress() || assistantBusy || availabilityBusy || ledgerEntryBusy;
+    for (const controls of voiceControls) controls.button.disabled = unavailable || busy;
+    voiceLanguage.disabled = busy;
+    confirmButton.disabled = busy || !reviewConfirm.checked;
+    updateAvailabilityActionButtons();
+    updateLedgerEntryButtons();
   }
 
   function stopVoiceInput() {
@@ -156,68 +180,70 @@ export function createAssistantDashboard({
         // The recognition service may already have stopped.
       }
     }
-    voiceButton.disabled = onDeviceRecognitionConstructor() === undefined;
+    updateVoiceButtons();
   }
 
   function finishVoiceSetup() {
     voiceStarting = false;
     voiceLanguage.disabled = false;
-    voiceButton.disabled = onDeviceRecognitionConstructor() === undefined;
+    updateVoiceButtons();
   }
 
-  async function startVoiceInput() {
-    if (!requireActiveSession() || voiceStarting || activeRecognition !== null) return;
+  async function startVoiceInput(controls, beforeStart = () => {}) {
+    if (!requireActiveSession() || voiceInProgress() || assistantBusy || availabilityBusy || ledgerEntryBusy) return;
     const Recognition = onDeviceRecognitionConstructor();
     if (Recognition === undefined) {
-      voiceStatus.textContent = "This browser does not support on-device dictation. You can type your question instead.";
-      voiceButton.disabled = true;
+      controls.status.textContent = `This browser does not support on-device dictation. Type your ${controls.label} instead.`;
+      controls.button.disabled = true;
       return;
     }
 
+    beforeStart();
     voiceStarting = true;
-    voiceButton.disabled = true;
+    updateVoiceButtons();
     voiceLanguage.disabled = true;
-    voiceStatus.textContent = "Checking on-device speech recognition for this language…";
+    controls.status.textContent = "Checking on-device speech recognition for this language…";
     const language = voiceLanguage.value;
     try {
       const availability = await Recognition.available({ langs: [language], processLocally: true });
       if (!voiceStarting) return;
       if (availability === "downloadable") {
         if (typeof Recognition.install !== "function") {
-          voiceStatus.textContent = "The on-device language pack is not installed, and this browser cannot install it. You can type your question instead.";
+          controls.status.textContent = `The on-device language pack is not installed, and this browser cannot install it. Type your ${controls.label} instead.`;
           finishVoiceSetup();
           return;
         }
-        voiceStatus.textContent = "Downloading the on-device language pack. Tap Start voice input again when it is ready.";
+        controls.status.textContent = "Downloading the on-device language pack. Try dictation again when it is ready.";
         const installed = await Recognition.install({ langs: [language], processLocally: true });
+        if (!voiceStarting) return;
         if (installed) {
-          voiceStatus.textContent = "The language pack is ready on this device. Tap Start voice input to dictate.";
+          controls.status.textContent = "The language pack is ready on this device. Tap the dictation button again.";
         } else {
-          voiceStatus.textContent = "The on-device language pack could not be installed. You can type your question instead.";
+          controls.status.textContent = `The on-device language pack could not be installed. Type your ${controls.label} instead.`;
         }
         finishVoiceSetup();
         return;
       }
       if (availability === "downloading") {
-        voiceStatus.textContent = "The on-device language pack is still downloading. Try again when it is ready.";
+        controls.status.textContent = "The on-device language pack is still downloading. Try again when it is ready.";
         finishVoiceSetup();
         return;
       }
       if (availability !== "available") {
-        voiceStatus.textContent = "On-device dictation is not available for this language on this device.";
+        controls.status.textContent = "On-device dictation is not available for this language on this device.";
         finishVoiceSetup();
         return;
       }
 
       const recognition = new Recognition();
       if (!("processLocally" in recognition)) {
-        voiceStatus.textContent = "This browser cannot guarantee on-device dictation. You can type your question instead.";
+        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
         finishVoiceSetup();
         return;
       }
       recognition.processLocally = true;
       if (recognition.processLocally !== true) {
-        voiceStatus.textContent = "This browser cannot guarantee on-device dictation. You can type your question instead.";
+        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
         finishVoiceSetup();
         return;
       }
@@ -234,59 +260,62 @@ export function createAssistantDashboard({
           .join(" ")
           .trim();
         if (transcript.length === 0) {
-          voiceStatus.textContent = "No speech was recognized. Try again or type your question.";
+          controls.status.textContent = `No speech was recognized. Try again or type your ${controls.label}.`;
           return;
         }
-        const existing = questionInput.value.trim();
+        const existing = controls.input.value.trim();
         const combined = [existing, transcript].filter(Boolean).join(" ");
         if (combined.length > 500) {
-          voiceStatus.textContent = "The recognized text is too long for one question. Shorten it or type a shorter question.";
+          controls.status.textContent = `The recognized text is too long for one ${controls.label}. Shorten it or type a shorter command.`;
           return;
         }
-        questionInput.value = combined;
-        questionInput.dispatchEvent(new Event("input", { bubbles: true }));
-        questionInput.focus();
-        voiceStatus.textContent = "Dictation added to the question. Review and edit it before choosing Preview answer.";
+        controls.input.value = combined;
+        controls.input.dispatchEvent(new Event("input", { bubbles: true }));
+        controls.input.focus();
+        controls.status.textContent = controls.kind === "question"
+          ? "Dictation added to the question. Review and edit it before choosing Preview answer."
+          : controls.kind === "schedule"
+            ? "Dictation added to the schedule command. Review and edit it before choosing Review schedule command."
+            : "Dictation added to the ledger command. Review and edit it before choosing Review ledger command.";
       });
       recognition.addEventListener("error", (event) => {
         voiceError = true;
         if (activeRecognition === recognition) activeRecognition = null;
         voiceStarting = false;
         voiceLanguage.disabled = false;
-        voiceButton.disabled = false;
-        voiceStatus.textContent = event.error === "not-allowed"
-          ? "Microphone permission was not granted. You can type your question instead."
+        updateVoiceButtons();
+        controls.status.textContent = event.error === "not-allowed"
+          ? `Microphone permission was not granted. You can type your ${controls.label} instead.`
           : "On-device dictation stopped. Check microphone permission or language availability, then try again.";
       });
       recognition.addEventListener("end", () => {
         if (activeRecognition === recognition) activeRecognition = null;
         voiceStarting = false;
         voiceLanguage.disabled = false;
-        voiceButton.disabled = false;
-        if (!voiceError && voiceStatus.textContent.startsWith("Listening")) {
-          voiceStatus.textContent = "Dictation ended. Review the question before continuing.";
+        updateVoiceButtons();
+        if (!voiceError && controls.status.textContent.startsWith("Listening")) {
+          controls.status.textContent = `Dictation ended. Review the ${controls.label} before continuing.`;
         }
       });
       voiceStarting = false;
-      voiceButton.disabled = false;
-      voiceStatus.textContent = "Listening on this device. Say one question, then review the transcript.";
+      updateVoiceButtons();
+      controls.status.textContent = `Listening on this device. Say the ${controls.label}, then review the transcript.`;
       recognition.start();
-      voiceButton.disabled = true;
     } catch {
       activeRecognition = null;
       voiceStarting = false;
       voiceLanguage.disabled = false;
-      voiceButton.disabled = false;
-      voiceStatus.textContent = "On-device dictation could not start. Check microphone permission and try again.";
+      updateVoiceButtons();
+      controls.status.textContent = "On-device dictation could not start. Check microphone permission and try again.";
     }
   }
 
   function setBusy(busy) {
+    assistantBusy = busy;
     for (const button of form.querySelectorAll("button")) button.disabled = busy;
     confirmButton.disabled = busy || !reviewConfirm.checked;
     cancelButton.disabled = busy;
-    voiceButton.disabled = busy || voiceStarting || activeRecognition !== null ||
-      onDeviceRecognitionConstructor() === undefined;
+    updateVoiceButtons();
   }
 
   function clearReview() {
@@ -305,9 +334,9 @@ export function createAssistantDashboard({
   }
 
   function updateAvailabilityActionButtons() {
-    availabilityProviderSend.disabled = availabilityBusy || pendingAvailabilityProviderReview === null ||
+    availabilityProviderSend.disabled = availabilityBusy || voiceInProgress() || pendingAvailabilityProviderReview === null ||
       !availabilityProviderConfirm.checked;
-    availabilitySaveButton.disabled = availabilityBusy || pendingAvailabilityWindow === null ||
+    availabilitySaveButton.disabled = availabilityBusy || voiceInProgress() || pendingAvailabilityWindow === null ||
       !availabilitySaveConfirm.checked;
     availabilityProviderCancel.disabled = availabilityBusy;
     availabilityCancelButton.disabled = availabilityBusy;
@@ -319,6 +348,7 @@ export function createAssistantDashboard({
     availabilityCommandInput.disabled = busy;
     availabilityProviderInput.disabled = busy;
     updateAvailabilityActionButtons();
+    updateVoiceButtons();
   }
 
   function clearAvailabilityDrafts() {
@@ -380,6 +410,10 @@ export function createAssistantDashboard({
 
   async function previewAvailability(event) {
     event.preventDefault();
+    if (voiceInProgress()) {
+      availabilityFormStatus.textContent = "Wait for dictation to finish, then review the command.";
+      return;
+    }
     if (!requireActiveSession()) return;
     clearAvailabilityDrafts();
     const body = {
@@ -411,7 +445,7 @@ export function createAssistantDashboard({
   }
 
   async function prepareReviewedAvailability() {
-    if (!requireActiveSession() || pendingAvailabilityProviderReview === null ||
+    if (voiceInProgress() || !requireActiveSession() || pendingAvailabilityProviderReview === null ||
         !availabilityProviderConfirm.checked) return;
     const currentCommand = availabilityCommandInput.value.trim();
     const currentProvider = availabilityProviderInput.value;
@@ -442,7 +476,7 @@ export function createAssistantDashboard({
   }
 
   async function saveAvailabilityWindow() {
-    if (!requireActiveSession() || pendingAvailabilityWindow === null || !availabilitySaveConfirm.checked) return;
+    if (voiceInProgress() || !requireActiveSession() || pendingAvailabilityWindow === null || !availabilitySaveConfirm.checked) return;
     setAvailabilityBusy(true);
     try {
       await requestJson("/api/owner/assistant/availability/confirm", {
@@ -461,9 +495,9 @@ export function createAssistantDashboard({
   }
 
   function updateLedgerEntryButtons() {
-    ledgerEntryProviderSend.disabled = ledgerEntryBusy || pendingLedgerProviderReview === null ||
+    ledgerEntryProviderSend.disabled = ledgerEntryBusy || voiceInProgress() || pendingLedgerProviderReview === null ||
       !ledgerEntryProviderConfirm.checked;
-    ledgerEntrySave.disabled = ledgerEntryBusy || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked;
+    ledgerEntrySave.disabled = ledgerEntryBusy || voiceInProgress() || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked;
     ledgerEntryProviderCancel.disabled = ledgerEntryBusy;
     ledgerEntryCancel.disabled = ledgerEntryBusy;
   }
@@ -474,6 +508,7 @@ export function createAssistantDashboard({
     ledgerEntryCommandInput.disabled = busy;
     ledgerEntryProviderInput.disabled = busy;
     updateLedgerEntryButtons();
+    updateVoiceButtons();
   }
 
   function clearLedgerEntryDrafts() {
@@ -546,6 +581,10 @@ export function createAssistantDashboard({
 
   async function previewLedgerEntry(event) {
     event.preventDefault();
+    if (voiceInProgress()) {
+      ledgerEntryFormStatus.textContent = "Wait for dictation to finish, then review the command.";
+      return;
+    }
     if (!requireActiveSession()) return;
     clearLedgerEntryDrafts();
     const body = { command: ledgerEntryCommandInput.value.trim(), provider: ledgerEntryProviderInput.value };
@@ -574,7 +613,7 @@ export function createAssistantDashboard({
   }
 
   async function prepareReviewedLedgerEntry() {
-    if (!requireActiveSession() || pendingLedgerProviderReview === null || !ledgerEntryProviderConfirm.checked) return;
+    if (voiceInProgress() || !requireActiveSession() || pendingLedgerProviderReview === null || !ledgerEntryProviderConfirm.checked) return;
     if (ledgerEntryCommandInput.value.trim() !== pendingLedgerProviderReview.command ||
         ledgerEntryProviderInput.value !== pendingLedgerProviderReview.provider) {
       clearLedgerEntryDrafts();
@@ -602,7 +641,7 @@ export function createAssistantDashboard({
   }
 
   async function saveLedgerEntryDraft() {
-    if (!requireActiveSession() || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked) return;
+    if (voiceInProgress() || !requireActiveSession() || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked) return;
     setLedgerEntryBusy(true);
     try {
       await requestJson("/api/owner/assistant/ledger-entry/confirm", {
@@ -658,6 +697,10 @@ export function createAssistantDashboard({
 
   async function preview(event) {
     event.preventDefault();
+    if (voiceInProgress()) {
+      voiceStatus.textContent = "Wait for dictation to finish, then review the question.";
+      return;
+    }
     if (!requireActiveSession()) return;
     stopVoiceInput();
     clearReview();
@@ -689,7 +732,7 @@ export function createAssistantDashboard({
   }
 
   async function confirmReviewedFacts() {
-    if (!requireActiveSession() || pendingReview === null || !reviewConfirm.checked) return;
+    if (voiceInProgress() || !requireActiveSession() || pendingReview === null || !reviewConfirm.checked) return;
     if (!sameRequest(pendingReview.body, currentBody())) {
       clearReview();
       status.textContent = "The question or selected period changed. Preview it again before sending.";
@@ -717,18 +760,26 @@ export function createAssistantDashboard({
       fromInput.value = localIsoDate(new Date(today.getFullYear(), today.getMonth(), 1));
       toInput.value = localIsoDate(today);
       const Recognition = onDeviceRecognitionConstructor();
-      voiceButton.disabled = Recognition === undefined;
+      updateVoiceButtons();
       if (Recognition === undefined) {
-        voiceStatus.textContent = "This browser does not support on-device dictation. You can type your question instead.";
+        for (const controls of voiceControls) {
+          controls.status.textContent = `This browser does not support on-device dictation. Type your ${controls.label} instead.`;
+        }
       }
-      voiceButton.addEventListener("click", () => { void startVoiceInput(); });
+      voiceButton.addEventListener("click", () => { void startVoiceInput(voiceControls[0]); });
+      availabilityVoiceButton.addEventListener("click", () => {
+        void startVoiceInput(voiceControls[1], () => clearAvailabilityDrafts());
+      });
+      ledgerEntryVoiceButton.addEventListener("click", () => {
+        void startVoiceInput(voiceControls[2], () => clearLedgerEntryDrafts());
+      });
       form.addEventListener("submit", (event) => { void preview(event); });
       for (const field of [questionInput, fromInput, toInput, providerInput]) {
         field.addEventListener("input", () => { clearReview(); clearResult(); });
         field.addEventListener("change", () => { clearReview(); clearResult(); });
       }
       reviewConfirm.addEventListener("change", () => {
-        confirmButton.disabled = !reviewConfirm.checked;
+        confirmButton.disabled = voiceInProgress() || assistantBusy || !reviewConfirm.checked;
       });
       confirmButton.addEventListener("click", () => { void confirmReviewedFacts(); });
       cancelButton.addEventListener("click", clearReview);
