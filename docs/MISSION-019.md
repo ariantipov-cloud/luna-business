@@ -1,6 +1,6 @@
 # Mission 019 — Read-only owner business assistant
 
-Status: implemented and locally verified with synthetic data; Railway development deployment is pending.
+Status: implemented, locally verified, CI-passed, and deployed to Railway `development`.
 
 ## Outcome
 
@@ -64,16 +64,29 @@ Local checks:
 - `pnpm.cmd test`: PASS (62 tests).
 - `pnpm.cmd check:browser`: PASS.
 - `git diff --check`: PASS.
+- Changed-file secret scan: 13 files scanned, no matches.
 
 The tests use synthetic services, ledger entries, and provider fetch stubs. They
 do not make a paid API request or process real customer data. CI and deployment
-results will be added after they finish.
+results:
+
+- GitHub Actions CI run 23: PASS for commit
+  `70c51670b44f801cc58f6c49a70e1cb08838eca2`.
+- Railway deployment `392fefe4-f557-42c8-a3d0-a6ec67638102`: SUCCESS from the
+  same commit on `codex/owner-ai-assistant`.
+- Direct HTTP checks for `/health`, `/owner`, `/owner-dashboard.js`, and
+  `/assistant-dashboard.js`: all returned 200; the main dashboard script loads
+  the assistant module and the module contains the assistant API route.
+- `AI_LIVE_REQUESTS_ENABLED` was set to `false` before deployment and was not
+  changed during the source switch. No paid API request was made. Railway's
+  connected read access withholds variable values.
 
 This first assistant stage is text-only and read-only. It supports only service
 catalog and manual ledger-summary questions. Voice commands, writes requiring
 confirmation, retention messages for opted-in clients, and consent-gated CRM
 assistance remain future missions. Real owner login through Telegram still
-requires a PostgreSQL service and `TELEGRAM_BOT_TOKEN` in Railway Development.
+requires a PostgreSQL service and `TELEGRAM_BOT_TOKEN` in Railway Development;
+neither variable is present on the service.
 
 ## Rollback
 
