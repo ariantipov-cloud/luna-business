@@ -164,6 +164,7 @@ function marketingProviderFailure(error: MarketingProviderError): { statusCode: 
     case "idempotency_key_required": return { statusCode: 400, errorCode: "ai_request_id_required" };
     case "usage_unavailable": return { statusCode: 503, errorCode: "ai_usage_accounting_unavailable" };
     case "provider_failed": return { statusCode: 502, errorCode: "ai_provider_failed" };
+    case "unsupported_numeric_claim": return { statusCode: 502, errorCode: "ai_campaign_numeric_claim_rejected" };
     case "consent_revoked": return { statusCode: 409, errorCode: "ai_consent_revoked" };
     case "consent_unavailable": return { statusCode: 503, errorCode: "ai_consent_unavailable" };
   }

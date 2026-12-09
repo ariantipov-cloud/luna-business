@@ -468,6 +468,63 @@ test("each live provider uses its own Responses endpoint with storage disabled",
   assert.deepEqual(userPayload.styleExamples, [longStyleExample.slice(0, 3_000)]);
 });
 
+test("marketing drafts keep only brief-sourced numbers and fixed three-idea numbering", async () => {
+  const offerBrief = {
+    ...brief,
+    services: [{
+      title: "Synthetic consultation",
+      description: "Synthetic fixture",
+      price: "$45.00",
+      discountPercent: 15,
+      discountedPrice: "$38.25"
+    }]
+  };
+  const usageBudgetGuard = syntheticAiUsageController();
+  const validGenerator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard,
+    fetcher: async () => new Response(JSON.stringify({ output_text:
+      "Offer: $45.00, now $38.25 (15% off).\n3 follow-up content ideas:\n1. First.\n2. Second.\n3. Third." }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })
+  });
+  assert.match(await validGenerator.generate("openai", offerBrief, [],
+    syntheticAiCallContext("marketing_campaign", "grounded-numbers-valid-001")), /\$38\.25 \(15% off\)/);
+
+  let providerCalls = 0;
+  const invalidGenerator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
+    fetcher: async () => {
+      providerCalls += 1;
+      return new Response(JSON.stringify({ output_text: "Save today: $999.00, 50% off, or choose 3 extra appointments." }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  await assert.rejects(invalidGenerator.generate("openai", offerBrief, [],
+    syntheticAiCallContext("marketing_campaign", "grounded-numbers-invalid-001")), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+  assert.equal(providerCalls, 1);
+
+  const styleLeakGenerator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
+    fetcher: async () => new Response(JSON.stringify({ output_text: "The service costs $999." }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })
+  });
+  await assert.rejects(styleLeakGenerator.generate("openai", brief, [{ draft: "Synthetic example price $999" }],
+    syntheticAiCallContext("marketing_campaign", "grounded-numbers-style-leak-001")), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+});
+
 test("xAI request rejection keeps its possible policy fee reserved as uncertain", async () => {
   const usageBudgetGuard = syntheticAiUsageController();
   let providerCalls = 0;
@@ -1195,7 +1252,7 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
   }
 });
 
-test("AI provider outage leaves owner CRM services available", async () => {
+test("AI provider outage and rejected numeric draft leave owner CRM services available", async () => {
   const repository = new MemoryTenantRepository();
   const publicSlug = `ws-${"e".repeat(32)}`;
   assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID, publicSlug), true);
@@ -1218,7 +1275,11 @@ test("AI provider outage leaves owner CRM services available", async () => {
     usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async () => {
       providerCalls += 1;
-      return new Response("synthetic provider unavailable", { status: 503 });
+      if (providerCalls === 1) return new Response("synthetic provider unavailable", { status: 503 });
+      return new Response(JSON.stringify({ output_text: "Synthetic limited offer: $999.00 — book today." }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
     }
   });
   const server = createAppServer({
@@ -1271,7 +1332,21 @@ test("AI provider outage leaves owner CRM services available", async () => {
     });
     assert.equal(failedAi.status, 502);
     assert.deepEqual(await failedAi.json(), { error: "ai_provider_failed" });
-    assert.equal(providerCalls, 1);
+
+    const rejectedDraft = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: {
+        cookie,
+        "content-type": "application/json",
+        "idempotency-key": "synthetic-unsupported-number-001"
+      },
+      body: JSON.stringify({ provider: "openai", ...request, approvedBriefHash })
+    });
+    assert.equal(rejectedDraft.status, 502);
+    const rejectedBody = await rejectedDraft.text();
+    assert.deepEqual(JSON.parse(rejectedBody), { error: "ai_campaign_numeric_claim_rejected" });
+    assert.doesNotMatch(rejectedBody, /999|limited offer|book today/i);
+    assert.equal(providerCalls, 2, "the rejected provider response must not trigger another call");
 
     const crmServices = await fetch(`${origin}/api/owner/services`, { headers: { cookie } });
     assert.equal(crmServices.status, 200);
@@ -1304,7 +1379,7 @@ test("AI provider outage leaves owner CRM services available", async () => {
     assert.deepEqual(requestList.requests.map(({ clientName, status }) => ({ clientName, status })), [
       { clientName: "Synthetic AI-outage client", status: "pending" }
     ]);
-    assert.equal(providerCalls, 1, "booking intake must not trigger another provider call");
+    assert.equal(providerCalls, 2, "booking intake must not trigger another provider call");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

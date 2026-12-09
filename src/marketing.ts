@@ -131,7 +131,8 @@ export interface MarketingProviderStatus {
 
 type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provider_failed" |
   "cost_guard_not_configured" | "budget_exceeded" | "duplicate_request" | "usage_unavailable" |
-  "input_too_large" | "idempotency_key_required" | "consent_revoked" | "consent_unavailable";
+  "input_too_large" | "idempotency_key_required" | "consent_revoked" | "consent_unavailable" |
+  "unsupported_numeric_claim";
 
 export interface MarketingAiCallContext {
   workspaceId: string;
@@ -527,6 +528,9 @@ export class MarketingCampaignGenerator {
     }, 1_200, context);
     const draft = responseText(payload);
     if (draft === undefined) throw new MarketingProviderError("provider_failed");
+    if (!campaignNumericClaimsGrounded(draft, brief)) {
+      throw new MarketingProviderError("unsupported_numeric_claim");
+    }
     return draft;
   }
 
@@ -827,6 +831,18 @@ function responseText(payload: unknown): string | undefined {
   }
   const result = chunks.join("\n").trim();
   return result.length > 0 ? result : undefined;
+}
+
+function campaignNumericClaimsGrounded(draft: string, brief: MarketingBrief): boolean {
+  const approvedNumbers = new Set(JSON.stringify(brief).match(/\d+(?:[.,]\d+)*/gu) ?? []);
+  const ideasHeading = /^[ \t]*(?:3[ \t]+)?follow-up content ideas[ \t]*:?[ \t]*$/imu.exec(draft);
+  const checkedDraft = ideasHeading === null
+    ? draft
+    : draft.slice(0, ideasHeading.index) +
+      ideasHeading[0].replace(/^3\s+/iu, "") +
+      draft.slice(ideasHeading.index + ideasHeading[0].length)
+        .replace(/(^|\s)[1-3][.)](?=\s)/gu, "$1");
+  return (checkedDraft.match(/\d+(?:[.,]\d+)*/gu) ?? []).every((number) => approvedNumbers.has(number));
 }
 
 function createMockDraft(brief: MarketingBrief): string {
