@@ -152,6 +152,16 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .marketing-status { margin: 12px 0 0; padding: 10px 11px; border-radius: 10px; color: var(--green-deep); background: var(--green-pale); font-size: .8rem; line-height: 1.45; }
 .marketing-ideas-panel { display: grid; gap: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
 .marketing-ideas-panel[hidden] { display: none; }
+.assistant-review { display: grid; gap: 10px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.assistant-review[hidden], .assistant-result[hidden] { display: none; }
+.assistant-review .subsection-title, .assistant-result .subsection-title { margin-top: 0; }
+.assistant-facts { display: grid; gap: 8px; }
+.assistant-fact { padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.assistant-fact h4, .assistant-fact p { margin: 0; }
+.assistant-fact h4 { overflow-wrap: anywhere; margin-bottom: 4px; font-size: .84rem; }
+.assistant-fact p { overflow-wrap: anywhere; color: var(--ink-soft); font-size: .8rem; line-height: 1.45; }
+.assistant-answer { overflow-wrap: anywhere; margin: 0; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: #fff; white-space: pre-wrap; font-size: .9rem; line-height: 1.6; }
+.assistant-facts-title { margin: 14px 0 8px; color: var(--green-deep); font-size: .83rem; }
 .marketing-idea-card { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .marketing-idea-card h4, .marketing-idea-card p { margin: 0; }
 .marketing-result { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

@@ -6,6 +6,7 @@ import {
   minorUnitsToDecimalText
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
+import { createAssistantDashboard } from "./assistant-dashboard.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -64,6 +65,7 @@ let currentMarketingVisualBrief = null;
 const selectedMarketingExampleIds = new Set();
 const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
+const ownerAssistant = createAssistantDashboard({ requestJson, requireActiveSession });
 
 class ApiError extends Error {
   constructor(status) {
@@ -1400,7 +1402,7 @@ async function deleteLedgerEntry(entry) {
 async function loadDashboard() {
   await Promise.all([
     loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
-    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false)
+    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus()
   ]);
 }
 
@@ -1495,6 +1497,7 @@ async function logout() {
     marketingResult.hidden = true;
     marketingSaveButton.disabled = true;
     marketingSaveButton.textContent = "Save to history";
+    ownerAssistant.reset();
     renderMarketingCampaigns();
     authenticated = false;
     sessionExpired = false;
@@ -1508,6 +1511,7 @@ async function logout() {
 async function initialize() {
   initializeLedgerDates();
   initializeOffsetSelects();
+  ownerAssistant.initialize();
   watchForm(serviceCreateForm);
   watchForm(availabilityForm);
   watchForm(ledgerEntryForm);

@@ -61,6 +61,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /No image or customer information is sent anywhere/);
     assert.match(htmlText, /id="marketing-campaign-list"/);
     assert.match(htmlText, /id="marketing-example-status"/);
+    assert.match(htmlText, /id="assistant-form"/);
+    assert.match(htmlText, /id="assistant-review"/);
+    assert.match(htmlText, /question itself is never sent to an AI provider/);
     assert.match(htmlText, /Only drafts marked Useful can be selected/);
     assert.match(htmlText, /the first 3,000 characters of each selected draft are sent/);
     assert.match(htmlText, /History and feedback stay in this workspace/);
@@ -91,6 +94,15 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /openMarketingVisuals/);
     assert.match(scriptText, /createMarketingCardModel/);
 
+    const assistantScript = await fetch(`${origin}/assistant-dashboard.js`);
+    assert.equal(assistantScript.status, 200);
+    assert.match(assistantScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(assistantScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const assistantScriptText = await assistantScript.text();
+    assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
+    assert.match(assistantScriptText, /approvedFactsHash/);
+    assert.match(assistantScriptText, /Your typed question and customer, chat, booking, and appointment records are not included/);
+
     const marketingVisualsScript = await fetch(`${origin}/marketing-visuals.js`);
     assert.equal(marketingVisualsScript.status, 200);
     assert.match(marketingVisualsScript.headers.get("content-type") ?? "", /^text\/javascript/);
@@ -111,6 +123,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(stylesheet.headers.get("content-type") ?? "", /^text\/css/);
     const stylesheetText = await stylesheet.text();
     assert.match(stylesheetText, /\.marketing-visual-panel\[hidden\]\s*\{\s*display:\s*none;/);
+    assert.match(stylesheetText, /\.assistant-review\[hidden\]/);
     assert.match(stylesheetText, /@media \(max-width: 760px\)/);
 
     const health = await fetch(`${origin}/health`);

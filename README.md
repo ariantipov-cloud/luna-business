@@ -83,6 +83,7 @@ See [Mission 016](docs/MISSION-016.md) for optional owner-selected calendar
 periods in campaigns with client-free availability facts.
 See [Mission 017](docs/MISSION-017.md) for locally rendered branded campaign image cards.
 See [Mission 018](docs/MISSION-018.md) for owner-reviewed campaign goal and audience ideas.
+See [Mission 019](docs/MISSION-019.md) for the read-only owner business assistant and its provider-data review.
 
 Run the project checks with:
 

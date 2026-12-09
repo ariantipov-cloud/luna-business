@@ -18,6 +18,13 @@ import {
 } from "./booking-requests.ts";
 import { parseServiceInput, parseServicePatch } from "./catalog.ts";
 import {
+  createMockOwnerAssistantAnswer,
+  createOwnerAssistantFacts,
+  createOwnerAssistantProviderInput,
+  hashOwnerAssistantProviderInput,
+  parseOwnerAssistantRequest
+} from "./assistant.ts";
+import {
   parseLedgerEntryInput,
   parseLedgerEntryListQuery,
   parseLedgerEntryPatch,
@@ -66,6 +73,7 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/owner", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
   ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/marketing-visuals.js", { file: new URL("../public/marketing-visuals.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ledger-dashboard.js", { file: new URL("../public/ledger-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }]
 ]);
@@ -277,6 +285,73 @@ export function createAppServer(options: AppOptions): Server {
           session === undefined ? { error: "unauthorized" } : { authenticated: true });
       } catch {
         sendJson(response, 503, { error: "session_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/query") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerAssistantRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "unsupported_owner_assistant_query" });
+          return;
+        }
+        const facts = input.intent === "services"
+          ? createOwnerAssistantFacts("services", await repository.listServices(access.session.workspaceId))
+          : createOwnerAssistantFacts(
+            "ledger_summary",
+            [],
+            input.period,
+            await repository.summarizeLedgerEntries(access.session.workspaceId, input.period!)
+          );
+        const providerInput = createOwnerAssistantProviderInput(input.language, facts);
+        const factsHash = hashOwnerAssistantProviderInput(input.provider, providerInput);
+
+        if (input.provider === "mock") {
+          sendJson(response, 200, {
+            provider: "mock",
+            answer: createMockOwnerAssistantAnswer(facts, input.language),
+            facts,
+            factsHash
+          });
+          return;
+        }
+        if (input.approvedFactsHash === undefined) {
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, factsHash });
+          return;
+        }
+        if (input.approvedFactsHash !== factsHash) {
+          sendJson(response, 409, { error: "owner_assistant_facts_changed" });
+          return;
+        }
+        const answer = await marketingGenerator.answerOwnerAssistant(input.provider, providerInput);
+        sendJson(response, 200, { provider: input.provider, answer, facts, factsHash });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "owner_assistant_unavailable" : "invalid_request"
+        });
       }
       return;
     }

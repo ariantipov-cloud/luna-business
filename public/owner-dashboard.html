@@ -149,6 +149,51 @@
             </section>
           </section>
 
+          <section class="panel assistant-panel" aria-labelledby="assistant-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">READ-ONLY BUSINESS HELP</p>
+                <h2 id="assistant-title">Business assistant</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✦</span>
+            </div>
+            <p class="field-hint">Ask about your active services or manual ledger totals. LUNA reads your question only to choose a supported workspace tool; the question itself is never sent to an AI provider. Customer, booking, appointment, and chat records are not loaded. Review service titles and descriptions for private details before approving a live request.</p>
+            <p id="assistant-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
+            <form id="assistant-form" class="form-stack">
+              <label>Question<textarea name="question" rows="3" maxlength="500" required placeholder="For example: What services do I offer? or Summarize my income and expenses"></textarea></label>
+              <div class="field-row">
+                <label>From<input name="fromDate" type="date" required></label>
+                <label>Through<input name="toDate" type="date" required></label>
+              </div>
+              <p class="field-hint">The date range is used only for questions about the ledger. Totals remain separated by currency and income or expense.</p>
+              <label>AI provider
+                <select name="provider" required>
+                  <option value="mock">Preview — no API call</option>
+                  <option value="openai" disabled>OpenAI</option>
+                  <option value="xai" disabled>Grok</option>
+                </select>
+              </label>
+              <button class="button button-primary" type="submit">Preview answer</button>
+            </form>
+            <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-title" hidden>
+              <h3 id="assistant-review-title" class="subsection-title">Review before sending</h3>
+              <p id="assistant-review-summary" class="field-hint"></p>
+              <div id="assistant-review-facts" class="assistant-facts"></div>
+              <label class="checkbox-label"><input id="assistant-review-confirm" type="checkbox"><span>I reviewed these facts and approve sending them to the selected AI provider.</span></label>
+              <div class="button-row">
+                <button id="assistant-confirm" class="button button-primary" type="button" disabled>Send reviewed facts</button>
+                <button id="assistant-cancel" class="button button-quiet" type="button">Cancel</button>
+              </div>
+            </section>
+            <section id="assistant-result" class="assistant-result" aria-labelledby="assistant-result-title" hidden>
+              <h3 id="assistant-result-title" class="subsection-title">Answer</h3>
+              <p id="assistant-answer" class="assistant-answer"></p>
+              <h4 class="assistant-facts-title">Workspace data used</h4>
+              <div id="assistant-result-facts" class="assistant-facts"></div>
+              <p class="field-hint">Review the figures against your records. LUNA has read-only access here; it cannot change or send anything.</p>
+            </section>
+          </section>
+
           <section class="panel requests-panel" aria-labelledby="requests-title">
             <div class="section-heading">
               <div>
