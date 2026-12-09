@@ -1,6 +1,6 @@
 # Mission 022 — Assistant-prepared manual ledger entry
 
-Status: implemented; local verification passed. Railway Development deployment pending.
+Status: implemented, locally verified, CI-passed, and deployed to Railway Development.
 
 ## Outcome
 
@@ -50,9 +50,21 @@ real financial or customer data. Local verification passed:
 - `git diff --check`: PASS (Git reported only existing working-copy line-ending
   notices; no whitespace errors).
 
+Remote verification:
+
+- GitHub Actions [CI run 29](https://github.com/ariantipov-cloud/luna-business/actions/runs/48207012986): PASS for commit `f1ae82f27c00c992d899db250f4437cfce449285`.
+- Railway Development deployment [`c12db820-415e-4b5b-8927-0ea680560403`](https://railway.com/project/cd328378-8757-4d2a-bff6-dc2768805055/service/3e7f60e3-a42d-45c8-94c7-b27ad879a770?id=c12db820-415e-4b5b-8927-0ea680560403&environmentId=b6694366-98d6-4be7-a2c7-2ddd3b1a0cb6): SUCCESS from `codex/owner-ai-assistant`, commit `f1ae82f`.
+- `/health`, `/owner`, `/owner-dashboard.js`, `/assistant-dashboard.js`,
+  `/ledger-dashboard.js`, and `/owner-dashboard.css` returned HTTP 200. The
+  served owner page contains the new ledger-entry form, and the assistant
+  script contains the confirmation route.
+
 Live OpenAI/xAI behavior, a real Railway PostgreSQL connection, and owner
 interaction in Telegram are not verified by automated tests. Live requests
-remain disabled by default.
+remain disabled (`AI_LIVE_REQUESTS_ENABLED=false`); the provider key names are
+configured in Development but their values remain hidden. No paid provider
+request was made. Persistent owner login and calendar/ledger writes still need
+`DATABASE_URL` and `TELEGRAM_BOT_TOKEN` in Development.
 
 ## Changed files
 
@@ -63,7 +75,7 @@ remain disabled by default.
 - `src/app.ts`: authenticated preview, selected-provider request, and separate
   tenant-scoped confirmation routes.
 - `public/assistant-dashboard.js`, `public/owner-dashboard.js`,
-  `public/owner-dashboard.html`, `public/owner-dashboard.css`: command review,
+  `public/owner-dashboard.html`: command review,
   exact entry preview, explicit confirmation, reset, and ledger refresh.
 - `test/assistant.test.ts`, `test/ledger.test.ts`, `test/dashboard.test.ts`:
   synthetic parser, amount conversion, provider, confirmation, privacy,
