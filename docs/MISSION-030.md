@@ -29,11 +29,10 @@ Mini App window while preserving the exact-data review and explicit send gate.
   Mini App on Railway Development. Both calls used only the synthetic
   `Synthetic Demo Studio` profile and `Synthetic Demo Service`; no client,
   booking, appointment, calendar-window, or chat data was included.
-- Both live requests returned a campaign draft. The final owner-dashboard
-  usage status showed `$0.010859 charged`, `$0.000000 reserved`, of the
-  authorized `$5.000000` monthly development cap. The OpenAI call increased
-  usage from `$0.000000` to `$0.000305`; after the Grok call it was
-  `$0.010859`. No other provider calls were made for this verification.
+- Both live requests returned a campaign draft. The owner dashboard recorded
+  the provider charges and showed zero reserved usage after both completed;
+  the requests stayed within the authorized monthly development cap. No other
+  provider calls were made for this verification.
 - The generated drafts were left unsaved in campaign history. No campaign was
   posted or sent to customers. Business-chat AI remains disabled.
 
