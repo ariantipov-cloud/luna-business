@@ -1,11 +1,13 @@
 # LUNA commercial architecture review
 
-**Snapshot:** branch `codex/owner-ai-assistant`, commit `8a5035b`, 2026-12-10.
-This is an evidence-based
-architecture audit, not a production certification. The AI spend gate and
-request-idempotency handling pass the repository's automated checks and are
-deployed to Railway `development`. The current deployment is online, GitHub
-CI run 81 passed, and `/health` returned HTTP 200. Eight bounded owner-only
+**Application snapshot:** branch `codex/owner-ai-assistant`, commit `b9976e9`,
+2026-12-10. This is an evidence-based architecture audit, not a production
+certification.
+The Mission 050 AI input-cost guard and request-idempotency handling pass the
+repository's automated checks and are deployed to Railway `development`.
+GitHub CI run 87 passed; Railway deployment
+`a122732b-3293-4356-80e3-b3cef1e0fdb0` is online, both API and Postgres are
+healthy, and `/health` and `/owner` returned HTTP 200. Eight bounded owner-only
 Development requests across the campaign, ideas, read-only assistant, generic message,
 availability, and ledger flows returned results using synthetic data; this
 does not reconcile provider invoices. The environment now has one PostgreSQL
@@ -29,7 +31,9 @@ Business account is mapped to the workspace yet. Development HTTP logs show
 nine webhook POSTs returning 200 during the setup window, but do not retain
 their update types. The first POST preceded the authenticated Mini App session
 by about four minutes; this is a possible explanation for the missing mapping,
-not a confirmed cause. No AI-provider DNS request is evidenced in those logs.
+not a confirmed cause. This is the last authenticated owner status refresh
+recorded in this audit; Mission 050 did not run another authenticated status
+check. No AI-provider DNS request is evidenced in those historical logs.
 `TELEGRAM_BOT_TOKEN` is present in protected Railway Development variables.
 Owner login through the Telegram Mini App has been verified.
 The owner-facing AI live switch is enabled in Railway Development. On
@@ -38,9 +42,10 @@ deployment succeeded. Pushing commit `ef146e4` automatically deployed the v3
 consent notice to Development; Railway reports migration
 `0013_business_chat_consent_v3` applied and the `/health` check passed. LUNA's
 owner dashboard had already confirmed that Telegram Business updates are
-connected. The owner configured only one owner-controlled test chat and
-granted the read-message permission; no client opt-in or chat-text provider
-call has been performed.
+connected. Telegram screenshots alone do not confirm that the workspace
+mapping, current consent, or provider dispatch succeeded. No Development
+evidence added in Mission 050 verifies a Business-chat provider request; that
+end-to-end check remains open.
 Owner-approved global and workspace monthly caps apply across OpenAI and xAI
 together. The corresponding `AI_GLOBAL_MONTHLY_BUDGET_USD` and
 `AI_WORKSPACE_MONTHLY_BUDGET_USD` settings are present in Railway Development
@@ -55,9 +60,12 @@ behavior. The open draft branch includes the tenant-scoped appointment-count
 summary and the owner-controlled Telegram webhook lifecycle. The current
 Development API deployment is online. The connected Business-chat route is
 enabled only for Telegram updates that satisfy its per-chat consent, provider,
-cost, and message-order checks. The deployed v3 notice states provider-specific
+cost, and message-order checks. Mission 050 rejects paid requests over 180,000
+estimated input tokens before reserving spend, leaving a margin below the
+documented long-context pricing tiers used by the configured standard-rate
+estimate. The deployed v3 notice states provider-specific
 retention; v2 consent records no longer authorize new provider requests. A
-live opt-in and synthetic message test remains outstanding.
+server-verified synthetic Business-chat message test remains outstanding.
 
 The product decisions for workspace-specific applications and Super Admin are
 defined once in [PRODUCT.md](PRODUCT.md). This document adds the broader
