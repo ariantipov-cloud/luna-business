@@ -31,7 +31,10 @@ booking endpoints remain independent of the AI provider.
 - Full suite: 123 passed, 0 failed.
 - Lint, browser syntax checks, repository secret scan, and `git diff --check`:
   passed.
-- GitHub CI and Railway Development verification: pending push.
+- GitHub Actions CI run #90: success.
+- Railway Development deployment `d5c85d2a-e309-4231-b597-f689a274377c` for
+  commit `22a634f`: success. The API and PostgreSQL are online with no active
+  failures or pending work; `/health` returned HTTP 200.
 - No paid AI request or Telegram message was made.
 
 ## Limits and rollback
