@@ -3,6 +3,11 @@ import test from "node:test";
 import { createAppServer } from "../src/app.ts";
 import {
   createOwnerAssistantFacts,
+  hashOwnerAvailabilityWindow,
+  parseMockOwnerAvailabilityWindow,
+  parseOwnerAvailabilityCommandRequest,
+  parseOwnerAvailabilityConfirmation,
+  parseOwnerAvailabilityWindowDraft,
   parseOwnerAssistantRequest
 } from "../src/assistant.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
@@ -16,6 +21,292 @@ import {
 
 const NOW_SECONDS = 1_800_000_000;
 const OTHER_WORKSPACE = "tenant_assistant_other";
+
+test("availability assistant accepts only bounded commands and strict explicit windows", () => {
+  assert.deepEqual(parseOwnerAvailabilityCommandRequest({
+    provider: "mock",
+    command: "2027-02-18 10:00 to 12:00 UTC+08:00"
+  }), {
+    provider: "mock",
+    command: "2027-02-18 10:00 to 12:00 UTC+08:00",
+    language: "en"
+  });
+  assert.ok(parseOwnerAvailabilityCommandRequest({
+    provider: "openai",
+    command: "Add availability tomorrow morning"
+  }), "a live model may report that details are missing, but the local mock will not guess");
+  assert.equal(parseMockOwnerAvailabilityWindow("Add availability tomorrow morning"), undefined);
+  for (const command of [
+    "2027-02-18 10:00 to 12:00 UTC+08:00 for client Alice",
+    "2027-02-18 10:00 to 12:00 UTC+08:00 alice@example.test",
+    "2027-02-18 10:00 to 12:00 UTC+08:00 +1 202 555 0123",
+    "2027-02-18 10:00 to 12:00 UTC+08:00 @alice_owner"
+  ]) assert.equal(parseOwnerAvailabilityCommandRequest({ provider: "openai", command }), undefined);
+
+  assert.deepEqual(parseMockOwnerAvailabilityWindow("2027-02-18 10:00 to 12:00 UTC+08:00"), {
+    startsAt: "2027-02-18T10:00:00+08:00",
+    endsAt: "2027-02-18T12:00:00+08:00"
+  });
+  for (const command of [
+    "2027-02-30 10:00 to 12:00 UTC+08:00",
+    "2027-02-18 12:00 to 10:00 UTC+08:00",
+    "2027-02-18 10:00 to 12:00"
+  ]) assert.equal(parseMockOwnerAvailabilityWindow(command), undefined);
+
+  assert.deepEqual(parseOwnerAvailabilityWindowDraft(JSON.stringify({
+    status: "ready",
+    startsAt: "2027-02-18T10:00:00+08:00",
+    endsAt: "2027-02-18T12:00:00+08:00"
+  })), {
+    status: "ready",
+    window: {
+      startsAt: "2027-02-18T10:00:00+08:00",
+      endsAt: "2027-02-18T12:00:00+08:00"
+    }
+  });
+  for (const output of [
+    "Here is the window: {\"status\":\"ready\"}",
+    JSON.stringify({ status: "ready", startsAt: "2027-02-18T10:00:00+08:00", endsAt: "2027-02-18T12:00:00+08:00", client: "Alice" }),
+    JSON.stringify({ status: "needs_details", startsAt: "2027-02-18T10:00:00+08:00" })
+  ]) assert.equal(parseOwnerAvailabilityWindowDraft(output), undefined);
+
+  const window = { startsAt: "2027-02-18T02:00:00+00:00", endsAt: "2027-02-18T04:00:00+00:00" };
+  const normalizedWindow = { startsAt: "2027-02-18T02:00:00.000Z", endsAt: "2027-02-18T04:00:00.000Z" };
+  const hash = hashOwnerAvailabilityWindow(SYNTHETIC_TENANT_ID, normalizedWindow);
+  assert.notEqual(hash, hashOwnerAvailabilityWindow(OTHER_WORKSPACE, normalizedWindow));
+  assert.equal(parseOwnerAvailabilityConfirmation({ window, approvedWindowHash: hash })?.approvedWindowHash, hash);
+  assert.equal(parseOwnerAvailabilityConfirmation({
+    window,
+    approvedWindowHash: hash,
+    workspaceId: OTHER_WORKSPACE
+  }), undefined);
+});
+
+test("assistant availability stays mock-first, provider-reviewed, and separately tenant-confirmed", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(OTHER_WORKSPACE), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner("700000002", OTHER_WORKSPACE), true);
+
+  const calls: Array<{ url: string; content: string; store?: boolean; max_output_tokens?: number }> = [];
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async (input, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        input: Array<{ content?: string }>;
+        store?: boolean;
+        max_output_tokens?: number;
+      };
+      calls.push({
+        url: String(input),
+        content: payload.input[1]?.content ?? "",
+        ...(payload.store === undefined ? {} : { store: payload.store }),
+        ...(payload.max_output_tokens === undefined ? {} : { max_output_tokens: payload.max_output_tokens })
+      });
+      return new Response(JSON.stringify({ output_text: JSON.stringify({
+        status: "ready",
+        startsAt: "2027-02-19T14:00:00+08:00",
+        endsAt: "2027-02-19T16:00:00+08:00"
+      }) }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const server = createAppServer({
+    webhookSecret: "synthetic-availability-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_availability_bot",
+    repository,
+    marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const ownerCookies = new Map<string, string>();
+    for (const ownerId of [700_000_001, 700_000_002]) {
+      const login = await fetch(`${origin}/api/mini-app/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS, ownerId) })
+      });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+      assert.ok(cookie);
+      ownerCookies.set(String(ownerId), cookie);
+    }
+    const ownerCookie = ownerCookies.get("700000001");
+    const otherCookie = ownerCookies.get("700000002");
+    assert.ok(ownerCookie && otherCookie);
+
+    const unauthorized = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: "2027-02-18 10:00 to 12:00 UTC+08:00" })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const invalidCommand = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command: "2027-02-18 10:00 to 12:00 UTC+08:00, client Alice" })
+    });
+    assert.equal(invalidCommand.status, 400);
+    assert.equal(calls.length, 0);
+
+    const ambiguousMockCommand = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: "Add availability tomorrow morning" })
+    });
+    assert.equal(ambiguousMockCommand.status, 400);
+    assert.equal(calls.length, 0);
+
+    const mockDraftResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: "2027-02-18 10:00 to 12:00 UTC+08:00" })
+    });
+    assert.equal(mockDraftResponse.status, 200);
+    const mockDraft = await mockDraftResponse.json() as {
+      provider: string;
+      draft: { startsAt: string; endsAt: string };
+      approvedWindowHash: string;
+    };
+    assert.equal(mockDraft.provider, "mock");
+    assert.deepEqual(mockDraft.draft, {
+      startsAt: "2027-02-18T10:00:00+08:00",
+      endsAt: "2027-02-18T12:00:00+08:00"
+    });
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 0,
+      "a local preview must not write the calendar");
+    assert.equal(calls.length, 0, "mock preview must not call a provider");
+
+    const wrongTenantConfirmation = await fetch(`${origin}/api/owner/assistant/availability/confirm`, {
+      method: "POST",
+      headers: { cookie: otherCookie, "content-type": "application/json" },
+      body: JSON.stringify({ window: mockDraft.draft, approvedWindowHash: mockDraft.approvedWindowHash })
+    });
+    assert.equal(wrongTenantConfirmation.status, 409);
+    assert.equal((await repository.listAvailabilityWindows(OTHER_WORKSPACE)).length, 0);
+
+    const tamperedConfirmation = await fetch(`${origin}/api/owner/assistant/availability/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        window: { ...mockDraft.draft, endsAt: "2027-02-18T13:00:00+08:00" },
+        approvedWindowHash: mockDraft.approvedWindowHash
+      })
+    });
+    assert.equal(tamperedConfirmation.status, 409);
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 0);
+
+    const savedMockWindow = await fetch(`${origin}/api/owner/assistant/availability/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ window: mockDraft.draft, approvedWindowHash: mockDraft.approvedWindowHash })
+    });
+    assert.equal(savedMockWindow.status, 201);
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 1);
+    assert.equal((await repository.listAvailabilityWindows(OTHER_WORKSPACE)).length, 0);
+
+    const command = "Add availability 2027-02-19 14:00 to 16:00 UTC+08:00";
+    const openAiPreviewResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command })
+    });
+    assert.equal(openAiPreviewResponse.status, 200);
+    const openAiPreview = await openAiPreviewResponse.json() as {
+      previewOnly: boolean;
+      providerInput: { command: string };
+      commandHash: string;
+    };
+    assert.equal(openAiPreview.previewOnly, true);
+    assert.equal(openAiPreview.providerInput.command, command);
+    assert.doesNotMatch(JSON.stringify(openAiPreview), /workspaceId|client|appointment|booking/i);
+    assert.equal(calls.length, 0, "provider review must not call the provider");
+
+    const wrongProvider = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: openAiPreview.commandHash })
+    });
+    assert.equal(wrongProvider.status, 409);
+    assert.equal(calls.length, 0);
+
+    const changedCommand = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "openai",
+        command: `${command} extra`,
+        approvedCommandHash: openAiPreview.commandHash
+      })
+    });
+    assert.equal(changedCommand.status, 409);
+    assert.equal(calls.length, 0);
+
+    const preparedResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: openAiPreview.commandHash })
+    });
+    assert.equal(preparedResponse.status, 200);
+    const prepared = await preparedResponse.json() as {
+      provider: string;
+      draft: { startsAt: string; endsAt: string };
+      approvedWindowHash: string;
+    };
+    assert.equal(prepared.provider, "openai");
+    assert.deepEqual(prepared.draft, {
+      startsAt: "2027-02-19T14:00:00+08:00",
+      endsAt: "2027-02-19T16:00:00+08:00"
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.url, "https://api.openai.com/v1/responses");
+    assert.equal(calls[0]?.store, false);
+    assert.equal(calls[0]?.max_output_tokens, 400);
+    assert.match(calls[0]?.content ?? "", /2027-02-19 14:00 to 16:00 UTC\+08:00/);
+    assert.doesNotMatch(calls[0]?.content ?? "", /workspaceId|client|appointment|booking/i);
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 1,
+      "a provider response must not write the calendar before owner confirmation");
+
+    const savedLiveWindow = await fetch(`${origin}/api/owner/assistant/availability/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ window: prepared.draft, approvedWindowHash: prepared.approvedWindowHash })
+    });
+    assert.equal(savedLiveWindow.status, 201);
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 2);
+    assert.equal((await repository.listAvailabilityWindows(OTHER_WORKSPACE)).length, 0);
+
+    const xaiPreviewResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command })
+    });
+    const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
+    const xaiPrepared = await fetch(`${origin}/api/owner/assistant/availability`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
+    });
+    assert.equal(xaiPrepared.status, 200);
+    assert.equal(calls.length, 2, "each selected provider request is sent only once");
+    assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
+    assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 2,
+      "even a second provider proposal does not write before confirmation");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
 
 test("owner assistant request parser allows only supported read-only questions and bounded ledger periods", () => {
   assert.equal(parseOwnerAssistantRequest({

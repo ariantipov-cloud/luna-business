@@ -18,10 +18,17 @@ import {
 } from "./booking-requests.ts";
 import { parseServiceInput, parseServicePatch } from "./catalog.ts";
 import {
+  createOwnerAvailabilityProviderInput,
   createMockOwnerAssistantAnswer,
   createOwnerAssistantFacts,
   createOwnerAssistantProviderInput,
+  hashOwnerAvailabilityProviderInput,
+  hashOwnerAvailabilityWindow,
   hashOwnerAssistantProviderInput,
+  parseMockOwnerAvailabilityWindow,
+  parseOwnerAvailabilityCommandRequest,
+  parseOwnerAvailabilityConfirmation,
+  parseOwnerAvailabilityWindowDraft,
   parseOwnerAssistantRequest
 } from "./assistant.ts";
 import {
@@ -351,6 +358,124 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, statusCode, {
           error: statusCode === 413 ? "payload_too_large"
             : statusCode === 503 ? "owner_assistant_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/availability") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerAvailabilityCommandRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_owner_availability_command" });
+          return;
+        }
+        if (input.provider === "mock") {
+          const draft = parseMockOwnerAvailabilityWindow(input.command);
+          const window = draft === undefined ? undefined : parseAvailabilityWindowInput(draft);
+          if (draft === undefined || window === undefined) {
+            sendJson(response, 400, { error: "mock_requires_explicit_availability_schedule" });
+            return;
+          }
+          sendJson(response, 200, {
+            provider: "mock",
+            draft,
+            approvedWindowHash: hashOwnerAvailabilityWindow(access.session.workspaceId, window)
+          });
+          return;
+        }
+
+        const providerInput = createOwnerAvailabilityProviderInput(input.language, input.command);
+        const commandHash = hashOwnerAvailabilityProviderInput(input.provider, providerInput);
+        if (input.approvedCommandHash === undefined) {
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash });
+          return;
+        }
+        if (input.approvedCommandHash !== commandHash) {
+          sendJson(response, 409, { error: "owner_availability_command_changed" });
+          return;
+        }
+
+        const result = parseOwnerAvailabilityWindowDraft(
+          await marketingGenerator.proposeOwnerAvailabilityWindow(input.provider, providerInput)
+        );
+        if (result === undefined) throw new MarketingProviderError("provider_failed");
+        if (result.status === "needs_details") {
+          sendJson(response, 200, { provider: input.provider, needsDetails: true });
+          return;
+        }
+        const window = parseAvailabilityWindowInput(result.window);
+        if (window === undefined) throw new MarketingProviderError("provider_failed");
+        sendJson(response, 200, {
+          provider: input.provider,
+          draft: result.window,
+          approvedWindowHash: hashOwnerAvailabilityWindow(access.session.workspaceId, window)
+        });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "owner_availability_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/availability/confirm") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerAvailabilityConfirmation(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_availability_confirmation" });
+          return;
+        }
+        if (input.approvedWindowHash !== hashOwnerAvailabilityWindow(access.session.workspaceId, input.window)) {
+          sendJson(response, 409, { error: "owner_availability_window_changed" });
+          return;
+        }
+        const window = await repository.transaction((transaction) =>
+          transaction.createAvailabilityWindow(access.session.workspaceId, input.window));
+        if (window === undefined) {
+          sendJson(response, 503, { error: "availability_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { window });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "availability_unavailable" : "invalid_request"
         });
       }
       return;

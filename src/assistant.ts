@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { parseAvailabilityWindowInput, type AvailabilityWindowInput } from "./appointments.ts";
 import type { ServiceRecord } from "./catalog.ts";
 import { isIsoBusinessDate, type LedgerPeriod, type LedgerSummaryRecord } from "./ledger.ts";
 import type { MarketingProvider } from "./marketing.ts";
@@ -47,6 +48,32 @@ const MAX_QUESTION_LENGTH = 500;
 const MAX_LEDGER_PERIOD_DAYS = 366;
 const MAX_INCLUDED_SERVICES = 20;
 const MAX_SERVICE_DESCRIPTION_LENGTH = 300;
+const OWNER_AVAILABILITY_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
+const OWNER_AVAILABILITY_CONFIRM_FIELDS = new Set(["window", "approvedWindowHash"]);
+const MAX_OWNER_AVAILABILITY_COMMAND_LENGTH = 500;
+
+export interface OwnerAvailabilityCommandRequest {
+  provider: MarketingProvider;
+  command: string;
+  language: OwnerAssistantLanguage;
+  approvedCommandHash?: string;
+}
+
+export interface OwnerAvailabilityProviderInput {
+  task: "prepare_one_time_availability_window";
+  language: OwnerAssistantLanguage;
+  command: string;
+}
+
+export interface OwnerAvailabilityWindowDraft {
+  startsAt: string;
+  endsAt: string;
+}
+
+export interface OwnerAvailabilityConfirmationRequest {
+  window: AvailabilityWindowInput;
+  approvedWindowHash: string;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -173,6 +200,103 @@ export function hashOwnerAssistantProviderInput(
   input: OwnerAssistantProviderInput
 ): string {
   return createHash("sha256").update(JSON.stringify({ provider, input })).digest("hex");
+}
+
+function containsClientOrContactData(command: string): boolean {
+  return /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(command) ||
+    /(?:\+|00)\s*\d{1,3}(?:[\s().-]*\d){7,14}\b/u.test(command) ||
+    /\b\d{10,15}\b/u.test(command) ||
+    /@[A-Z0-9_]{5,32}\b/iu.test(command) ||
+    /\b(?:client|customer|patient|клиент(?:а|у|ом|е|ов)?|заказчик(?:а|у)?|пациент(?:а|у)?)\b/iu.test(command);
+}
+
+export function parseOwnerAvailabilityCommandRequest(value: unknown): OwnerAvailabilityCommandRequest | undefined {
+  if (!isRecord(value) || !hasOnlyFields(value, OWNER_AVAILABILITY_COMMAND_FIELDS) ||
+      (value.provider !== "mock" && value.provider !== "openai" && value.provider !== "xai") ||
+      typeof value.command !== "string") return undefined;
+
+  const command = value.command.trim();
+  if (command.length === 0 || command.length > MAX_OWNER_AVAILABILITY_COMMAND_LENGTH ||
+      containsClientOrContactData(command)) return undefined;
+  if (value.provider === "mock") {
+    if (value.approvedCommandHash !== undefined) return undefined;
+  } else if (value.approvedCommandHash !== undefined &&
+      (typeof value.approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedCommandHash))) {
+    return undefined;
+  }
+
+  return {
+    provider: value.provider,
+    command,
+    language: /[\u0400-\u04FF]/u.test(command) ? "ru" : "en",
+    ...(typeof value.approvedCommandHash === "string" ? { approvedCommandHash: value.approvedCommandHash } : {})
+  };
+}
+
+export function createOwnerAvailabilityProviderInput(
+  language: OwnerAssistantLanguage,
+  command: string
+): OwnerAvailabilityProviderInput {
+  return { task: "prepare_one_time_availability_window", language, command };
+}
+
+export function hashOwnerAvailabilityProviderInput(
+  provider: Exclude<MarketingProvider, "mock">,
+  input: OwnerAvailabilityProviderInput
+): string {
+  return createHash("sha256").update(JSON.stringify({ provider, input })).digest("hex");
+}
+
+export function parseMockOwnerAvailabilityWindow(command: string): OwnerAvailabilityWindowDraft | undefined {
+  const match = /^\s*(?:(?:add\s+(?:a\s+)?availability(?:\s+window)?|добавь\s+(?:окно\s+)?доступности)\s*:?[\s]*)?(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+(?:to|до|[-–])\s+(\d{2}:\d{2})\s+UTC([+-]\d{2}:\d{2})\s*$/iu.exec(command);
+  if (match === null) return undefined;
+  const date = match[1];
+  const startTime = match[2];
+  const endTime = match[3];
+  const offset = match[4];
+  if (date === undefined || startTime === undefined || endTime === undefined || offset === undefined) return undefined;
+  const window = {
+    startsAt: `${date}T${startTime}:00${offset}`,
+    endsAt: `${date}T${endTime}:00${offset}`
+  };
+  return parseAvailabilityWindowInput(window) === undefined ? undefined : window;
+}
+
+export function parseOwnerAvailabilityWindowDraft(value: unknown):
+  { status: "ready"; window: OwnerAvailabilityWindowDraft } | { status: "needs_details" } | undefined {
+  if (typeof value !== "string" || value.length > 1_000) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || typeof parsed.status !== "string") return undefined;
+  if (parsed.status === "needs_details") {
+    return hasOnlyFields(parsed, new Set(["status"])) ? { status: "needs_details" } : undefined;
+  }
+  if (parsed.status !== "ready" || !hasOnlyFields(parsed, new Set(["status", "startsAt", "endsAt"])) ||
+      typeof parsed.startsAt !== "string" || typeof parsed.endsAt !== "string") return undefined;
+  const window = { startsAt: parsed.startsAt, endsAt: parsed.endsAt };
+  return parseAvailabilityWindowInput(window) === undefined ? undefined : { status: "ready", window };
+}
+
+export function parseOwnerAvailabilityConfirmation(value: unknown):
+  OwnerAvailabilityConfirmationRequest | undefined {
+  if (!isRecord(value) || !hasOnlyFields(value, OWNER_AVAILABILITY_CONFIRM_FIELDS) ||
+      typeof value.approvedWindowHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedWindowHash)) return undefined;
+  const window = parseAvailabilityWindowInput(value.window);
+  if (window === undefined) return undefined;
+  return { window, approvedWindowHash: value.approvedWindowHash };
+}
+
+export function hashOwnerAvailabilityWindow(workspaceId: string, window: AvailabilityWindowInput): string {
+  return createHash("sha256").update(JSON.stringify({
+    task: "create_one_time_availability_window",
+    workspaceId,
+    startsAt: window.startsAt,
+    endsAt: window.endsAt
+  })).digest("hex");
 }
 
 export function createMockOwnerAssistantAnswer(facts: OwnerAssistantFacts, language: OwnerAssistantLanguage): string {

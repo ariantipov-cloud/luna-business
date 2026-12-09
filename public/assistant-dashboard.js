@@ -60,7 +60,7 @@ function renderFacts(target, facts) {
   }
 }
 
-export function createAssistantDashboard({ requestJson, requireActiveSession }) {
+export function createAssistantDashboard({ requestJson, requireActiveSession, onAvailabilityCreated = async () => {} }) {
   const form = document.getElementById("assistant-form");
   if (!(form instanceof HTMLFormElement)) return { initialize() {}, loadStatus: async () => {}, reset() {} };
 
@@ -77,11 +77,31 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
   const voiceButton = document.getElementById("assistant-voice-button");
   const voiceLanguage = document.getElementById("assistant-voice-language");
   const voiceStatus = document.getElementById("assistant-voice-status");
+  const availabilityForm = document.getElementById("assistant-availability-form");
+  const availabilityProviderReview = document.getElementById("assistant-action-provider-review");
+  const availabilityProviderSummary = document.getElementById("assistant-action-provider-summary");
+  const availabilityProviderCommand = document.getElementById("assistant-action-provider-command");
+  const availabilityProviderConfirm = document.getElementById("assistant-action-provider-confirm");
+  const availabilityProviderSend = document.getElementById("assistant-action-provider-send");
+  const availabilityProviderCancel = document.getElementById("assistant-action-provider-cancel");
+  const availabilityFormStatus = document.getElementById("assistant-action-form-status");
+  const availabilityResult = document.getElementById("assistant-action-result");
+  const availabilityStatus = document.getElementById("assistant-action-status");
+  const availabilityStart = document.getElementById("assistant-action-start");
+  const availabilityEnd = document.getElementById("assistant-action-end");
+  const availabilitySaveConfirm = document.getElementById("assistant-action-save-confirm");
+  const availabilitySaveButton = document.getElementById("assistant-action-save");
+  const availabilityCancelButton = document.getElementById("assistant-action-cancel");
   const questionInput = form.elements.namedItem("question");
   const fromInput = form.elements.namedItem("fromDate");
   const toInput = form.elements.namedItem("toDate");
   const providerInput = form.elements.namedItem("provider");
+  const availabilityCommandInput = availabilityForm.elements.namedItem("command");
+  const availabilityProviderInput = availabilityForm.elements.namedItem("provider");
   let pendingReview = null;
+  let pendingAvailabilityProviderReview = null;
+  let pendingAvailabilityWindow = null;
+  let availabilityBusy = false;
   let activeRecognition = null;
   let voiceStarting = false;
   let voiceError = false;
@@ -254,6 +274,162 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
     result.hidden = true;
   }
 
+  function updateAvailabilityActionButtons() {
+    availabilityProviderSend.disabled = availabilityBusy || pendingAvailabilityProviderReview === null ||
+      !availabilityProviderConfirm.checked;
+    availabilitySaveButton.disabled = availabilityBusy || pendingAvailabilityWindow === null ||
+      !availabilitySaveConfirm.checked;
+    availabilityProviderCancel.disabled = availabilityBusy;
+    availabilityCancelButton.disabled = availabilityBusy;
+  }
+
+  function setAvailabilityBusy(busy) {
+    availabilityBusy = busy;
+    for (const button of availabilityForm.querySelectorAll("button")) button.disabled = busy;
+    availabilityCommandInput.disabled = busy;
+    availabilityProviderInput.disabled = busy;
+    updateAvailabilityActionButtons();
+  }
+
+  function clearAvailabilityDrafts() {
+    pendingAvailabilityProviderReview = null;
+    availabilityProviderReview.hidden = true;
+    availabilityProviderSummary.textContent = "";
+    availabilityProviderCommand.textContent = "";
+    availabilityProviderConfirm.checked = false;
+    pendingAvailabilityWindow = null;
+    availabilityResult.hidden = true;
+    availabilityStatus.textContent = "";
+    availabilityStart.textContent = "";
+    availabilityEnd.textContent = "";
+    availabilitySaveConfirm.checked = false;
+    updateAvailabilityActionButtons();
+  }
+
+  function showAvailabilityFailure(error) {
+    if (error?.status === 400) {
+      availabilityFormStatus.textContent = "Use an explicit, valid date, start time, end time, and UTC offset. Client or contact details are not accepted.";
+    } else if (error?.status === 409) {
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = "The reviewed command changed or live AI is disabled. Review the command again; no calendar change was made.";
+    } else if (error?.status === 503) {
+      availabilityFormStatus.textContent = "The availability service or selected provider is unavailable. No calendar change was made.";
+    } else if (error?.status === 502) {
+      availabilityFormStatus.textContent = "The selected AI provider could not complete this request. No calendar change was made.";
+    } else {
+      availabilityFormStatus.textContent = "The availability request failed. Check the command and try again; no calendar change was made.";
+    }
+  }
+
+  function displayAvailabilityWindow(data) {
+    if (data?.needsDetails === true) {
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = "The command does not specify one complete window. Add the date, start time, end time, and UTC offset, then review again.";
+      return;
+    }
+    const draft = data?.draft;
+    if (typeof draft?.startsAt !== "string" || typeof draft?.endsAt !== "string" ||
+        typeof data.approvedWindowHash !== "string" || !/^[a-f0-9]{64}$/.test(data.approvedWindowHash)) {
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = "The proposed window could not be verified. No calendar change was made.";
+      return;
+    }
+    pendingAvailabilityWindow = { window: draft, approvedWindowHash: data.approvedWindowHash };
+    availabilityStart.textContent = draft.startsAt.replace("T", " ");
+    availabilityEnd.textContent = draft.endsAt.replace("T", " ");
+    availabilitySaveConfirm.checked = false;
+    availabilityResult.hidden = false;
+    availabilityStatus.textContent = data.provider === "mock"
+      ? "Parsed locally from the explicit command; no AI provider was called."
+      : `Prepared by ${PROVIDER_NAMES[data.provider]}; LUNA has not saved this window.`;
+    availabilityFormStatus.textContent = data.provider === "mock"
+      ? "Local preview ready. No provider request was made. Review the exact window before adding it."
+      : `Window prepared by ${PROVIDER_NAMES[data.provider]}. Review the exact values before saving; only the approved window will be added.`;
+    updateAvailabilityActionButtons();
+  }
+
+  async function previewAvailability(event) {
+    event.preventDefault();
+    if (!requireActiveSession()) return;
+    clearAvailabilityDrafts();
+    const body = {
+      command: availabilityCommandInput.value.trim(),
+      provider: availabilityProviderInput.value
+    };
+    availabilityFormStatus.textContent = "";
+    setAvailabilityBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/availability", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+      if (data.previewOnly === true && data.providerInput?.command === body.command &&
+          typeof data.commandHash === "string" && /^[a-f0-9]{64}$/.test(data.commandHash)) {
+        pendingAvailabilityProviderReview = { ...body, commandHash: data.commandHash };
+        availabilityProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet.`;
+        availabilityProviderCommand.textContent = data.providerInput.command;
+        availabilityProviderReview.hidden = false;
+        availabilityFormStatus.textContent = "Review the exact command. The provider is not called until you approve it.";
+      } else {
+        displayAvailabilityWindow(data);
+      }
+    } catch (error) {
+      showAvailabilityFailure(error);
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  }
+
+  async function prepareReviewedAvailability() {
+    if (!requireActiveSession() || pendingAvailabilityProviderReview === null ||
+        !availabilityProviderConfirm.checked) return;
+    const currentCommand = availabilityCommandInput.value.trim();
+    const currentProvider = availabilityProviderInput.value;
+    if (currentCommand !== pendingAvailabilityProviderReview.command ||
+        currentProvider !== pendingAvailabilityProviderReview.provider) {
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = "The command or provider changed. Review it again before sending.";
+      return;
+    }
+    setAvailabilityBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/availability", {
+        method: "POST",
+        body: JSON.stringify({
+          command: pendingAvailabilityProviderReview.command,
+          provider: pendingAvailabilityProviderReview.provider,
+          approvedCommandHash: pendingAvailabilityProviderReview.commandHash
+        })
+      });
+      pendingAvailabilityProviderReview = null;
+      availabilityProviderReview.hidden = true;
+      displayAvailabilityWindow(data);
+    } catch (error) {
+      showAvailabilityFailure(error);
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  }
+
+  async function saveAvailabilityWindow() {
+    if (!requireActiveSession() || pendingAvailabilityWindow === null || !availabilitySaveConfirm.checked) return;
+    setAvailabilityBusy(true);
+    try {
+      await requestJson("/api/owner/assistant/availability/confirm", {
+        method: "POST",
+        body: JSON.stringify(pendingAvailabilityWindow)
+      });
+      clearAvailabilityDrafts();
+      availabilityForm.reset();
+      availabilityFormStatus.textContent = "Availability window added to this workspace calendar.";
+      await onAvailabilityCreated();
+    } catch (error) {
+      showAvailabilityFailure(error);
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  }
+
   function displayAnswer(data) {
     clearReview();
     answer.textContent = data.answer;
@@ -366,6 +542,31 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
       });
       confirmButton.addEventListener("click", () => { void confirmReviewedFacts(); });
       cancelButton.addEventListener("click", clearReview);
+      availabilityForm.addEventListener("submit", (event) => { void previewAvailability(event); });
+      for (const field of [availabilityCommandInput, availabilityProviderInput]) {
+        field.addEventListener("input", () => {
+          const hadDraft = pendingAvailabilityProviderReview !== null || pendingAvailabilityWindow !== null;
+          clearAvailabilityDrafts();
+          if (hadDraft) availabilityFormStatus.textContent = "The command or provider changed. Review again; nothing was sent or saved.";
+        });
+        field.addEventListener("change", () => {
+          const hadDraft = pendingAvailabilityProviderReview !== null || pendingAvailabilityWindow !== null;
+          clearAvailabilityDrafts();
+          if (hadDraft) availabilityFormStatus.textContent = "The command or provider changed. Review again; nothing was sent or saved.";
+        });
+      }
+      availabilityProviderConfirm.addEventListener("change", updateAvailabilityActionButtons);
+      availabilitySaveConfirm.addEventListener("change", updateAvailabilityActionButtons);
+      availabilityProviderSend.addEventListener("click", () => { void prepareReviewedAvailability(); });
+      availabilityProviderCancel.addEventListener("click", () => {
+        clearAvailabilityDrafts();
+        availabilityFormStatus.textContent = "Provider review cancelled. Nothing was sent.";
+      });
+      availabilitySaveButton.addEventListener("click", () => { void saveAvailabilityWindow(); });
+      availabilityCancelButton.addEventListener("click", () => {
+        clearAvailabilityDrafts();
+        availabilityFormStatus.textContent = "Calendar change cancelled. Nothing was saved.";
+      });
     },
     async loadStatus() {
       try {
@@ -375,6 +576,9 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
           const ready = data.liveRequestsEnabled === true && data.providers?.[provider]?.configured === true;
           option.disabled = !ready;
           if (!ready && providerInput.value === provider) providerInput.value = "mock";
+          const availabilityOption = availabilityProviderInput.querySelector(`option[value="${provider}"]`);
+          availabilityOption.disabled = !ready;
+          if (!ready && availabilityProviderInput.value === provider) availabilityProviderInput.value = "mock";
         }
         if (!data.liveRequestsEnabled) {
           status.textContent = "Live AI requests are disabled. You can use the local preview without spending provider credits.";
@@ -393,6 +597,9 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
       toInput.value = localIsoDate(today);
       clearReview();
       clearResult();
+      availabilityForm.reset();
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = "";
       status.textContent = "Checking AI setup…";
     }
   };

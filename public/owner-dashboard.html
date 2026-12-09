@@ -202,6 +202,46 @@
               <div id="assistant-result-facts" class="assistant-facts"></div>
               <p class="field-hint">Review the figures against your records. LUNA has read-only access here; it cannot change or send anything.</p>
             </section>
+            <section class="assistant-action" aria-labelledby="assistant-action-title">
+              <h3 id="assistant-action-title" class="subsection-title">Prepare an availability window</h3>
+              <p class="field-hint">LUNA can prepare one calendar window from your command. It does not load client or appointment records. Do not include client names, contact details, or chat text. Review the exact command before sending it to OpenAI or Grok; the window is added only after a separate confirmation.</p>
+              <form id="assistant-availability-form" class="form-stack">
+                <label>Schedule command<textarea name="command" rows="2" maxlength="500" required placeholder="2026-12-15 10:00 to 12:00 UTC+08:00"></textarea></label>
+                <p class="field-hint">Use an explicit date, start time, end time, and UTC offset. In mock mode, use the example format above. No provider call is made.</p>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Preview — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review schedule command</button>
+              </form>
+              <p id="assistant-action-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-action-provider-review" class="assistant-review" aria-labelledby="assistant-action-provider-review-title" hidden>
+                <h4 id="assistant-action-provider-review-title" class="subsection-title">Review before sending</h4>
+                <p id="assistant-action-provider-summary" class="field-hint"></p>
+                <pre id="assistant-action-provider-command" class="assistant-action-command"></pre>
+                <label class="checkbox-label"><input id="assistant-action-provider-confirm" type="checkbox"><span>I reviewed this exact owner command. It contains no client names, contact details, or messages, and I approve sending it to the selected AI provider.</span></label>
+                <div class="button-row">
+                  <button id="assistant-action-provider-send" class="button button-primary" type="button" disabled>Prepare window</button>
+                  <button id="assistant-action-provider-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-action-result" class="assistant-result" aria-labelledby="assistant-action-result-title" hidden>
+                <h4 id="assistant-action-result-title" class="subsection-title">Confirm calendar change</h4>
+                <p id="assistant-action-status" class="field-hint" role="status" aria-live="polite"></p>
+                <div class="assistant-fact">
+                  <h4>One-time window</h4>
+                  <p id="assistant-action-start"></p>
+                  <p id="assistant-action-end"></p>
+                </div>
+                <label class="checkbox-label"><input id="assistant-action-save-confirm" type="checkbox"><span>I checked these exact dates, times, and UTC offset and approve adding this window to my calendar.</span></label>
+                <div class="button-row">
+                  <button id="assistant-action-save" class="button button-primary" type="button" disabled>Add availability window</button>
+                  <button id="assistant-action-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
           </section>
 
           <section class="panel requests-panel" aria-labelledby="requests-title">

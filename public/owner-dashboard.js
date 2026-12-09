@@ -19,6 +19,7 @@ const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
+const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
 const ledgerPeriodForm = document.getElementById("ledger-period-form");
 const ledgerEntryForm = document.getElementById("ledger-entry-form");
 const ledgerSummaryList = document.getElementById("ledger-summary-list");
@@ -65,7 +66,14 @@ let currentMarketingVisualBrief = null;
 const selectedMarketingExampleIds = new Set();
 const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
-const ownerAssistant = createAssistantDashboard({ requestJson, requireActiveSession });
+const ownerAssistant = createAssistantDashboard({
+  requestJson,
+  requireActiveSession,
+  onAvailabilityCreated: async () => {
+    clearDirty(assistantAvailabilityForm);
+    await loadAvailability();
+  }
+});
 
 class ApiError extends Error {
   constructor(status) {
@@ -1475,6 +1483,7 @@ async function logout() {
     await api("/api/mini-app/logout", { method: "POST" });
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
+    clearDirty(assistantAvailabilityForm);
     clearDirty(ledgerEntryForm);
     clearDirty(marketingProfileForm);
     clearDirty(marketingForm);
@@ -1514,6 +1523,7 @@ async function initialize() {
   ownerAssistant.initialize();
   watchForm(serviceCreateForm);
   watchForm(availabilityForm);
+  watchForm(assistantAvailabilityForm);
   watchForm(ledgerEntryForm);
   watchForm(marketingForm);
   watchForm(marketingProfileForm);

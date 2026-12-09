@@ -156,6 +156,9 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .assistant-review[hidden], .assistant-result[hidden] { display: none; }
 .assistant-review .subsection-title, .assistant-result .subsection-title { margin-top: 0; }
 .assistant-facts { display: grid; gap: 8px; }
+.assistant-action { display: grid; gap: 10px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.assistant-action > .subsection-title { margin: 0; }
+.assistant-action-command { margin: 0; padding: 10px; overflow-wrap: anywhere; white-space: pre-wrap; border-radius: 8px; background: #f5f2eb; color: var(--ink); font: inherit; }
 .assistant-fact { padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .assistant-fact h4, .assistant-fact p { margin: 0; }
 .assistant-fact h4 { overflow-wrap: anywhere; margin-bottom: 4px; font-size: .84rem; }
