@@ -107,6 +107,7 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
       enabled: false,
       costGuardConfigured: true,
       telegramWebhookSecretConfigured: false,
+      businessConnectionMapped: false,
       providers: {
         openai: { configured: true, costGuardConfigured: true, enabled: false },
         xai: { configured: true, costGuardConfigured: true, enabled: false }
@@ -204,6 +205,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       enabled: true,
       costGuardConfigured: true,
       telegramWebhookSecretConfigured: true,
+      businessConnectionMapped: false,
       providers: {
         openai: { configured: true, costGuardConfigured: true, enabled: true },
         xai: { configured: true, costGuardConfigured: true, enabled: true }
@@ -227,6 +229,8 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       method: "POST", headers, body: JSON.stringify(update)
     });
     assert.equal((await deliver(syntheticConnectionUpdate)).status, 200);
+    const linkedStatus = await fetch(`${origin}/api/owner/business-chat-ai/status`, { headers: owner });
+    assert.equal((await linkedStatus.json() as { businessConnectionMapped: boolean }).businessConnectionMapped, true);
 
     const legacyChatHash = hashBusinessChatId(
       SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, 900_000_001, SYNTHETIC_WEBHOOK_SECRET

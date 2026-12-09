@@ -32,6 +32,7 @@ const appointmentList = document.getElementById("appointment-list");
 const followUpContactList = document.getElementById("follow-up-contact-list");
 const businessChatAiStatusLabel = document.getElementById("business-chat-ai-status");
 const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
+const telegramBusinessMappingStatusLabel = document.getElementById("telegram-business-mapping-status");
 const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
 const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
 const telegramWebhookDisconnectButton = document.getElementById("telegram-webhook-disconnect");
@@ -1430,6 +1431,9 @@ function selectedBusinessChatAiProviderReady() {
 
 function renderBusinessChatAiStatus() {
   const providers = businessChatAiStatus?.providers ?? {};
+  telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
+    ? "Telegram Business account is registered with this LUNA workspace."
+    : "LUNA has not received the Telegram Business account link yet, so chat messages cannot be matched to this workspace.";
   const enabledNames = [
     providers.openai?.enabled ? "OpenAI" : "",
     providers.xai?.enabled ? "xAI (Grok)" : ""

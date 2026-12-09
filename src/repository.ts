@@ -111,6 +111,7 @@ export interface BusinessConnectionMappingRepository {
   disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
   tenantForEnabledConnection(connectionId: string): Promise<string | undefined>;
   ownerForEnabledConnection(connectionId: string): Promise<string | undefined>;
+  hasEnabledConnectionForWorkspace(workspaceId: string): Promise<boolean>;
 }
 
 export interface BusinessChatAiRepository {

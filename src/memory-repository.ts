@@ -902,6 +902,12 @@ export class MemoryTenantRepository implements TenantRepository {
     return current?.enabled === true ? current.telegramUserId : undefined;
   }
 
+  async hasEnabledConnectionForWorkspace(workspaceId: string): Promise<boolean> {
+    return [...this.state.connectionById.values()].some((connection) =>
+      connection.enabled && connection.workspaceId === workspaceId
+    );
+  }
+
   async claimProcessedUpdate(
     updateId: number,
     eventType: TelegramEventType,

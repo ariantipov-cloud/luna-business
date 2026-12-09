@@ -1067,7 +1067,13 @@ export function createAppServer(options: AppOptions): Server {
           { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
         return;
       }
-      sendJson(response, 200, businessChatAiStatus());
+      const repository = options.repository;
+      sendJson(response, 200, {
+        ...businessChatAiStatus(),
+        businessConnectionMapped: repository === undefined
+          ? false
+          : await repository.hasEnabledConnectionForWorkspace(access.session.workspaceId)
+      });
       return;
     }
 

@@ -1297,6 +1297,14 @@ export class PostgresTenantRepository implements TenantRepository {
     return firstValue(result, "telegram_user_id") as string | undefined;
   }
 
+  async hasEnabledConnectionForWorkspace(workspaceId: string): Promise<boolean> {
+    const result = await this.queryable.query<{ enabled: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM business_connections WHERE workspace_id = $1 AND is_enabled = TRUE) AS enabled",
+      [workspaceId]
+    );
+    return firstValue(result, "enabled") === true;
+  }
+
   async claimBusinessChatAiConsentCommand(
     workspaceId: string,
     connectionId: string,

@@ -59,6 +59,8 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     assert.equal(await repository.bindOwner("700000002", "tenant_demo_002"), true);
 
     assert.equal((await processTelegramUpdate(syntheticConnectionUpdate, repository)).status, "accepted");
+    assert.equal(await repository.hasEnabledConnectionForWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.hasEnabledConnectionForWorkspace("tenant_demo_002"), false);
     const crossTenantAttempt = structuredClone(syntheticConnectionUpdate);
     crossTenantAttempt.update_id = 100_040;
     crossTenantAttempt.business_connection.user.id = 700_000_002;
