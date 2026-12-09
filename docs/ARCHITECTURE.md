@@ -1,12 +1,12 @@
 # LUNA commercial architecture review
 
-**Application snapshot:** branch `codex/owner-ai-assistant`, commit `b9976e9`,
+**Application snapshot:** branch `codex/owner-ai-assistant`, commit `42959d3`,
 2026-12-10. This is an evidence-based architecture audit, not a production
 certification.
 The Mission 050 AI input-cost guard and request-idempotency handling pass the
 repository's automated checks and are deployed to Railway `development`.
-GitHub CI run 87 passed; Railway deployment
-`a122732b-3293-4356-80e3-b3cef1e0fdb0` is online, both API and Postgres are
+GitHub CI run 88 passed; Railway deployment
+`83d9fd61-de22-4a5e-bbea-e3f946c03e58` is online, both API and Postgres are
 healthy, and `/health` and `/owner` returned HTTP 200. Eight bounded owner-only
 Development requests across the campaign, ideas, read-only assistant, generic message,
 availability, and ledger flows returned results using synthetic data; this
@@ -24,28 +24,34 @@ non-success Telegram responses from HTTP status before reading their bodies;
 Mission 048 labels LUNA's provider-cost estimate without implying that it is
 an invoice. Mission 049 changes the setup checklist to open the authenticated
 LUNA workspace before connecting Telegram Business, then reconnect only the
-selected synthetic chat if its workspace mapping is still missing. An
-authenticated owner status refresh after `4b2d015` returned
-HTTP 200 and confirmed Telegram Business updates are connected to LUNA, but no
-Business account is mapped to the workspace yet. Development HTTP logs show
+selected synthetic chat if its workspace mapping is still missing. The latest
+authenticated owner dashboard refresh, at `2026-12-09T20:00:58Z`, returned
+HTTP 200 and confirmed that Telegram Business updates are connected to LUNA,
+but the selected Business account is not mapped to the workspace. A previous
+status request returned HTTP 502 at `18:01Z`; later requests returned HTTP 200.
+Development HTTP logs show
 nine webhook POSTs returning 200 during the setup window, but do not retain
 their update types. The first POST preceded the authenticated Mini App session
 by about four minutes; this is a possible explanation for the missing mapping,
-not a confirmed cause. This is the last authenticated owner status refresh
-recorded in this audit; Mission 050 did not run another authenticated status
-check. No AI-provider DNS request is evidenced in those historical logs.
+not a confirmed cause. The dashboard directs the owner to disconnect and
+reconnect only the selected synthetic test chat from the same Telegram account
+used to open LUNA, keeping only the selected-chat and read-message permissions,
+then refresh status. Until the server confirms the workspace mapping, chat
+messages cannot be matched to LUNA. No AI-provider request was made by the
+read-only status check.
 `TELEGRAM_BOT_TOKEN` is present in protected Railway Development variables.
 Owner login through the Telegram Mini App has been verified.
 The owner-facing AI live switch is enabled in Railway Development. On
 2026-12-09 the separate Business-chat AI gate was enabled and its API
 deployment succeeded. Pushing commit `ef146e4` automatically deployed the v3
 consent notice to Development; Railway reports migration
-`0013_business_chat_consent_v3` applied and the `/health` check passed. LUNA's
-owner dashboard had already confirmed that Telegram Business updates are
-connected. Telegram screenshots alone do not confirm that the workspace
-mapping, current consent, or provider dispatch succeeded. No Development
-evidence added in Mission 050 verifies a Business-chat provider request; that
-end-to-end check remains open.
+`0013_business_chat_consent_v3` applied and the `/health` check passed. The
+current owner dashboard confirms Telegram Business update delivery, but still
+reports the account-to-workspace link missing and no owner-reviewed AI
+suggestions. No Business-chat provider dispatch is evidenced; that end-to-end
+check remains open. The dashboard shows nonzero LUNA-estimated provider usage
+with no current reservation; amounts are omitted here, and provider invoices
+have not been reconciled.
 Owner-approved global and workspace monthly caps apply across OpenAI and xAI
 together. The corresponding `AI_GLOBAL_MONTHLY_BUDGET_USD` and
 `AI_WORKSPACE_MONTHLY_BUDGET_USD` settings are present in Railway Development
