@@ -1427,7 +1427,9 @@ function renderBusinessChatAiStatus() {
     providers.openai?.configured ? "OpenAI" : "",
     providers.xai?.configured ? "xAI (Grok)" : ""
   ].filter(Boolean);
-  businessChatAiStatusLabel.textContent = businessChatAiStatus?.costGuardConfigured !== true
+  businessChatAiStatusLabel.textContent = businessChatAiStatus?.telegramWebhookSecretConfigured !== true
+    ? "Telegram webhook security is not configured, so chat consent cannot be received. No client messages will be sent to an AI provider."
+    : businessChatAiStatus?.costGuardConfigured !== true
     ? "AI chat analysis is blocked until monthly spend limits and prices for both selected models are configured. No client messages will be sent to an AI provider."
     : enabledNames.length > 0
     ? `AI chat analysis is enabled for: ${enabledNames.join(", ")}. A client opt-in is still required for each chat.`

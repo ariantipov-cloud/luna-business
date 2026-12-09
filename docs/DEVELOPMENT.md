@@ -56,6 +56,7 @@ For one-request owner selection of useful drafts as provider style examples, see
 For the accessible exact-data review dialog before live marketing requests, see [Mission 030](MISSION-030.md).
 For bounded live Development verification across owner-facing AI workflows and the business-chat consent boundary, see [Mission 031](MISSION-031.md).
 For a read-only owner assistant summary of appointment counts by saved local date and status, see [Mission 032](MISSION-032.md).
+For safe owner-facing diagnostics when the Telegram webhook secret is missing, see [Mission 033](MISSION-033.md).
 For promotion discounts and exact catalog-based price calculation, see [Mission 015](MISSION-015.md).
 For optional campaign calendar periods and privacy-preserving availability facts, see [Mission 016](MISSION-016.md).
 For client-side branded campaign image cards, see [Mission 017](MISSION-017.md).

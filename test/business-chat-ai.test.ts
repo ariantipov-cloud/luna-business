@@ -66,7 +66,7 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
   );
   let providerCalls = 0;
   const server = createAppServer({
-    webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
+    webhookSecret: "",
     botUsername: "synthetic_business_chat_disabled_bot",
     repository,
     marketingGenerator: new MarketingCampaignGenerator({
@@ -94,6 +94,7 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
     assert.deepEqual(await status.json(), {
       enabled: false,
       costGuardConfigured: true,
+      telegramWebhookSecretConfigured: false,
       providers: {
         openai: { configured: true, costGuardConfigured: true, enabled: false },
         xai: { configured: true, costGuardConfigured: true, enabled: false }
@@ -176,6 +177,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.deepEqual(await status.json(), {
       enabled: true,
       costGuardConfigured: true,
+      telegramWebhookSecretConfigured: true,
       providers: {
         openai: { configured: true, costGuardConfigured: true, enabled: true },
         xai: { configured: true, costGuardConfigured: true, enabled: true }

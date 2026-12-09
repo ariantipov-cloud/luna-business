@@ -276,6 +276,7 @@ export function createAppServer(options: AppOptions): Server {
     return {
       enabled,
       costGuardConfigured: providerStatus.costGuardConfigured,
+      telegramWebhookSecretConfigured: options.webhookSecret.length > 0,
       providers: {
         openai: {
           configured: providerStatus.providers.openai.configured,
