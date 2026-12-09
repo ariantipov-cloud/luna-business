@@ -1,7 +1,7 @@
 # Mission 020 — On-device voice input for the owner assistant
 
-Status: implemented; local checks passed. GitHub CI and Railway Development
-deployment are pending.
+Status: implemented, locally verified, CI-passed, and deployed to Railway
+`development`.
 
 ## Outcome
 
@@ -58,7 +58,14 @@ Local checks passed:
 - `git diff --check`: PASS.
 - Changed-file secret-pattern scan: 0 matches.
 
-GitHub CI and Railway Development deployment are pending.
+Deployment verification:
+
+- GitHub Actions CI run [25](https://github.com/ariantipov-cloud/luna-business/actions/runs/48199706203): PASS for commit `542ab22669d482f89aa1b32eb9014a1fbfeb74a2`.
+- Railway Development deployment `ef09ef55-d69c-4b8b-b55c-2c0a586a6a17`: SUCCESS from that commit on `codex/owner-ai-assistant`.
+- Direct HTTP GET checks for `/health`, `/owner`, `/owner-dashboard.js`, and `/assistant-dashboard.js`: all returned 200. The deployed assistant script contains the `processLocally = true` enforcement.
+
+The HTTP checks confirm the page and script are served; they do not verify
+microphone permission, device language packs, or recognition quality.
 
 No live AI-provider request, microphone recording, customer-data access, or
 database write is part of this mission.
