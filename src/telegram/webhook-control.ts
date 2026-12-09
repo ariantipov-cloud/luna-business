@@ -114,6 +114,8 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
       throw new TelegramWebhookApiError("telegram_api_unreachable");
     }
 
+    if (!response.ok) throw new TelegramWebhookApiError(telegramFailureCode(response.status));
+
     let text: string;
     try {
       text = await response.text();
@@ -128,8 +130,6 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     } catch {
       throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
-    if (!response.ok) throw new TelegramWebhookApiError(telegramFailureCode(response.status));
-
     if (typeof envelope !== "object" || envelope === null) {
       throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }

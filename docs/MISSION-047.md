@@ -14,9 +14,12 @@ unavailability, network failure, invalid API response, and an unconfirmed
 webhook state change. The dashboard explains the next safe step in plain
 language. Unknown errors keep the existing generic failure message.
 
-Telegram's response text is parsed only for a numeric API error code; no
-description or body is stored, logged, or sent to the browser. The bearer token
-is never included in an error object or user-facing message.
+Non-success HTTP statuses are classified before reading the response body, so
+an HTML or empty 5xx gateway response still appears as a temporary API
+outage. Only a successful HTTP response with Telegram's `ok: false` is parsed
+for its numeric API error code. No description or body is stored, logged, or
+sent to the browser. The bearer token is never included in an error object or
+user-facing message.
 
 ## Evidence and verification
 
@@ -25,10 +28,13 @@ is never included in an error object or user-facing message.
   `2026-12-09T18:01:24Z`. Railway DNS logs show successful resolution of
   `api.telegram.org` and an outbound HTTPS flow at that time. These records do
   not reveal whether Telegram rejected the token or returned a transient error.
-- Synthetic tests cover rejected credentials, an upstream service error,
-  network failure, and an invalid response. They verify that neither a
-  synthetic token nor upstream response description reaches the API response.
+- Synthetic tests cover rejected credentials, an upstream service error, a
+  non-JSON 502 gateway error, network failure, and an invalid response. They
+  verify that neither a synthetic token nor upstream response body reaches the
+  API response.
 - Focused tests: 22 passed, 0 failed. Full suite: 120 passed, 0 failed.
+- Follow-up regression for non-JSON 502 responses: focused webhook tests 19
+  passed, 0 failed; full suite 121 passed, 0 failed.
 - `pnpm.cmd lint`, `pnpm.cmd typecheck`, `pnpm.cmd check:browser`,
   `pnpm.cmd check:secrets`, and `git diff --check`: passed.
 - No live Telegram request, AI request, provider spend, message, configuration

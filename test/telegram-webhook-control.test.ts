@@ -354,6 +354,14 @@ test("owner webhook status reports safe Telegram failure categories without retu
       expectedCode: "telegram_api_unavailable"
     },
     {
+      name: "gateway failure with non-JSON body",
+      fetcher: async () => new Response(`<html>Gateway detail ${BOT_TOKEN}</html>`, {
+        status: 502,
+        headers: { "content-type": "text/html" }
+      }),
+      expectedCode: "telegram_api_unavailable"
+    },
+    {
       name: "network failure",
       fetcher: async () => { throw new Error(`Synthetic transport failure for ${BOT_TOKEN}`); },
       expectedCode: "telegram_api_unreachable"
@@ -377,6 +385,7 @@ test("owner webhook status reports safe Telegram failure categories without retu
         assert.deepEqual(body, { error: scenario.expectedCode });
         assert.equal(JSON.stringify(body).includes(BOT_TOKEN), false);
         assert.equal(JSON.stringify(body).includes("Synthetic upstream detail"), false);
+        assert.equal(JSON.stringify(body).includes("Gateway detail"), false);
       } finally {
         await app.close();
       }
