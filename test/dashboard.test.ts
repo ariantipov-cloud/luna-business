@@ -58,6 +58,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="marketing-ideas-panel"/);
     assert.match(htmlText, /id="marketing-save"/);
     assert.match(htmlText, /id="marketing-share"/);
+    assert.match(htmlText, /AI drafts can contain mistakes/);
     assert.match(htmlText, /id="marketing-visual-panel"/);
     assert.match(htmlText, /id="marketing-visual-canvas"/);
     assert.match(htmlText, /id="marketing-visual-share"/);
