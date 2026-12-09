@@ -26,3 +26,15 @@ test("secret scanner ignores documented placeholders and ordinary examples", () 
     "This example describes where a key goes without including its value."
   ].join("\n")), []);
 });
+
+test("secret scanner ignores synthetic provider-key shapes but still finds a later real-looking key", () => {
+  const syntheticOpenAi = ["sk", "synthetic", "example", "openai-key"].join("-");
+  const syntheticXai = ["xai", "placeholder", "example", "xai-provider-key-0001"].join("-");
+  const realLookingOpenAi = ["sk", "R".repeat(32)].join("-");
+  const placeholderAssignment = ["OPENAI_API_KEY=\"", syntheticOpenAi, "\""].join("");
+
+  assert.deepEqual(findSecretCategories([syntheticOpenAi, syntheticXai, placeholderAssignment].join("\n")), []);
+  assert.deepEqual(findSecretCategories([syntheticOpenAi, syntheticXai, realLookingOpenAi].join("\n")), [
+    "OpenAI-style API key"
+  ]);
+});

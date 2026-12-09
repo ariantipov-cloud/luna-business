@@ -8,25 +8,48 @@ export interface SecretScanFinding {
   category: string;
 }
 
-const knownCredentialPatterns: ReadonlyArray<readonly [string, RegExp]> = [
-  ["OpenAI-style API key", /\bsk-[A-Za-z0-9_-]{20,}\b/u],
-  ["xAI API key", /\bxai-[A-Za-z0-9_-]{32,}\b/u],
-  ["GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})\b/u],
-  ["Telegram bot token", /\b[0-9]{8,12}:[A-Za-z0-9_-]{35,}\b/u],
-  ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/u],
-  ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/u],
-  ["Slack token", /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u],
-  ["private key material", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u],
-  ["database URL with a password", /\bpostgres(?:ql)?:\/\/[^:/\s]+:[^@\s]{8,}@/iu]
+interface KnownCredentialPattern {
+  category: string;
+  pattern: RegExp;
+  credentialGroup?: number;
+}
+
+const knownCredentialPatterns: ReadonlyArray<KnownCredentialPattern> = [
+  { category: "OpenAI-style API key", pattern: /\bsk-([A-Za-z0-9_-]{20,})\b/gu, credentialGroup: 1 },
+  { category: "xAI API key", pattern: /\bxai-([A-Za-z0-9_-]{32,})\b/gu, credentialGroup: 1 },
+  { category: "GitHub token", pattern: /\bgh[pousr]_([A-Za-z0-9]{20,})\b/gu, credentialGroup: 1 },
+  { category: "GitHub token", pattern: /\bgithub_pat_([A-Za-z0-9_]{30,})\b/gu, credentialGroup: 1 },
+  { category: "Telegram bot token", pattern: /\b[0-9]{8,12}:([A-Za-z0-9_-]{35,})\b/gu, credentialGroup: 1 },
+  { category: "AWS access key", pattern: /\bAKIA([0-9A-Z]{16})\b/gu, credentialGroup: 1 },
+  { category: "Google API key", pattern: /\bAIza([0-9A-Za-z_-]{35})\b/gu, credentialGroup: 1 },
+  { category: "Slack token", pattern: /\bxox[baprs]-([0-9A-Za-z-]{10,})\b/gu, credentialGroup: 1 },
+  { category: "private key material", pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/gu },
+  {
+    category: "database URL with a password",
+    pattern: /\bpostgres(?:ql)?:\/\/[^:/\s]+:([^@\s]{8,})@/giu,
+    credentialGroup: 1
+  }
 ];
 
 const namedSecretAssignment = /^\s*(?:(?:export\s+)?(?:const|let|var)\s+)?[a-z0-9_$]*(?:api[_-]?key|access[_-]?token|bot[_-]?token|webhook[_-]?secret|client[_-]?secret|password)\s*[:=]\s*["'`]?([A-Za-z0-9_+-]{24,})["'`]?\s*[,;]?\s*$/gimu;
 const exampleValue = /(?:synthetic|example|placeholder|changeme|replace-with|your[_-]?)/iu;
+const placeholderProviderTokenBody = /^(?:synthetic|example|placeholder|changeme|replace-with|your(?:[_-]|$))/iu;
+
+function hasNonPlaceholderMatch(content: string, pattern: RegExp, credentialGroup?: number): boolean {
+  pattern.lastIndex = 0;
+  for (const match of content.matchAll(pattern)) {
+    if (credentialGroup === undefined) return true;
+    const candidate = match[credentialGroup];
+    if (candidate === undefined || !placeholderProviderTokenBody.test(candidate)) return true;
+  }
+  return false;
+}
 
 export function findSecretCategories(content: string): string[] {
-  const categories = knownCredentialPatterns
-    .filter(([, pattern]) => pattern.test(content))
-    .map(([category]) => category);
+  const categories: string[] = [];
+  for (const { category, pattern, credentialGroup } of knownCredentialPatterns) {
+    if (hasNonPlaceholderMatch(content, pattern, credentialGroup)) categories.push(category);
+  }
 
   namedSecretAssignment.lastIndex = 0;
   for (const match of content.matchAll(namedSecretAssignment)) {

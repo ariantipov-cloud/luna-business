@@ -13,7 +13,8 @@ avoid printing credential contents.
 `pnpm check:secrets` scans Git-tracked and non-ignored untracked repository
 files. GitHub pull-request and main-branch CI runs the same check. Findings
 contain only the file path and credential category. Binary files, symlinks,
-and ignored files are skipped; documented placeholder values are allowed.
+and ignored files are skipped; documented placeholders are allowed, including
+provider-token-shaped examples with a clear placeholder prefix.
 
 The scanner is intentionally pattern-based. It does not inspect Git history,
 issue/PR text, Railway settings, or provider accounts, and it cannot identify
@@ -23,7 +24,7 @@ rotation; it does not replace them.
 ## Verification
 
 - `pnpm.cmd check:secrets`: passed on the current working tree.
-- `pnpm.cmd test test/secret-scan.test.ts`: 2 passed, 0 failed; the fixtures
+- `pnpm.cmd test test/secret-scan.test.ts`: 3 passed, 0 failed; the fixtures
   are constructed at runtime and contain no usable credentials.
 - `pnpm.cmd typecheck`: passed.
 - `pnpm.cmd lint`: passed.
