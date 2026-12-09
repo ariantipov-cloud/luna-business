@@ -129,7 +129,7 @@ export interface MarketingProviderStatus {
 
 type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provider_failed" |
   "cost_guard_not_configured" | "budget_exceeded" | "duplicate_request" | "usage_unavailable" |
-  "idempotency_key_required" | "consent_revoked" | "consent_unavailable";
+  "input_too_large" | "idempotency_key_required" | "consent_revoked" | "consent_unavailable";
 
 export interface MarketingAiCallContext {
   workspaceId: string;
@@ -729,6 +729,7 @@ function marketingUsageError(error: unknown): MarketingProviderError {
   if (!(error instanceof AiUsageError)) return new MarketingProviderError("usage_unavailable");
   if (error.code === "not_configured") return new MarketingProviderError("cost_guard_not_configured");
   if (error.code === "budget_exceeded") return new MarketingProviderError("budget_exceeded");
+  if (error.code === "input_too_large") return new MarketingProviderError("input_too_large");
   if (error.code === "duplicate_request") return new MarketingProviderError("duplicate_request");
   if (error.code === "invalid_idempotency_key") return new MarketingProviderError("idempotency_key_required");
   return new MarketingProviderError("usage_unavailable");

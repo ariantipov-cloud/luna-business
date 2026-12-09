@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createPostgresTenantRepository } from "../src/database.ts";
-import { AiUsageBudgetGuard, AiUsageError } from "../src/ai-usage.ts";
+import {
+  AiUsageBudgetGuard,
+  AiUsageError,
+  MAX_STANDARD_TIER_INPUT_TOKENS
+} from "../src/ai-usage.ts";
 import { runMigrations } from "../src/migrations.ts";
 import type { SqlClient, SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
 
@@ -258,6 +262,50 @@ test("AI usage enforces each workspace's monthly cap independently of the global
       request("tenant_ai_cap_b", "workspace-cap-request-b-0001"), FIXED_TIME
     );
     assert.ok(otherWorkspaceReservation.reservedMicroUsd > 0n);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("AI spend guard rejects inputs that could enter a higher provider pricing tier", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_input_bound");
+    const guard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_GLOBAL_MONTHLY_BUDGET_USD: "100",
+      AI_WORKSPACE_MONTHLY_BUDGET_USD: "100"
+    }, MODELS);
+
+    const framingReservation = await guard.reserve({
+      ...request("tenant_ai_input_bound", "safe-size-boundary-0001"),
+      requestBody: "a".repeat(MAX_STANDARD_TIER_INPUT_TOKENS - 512)
+    }, FIXED_TIME);
+    await guard.cancel(framingReservation, FIXED_TIME);
+
+    for (const oversizedBody of [
+      "a".repeat(MAX_STANDARD_TIER_INPUT_TOKENS - 512 + 1),
+      "Ж".repeat(MAX_STANDARD_TIER_INPUT_TOKENS / 2)
+    ]) {
+      await assert.rejects(
+        guard.reserve({
+          ...request("tenant_ai_input_bound", "oversize-input-request-0001"),
+          requestBody: oversizedBody
+        }, FIXED_TIME),
+        (error: unknown) => error instanceof AiUsageError && error.code === "input_too_large"
+      );
+    }
+
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_input_bound", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "100.000000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.000000",
+      requestCount: 0
+    });
   } finally {
     await pool.end();
   }

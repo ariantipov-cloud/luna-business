@@ -28,6 +28,7 @@ test("API errors retain a status-only fallback for non-JSON responses", async ()
 test("AI failures explain paid-request and duplicate-attempt outcomes", () => {
   assert.match(aiFailureMessage("ai_spend_limits_not_configured") ?? "", /monthly limits/);
   assert.match(aiFailureMessage("ai_budget_limit_reached") ?? "", /budget/);
+  assert.match(aiFailureMessage("ai_request_too_large") ?? "", /safe pricing limits/);
   assert.match(aiFailureMessage("ai_request_already_processed") ?? "", /another attempt may use more credits/);
   assert.match(aiFailureMessage("ai_provider_failed") ?? "", /may have used credits/);
   assert.match(aiFailureMessage("ai_usage_accounting_unavailable") ?? "", /paid requests are blocked/);

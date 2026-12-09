@@ -111,6 +111,7 @@ export type AiUsageErrorCode =
   | "duplicate_request"
   | "policy_changed"
   | "usage_unavailable"
+  | "input_too_large"
   | "invalid_idempotency_key";
 
 export class AiUsageError extends Error {
@@ -126,6 +127,8 @@ export class AiUsageError extends Error {
 const USD_MICRO_SCALE = 1_000_000n;
 const TOKEN_RATE_SCALE = 1_000_000n;
 const XAI_POLICY_VIOLATION_FEE_MICRO_USD = 50_000n;
+export const MAX_STANDARD_TIER_INPUT_TOKENS = 180_000;
+const INPUT_FRAMING_TOKEN_RESERVE = 512;
 const MAX_USD_WHOLE_DIGITS = 9;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{12,128}$/;
 const FEATURE_SET = new Set<AiUsageFeature>([
@@ -256,8 +259,13 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
 
     const periodStart = monthStartUtc(now);
     const price = this.policy.providers[call.provider];
-    // UTF-8 byte length is a conservative text-token bound; add room for provider framing.
-    const estimatedInputTokens = Buffer.byteLength(call.requestBody, "utf8") + 512;
+    // UTF-8 bytes conservatively bound text tokens; add room for provider framing.
+    // Fail closed below both providers' long-context price tiers because configured rates
+    // describe standard pricing only (xAI starts its higher tier at 200k prompt tokens).
+    const estimatedInputTokens = Buffer.byteLength(call.requestBody, "utf8") + INPUT_FRAMING_TOKEN_RESERVE;
+    if (estimatedInputTokens > MAX_STANDARD_TIER_INPUT_TOKENS) {
+      throw new AiUsageError("input_too_large");
+    }
     const reservedMicroUsd = estimateTokenCost(estimatedInputTokens, price.inputMicroUsdPerMillionTokens) +
       estimateTokenCost(call.maxOutputTokens, price.outputMicroUsdPerMillionTokens) +
       price.fixedMicroUsdPerRequest + price.possiblePolicyViolationFeeMicroUsd;

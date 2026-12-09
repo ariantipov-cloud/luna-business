@@ -3,6 +3,7 @@ const AI_FAILURE_MESSAGES = new Map([
   ["ai_provider_not_configured", "The selected AI provider is not available in this environment."],
   ["ai_spend_limits_not_configured", "Paid AI is blocked until model prices and monthly limits are configured. No provider request was sent."],
   ["ai_budget_limit_reached", "The configured monthly AI budget has been reached. Use local preview or try again after the limit resets."],
+  ["ai_request_too_large", "This AI request is too large for LUNA's safe pricing limits. Shorten the selected data or use local preview."],
   ["ai_request_already_processed", "This AI attempt was already received. Check the result before starting another attempt; another attempt may use more credits."],
   ["ai_usage_accounting_unavailable", "LUNA cannot verify AI usage right now, so paid requests are blocked. Try again later."],
   ["ai_provider_failed", "The AI provider failed or timed out. The request may have used credits; check usage before retrying."],

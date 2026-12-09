@@ -157,6 +157,7 @@ function marketingProviderFailure(error: MarketingProviderError): { statusCode: 
     case "provider_not_configured": return { statusCode: 503, errorCode: "ai_provider_not_configured" };
     case "cost_guard_not_configured": return { statusCode: 503, errorCode: "ai_spend_limits_not_configured" };
     case "budget_exceeded": return { statusCode: 429, errorCode: "ai_budget_limit_reached" };
+    case "input_too_large": return { statusCode: 413, errorCode: "ai_request_too_large" };
     case "duplicate_request": return { statusCode: 409, errorCode: "ai_request_already_processed" };
     case "idempotency_key_required": return { statusCode: 400, errorCode: "ai_request_id_required" };
     case "usage_unavailable": return { statusCode: 503, errorCode: "ai_usage_accounting_unavailable" };

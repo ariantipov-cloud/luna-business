@@ -30,6 +30,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
     [Mission 047](MISSION-047.md) classifies Telegram status-check failures from HTTP status before parsing an error body, with safe owner-facing codes and no Bot API response-body or credential leakage. A read-only owner refresh after commit `4b2d015` returned HTTP 200 and confirmed Telegram Business updates are connected to LUNA; the Business account link is still missing. Nine webhook POSTs returned HTTP 200 during setup, but logs omit update types. The first POST preceded the authenticated owner session by about four minutes, a possible but unconfirmed explanation for the missing link. No AI-provider DNS request is evidenced in that setup window; reconnect the selected synthetic chat under the same Telegram identity as the LUNA owner, then refresh status.
     [Mission 048](MISSION-048.md) labels LUNA's token-based AI spend as an estimate and warns owners that provider invoices may differ; it does not change budget enforcement or make provider calls.
     [Mission 049](MISSION-049.md) puts authenticated LUNA setup before Telegram Business connection in the owner checklist, preventing the normal setup flow from delivering a link before the workspace has bound the Telegram owner identity.
+    [Mission 050](MISSION-050.md) rejects oversized paid AI requests before usage reservation, keeping standard-rate estimates from crossing the documented long-context pricing tiers.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner
@@ -85,6 +86,30 @@ For assistant-prepared manual ledger entries and the two-step owner confirmation
 For on-device dictation of assistant questions, availability commands, and ledger commands, see [Mission 023](MISSION-023.md).
 For owner-reviewed general customer-message drafts with manual copy and no send action, see [Mission 024](MISSION-024.md).
 For the mobile-first public booking form, explicit booking consent, and client request withdrawal page, see [Mission 025](MISSION-025.md). For optional follow-up consent, opt-out, owner-only contacts and the 12-month deletion rule, see [Mission 026](MISSION-026.md).
+
+### AI provider pricing baseline
+
+Verified against the providers' public API pricing pages on 2026-12-10:
+OpenAI `gpt-6-luna` standard direct API rates are $0.10 per million input
+tokens and $0.50 per million output tokens. xAI `grok-4.7` on the global API
+endpoint is $2.00 per million input tokens and $6.00 per million output
+tokens; xAI also documents a $0.05 fee for Responses requests stopped before
+generation for a usage-guideline violation. These match the corresponding
+rate variables in `.env.example`. LUNA uses the standard OpenAI endpoint and
+xAI's global endpoint; it does not request priority processing. [OpenAI model
+pricing](https://developers.openai.com/api/docs/models/gpt-6-luna), [OpenAI
+API pricing](https://developers.openai.com/api/docs/pricing), and [xAI API
+pricing](https://docs.x.ai/developers/pricing).
+
+OpenAI applies higher rates above 272,000 input tokens; xAI applies its long-
+context tier at 200,000 prompt tokens. Mission 050 adds a fail-closed upper
+bound of 180,000 estimated input tokens (UTF-8 request-body bytes plus framing
+reserve), rejecting larger paid requests before reserving spend. This leaves a
+margin below both documented tiers; it does not replace rechecking prices and
+context thresholds before changing models, endpoints, or request-size limits.
+These calculations remain estimates, not provider invoice reconciliation.
+Current provider account balances were not checked, and no paid request was
+made for this verification.
 
 ### Provider data retention
 
