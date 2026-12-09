@@ -41,11 +41,12 @@ function createPostgresHarness(): { database: PGlite; pool: SqlPool } {
 
 test("business-chat consent is explicit, provider-specific, hashed by tenant and expires within 12 months", () => {
   const notice = businessChatAiConsentNotice("xai", "ru");
-  assert.equal(notice.version, "telegram-chat-ai-v1");
+  assert.equal(notice.version, "telegram-chat-ai-v2");
   assert.equal(notice.provider, "xai");
   assert.match(notice.text, /только выбранному AI-провайдеру \(xAI \(Grok\)\)/u);
   assert.match(notice.text, /#LUNA_AI_YES_GROK/u);
   assert.match(notice.text, /#LUNA_AI_STOP/u);
+  assert.match(notice.text, /Старые сообщения не анализируются/u);
   assert.notEqual(
     hashBusinessChatId("workspace_a", "connection_a", 100, "synthetic-secret"),
     hashBusinessChatId("workspace_b", "connection_a", 100, "synthetic-secret")
@@ -257,9 +258,8 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
-    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
-      "rollback must be blocked while business-chat AI data remains");
+      "rollback must preserve the consent ordering watermark while business-chat records exist");
 
     assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
     assert.equal(providerCalls, 1, "Telegram update retries must not create another paid call");
@@ -343,6 +343,29 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.equal((await deliver(clientMessage(100_510, 59, "#LUNA_AI_YES_GROK"))).status, 200);
     assert.equal((await deliver(clientMessage(100_511, 60, "A final synthetic inquiry"))).status, 200);
     assert.equal(providerCalls, 5);
+
+    assert.equal((await deliver(clientMessage(100_600, 70, "#LUNA_AI_YES_GROK"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_599, 69, "A delayed pre-consent message"))).status, 200);
+    assert.equal(providerCalls, 5, "a delayed message older than the opt-in must never reach an AI provider");
+    await pool.query(
+      `INSERT INTO processed_updates (update_id, event_type, connection_id, processed_at)
+       VALUES (17, 'business_message', $1, CURRENT_TIMESTAMP - INTERVAL '8 days')`,
+      [SYNTHETIC_CONNECTION_ID]
+    );
+    assert.equal((await deliver(clientMessage(17, 71, "A post-consent inquiry after Telegram update-ID reset"))).status, 200);
+    assert.equal(providerCalls, 6);
+
+    assert.equal((await deliver(clientMessage(100_604, 74, "#LUNA_AI_STOP"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_603, 72, "#LUNA_AI_YES_GROK"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_605, 75, "A message after stale opt-in"))).status, 200);
+    assert.equal(providerCalls, 6, "an older opt-in delivered after revocation must not restore consent");
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+
+    assert.equal((await deliver(clientMessage(100_606, 76, "#LUNA_AI_YES_GROK"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_607, 77, "A message after the renewed opt-in"))).status, 200);
+    assert.equal(providerCalls, 7);
     assert.ok(await repository.expireBusinessChatAiData(NOW_SECONDS + 366 * 24 * 60 * 60) > 0);
     assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
       suggestions: []

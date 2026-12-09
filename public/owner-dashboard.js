@@ -33,6 +33,7 @@ const businessChatAiStatusLabel = document.getElementById("business-chat-ai-stat
 const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
 const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
 const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
+const telegramWebhookDisconnectButton = document.getElementById("telegram-webhook-disconnect");
 const businessChatAiProviderSelect = document.getElementById("business-chat-ai-provider");
 const businessChatAiLanguageSelect = document.getElementById("business-chat-ai-language");
 const businessChatAiPrepareConsentButton = document.getElementById("business-chat-ai-prepare-consent");
@@ -1465,6 +1466,7 @@ function renderTelegramWebhookStatus() {
   if (telegramWebhookStatus === null) {
     telegramWebhookStatusLabel.textContent = "Telegram connection could not be checked. No changes were made.";
     telegramWebhookConnectButton.disabled = true;
+    telegramWebhookDisconnectButton.disabled = true;
     return;
   }
   if (!telegramWebhookStatus.botTokenConfigured || !telegramWebhookStatus.urlConfigured) {
@@ -1485,6 +1487,7 @@ function renderTelegramWebhookStatus() {
     (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled);
   telegramWebhookConnectButton.textContent = telegramWebhookStatus.registered
     ? "Update LUNA connection" : "Connect for test";
+  telegramWebhookDisconnectButton.disabled = !telegramWebhookStatus.registered || telegramWebhookStatus.conflict;
 }
 
 async function loadTelegramWebhookStatus() {
@@ -1514,6 +1517,26 @@ async function connectTelegramWebhook() {
     setNotice("Telegram Business connection updated.", "success");
   } catch (error) {
     showApiFailure("Connecting Telegram", error);
+    await loadTelegramWebhookStatus();
+  } finally {
+    renderTelegramWebhookStatus();
+  }
+}
+
+async function disconnectTelegramWebhook() {
+  if (!requireActiveSession() || telegramWebhookStatus === null ||
+      !telegramWebhookStatus.registered || telegramWebhookStatus.conflict) return;
+  const confirmed = window.confirm(
+    "Telegram will stop sending new updates to LUNA. Pending updates will be preserved. This does not send messages or change AI settings. Continue?"
+  );
+  if (!confirmed) return;
+
+  telegramWebhookDisconnectButton.disabled = true;
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook", { method: "DELETE" });
+    setNotice("Telegram webhook disconnected. Pending updates were preserved.", "success");
+  } catch (error) {
+    showApiFailure("Disconnecting Telegram", error);
     await loadTelegramWebhookStatus();
   } finally {
     renderTelegramWebhookStatus();
@@ -1924,6 +1947,7 @@ async function initialize() {
   businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
   telegramWebhookCheckButton.addEventListener("click", () => { void loadTelegramWebhookStatus(); });
   telegramWebhookConnectButton.addEventListener("click", () => { void connectTelegramWebhook(); });
+  telegramWebhookDisconnectButton.addEventListener("click", () => { void disconnectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {

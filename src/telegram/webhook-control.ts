@@ -80,7 +80,7 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     validWebhookUrl(options.webhookUrl);
   const configured = inspectable && validSecret(options.webhookSecret);
 
-  async function call<T>(method: "getWebhookInfo" | "setWebhook", parameters?: object): Promise<T> {
+  async function call<T>(method: "getWebhookInfo" | "setWebhook" | "deleteWebhook", parameters?: object): Promise<T> {
     if (!inspectable || options.botToken === undefined || (method === "setWebhook" && !configured)) {
       throw new TelegramWebhookConfigurationError();
     }
@@ -177,5 +177,21 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     return result;
   }
 
-  return { configured, status, register };
+  async function unregister(): Promise<TelegramWebhookStatus> {
+    if (!inspectable || options.webhookUrl === undefined) throw new TelegramWebhookConfigurationError();
+    const current = await inspectRemote();
+    if (current.url.length > 0 && current.url !== options.webhookUrl) {
+      throw new TelegramWebhookConflictError();
+    }
+    if (current.url === options.webhookUrl) {
+      const removed = await call<boolean>("deleteWebhook", { drop_pending_updates: false });
+      if (removed !== true) throw new TelegramWebhookApiError();
+    }
+    const result = await status();
+    if (result.registered) throw new TelegramWebhookApiError();
+    if (result.conflict) throw new TelegramWebhookConflictError();
+    return result;
+  }
+
+  return { configured, status, register, unregister };
 }

@@ -1272,6 +1272,10 @@ export class PostgresTenantRepository implements TenantRepository {
         "DELETE FROM business_chat_ai_consents WHERE workspace_id = $1 AND connection_id = $2",
         [workspaceId, connectionId]
       );
+      await this.queryable.query(
+        "DELETE FROM business_chat_ai_consent_commands WHERE workspace_id = $1 AND connection_id = $2",
+        [workspaceId, connectionId]
+      );
     }
     return workspaceId;
   }
@@ -1292,23 +1296,55 @@ export class PostgresTenantRepository implements TenantRepository {
     return firstValue(result, "telegram_user_id") as string | undefined;
   }
 
+  async claimBusinessChatAiConsentCommand(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageId: number,
+    nowSeconds: number
+  ): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+        !Number.isSafeInteger(messageId) || messageId < 1 || !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
+      return false;
+    }
+    const result = await this.queryable.query<{ last_message_id: string }>(
+      `INSERT INTO business_chat_ai_consent_commands
+         (workspace_id, connection_id, chat_hash, last_message_id, expires_at)
+       SELECT $1, $2, $3, $4, to_timestamp($5 + 172800)
+       FROM business_connections
+       WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
+       ON CONFLICT (workspace_id, connection_id, chat_hash) DO UPDATE
+         SET last_message_id = EXCLUDED.last_message_id, expires_at = EXCLUDED.expires_at
+         WHERE business_chat_ai_consent_commands.expires_at <= to_timestamp($5)
+            OR business_chat_ai_consent_commands.last_message_id < EXCLUDED.last_message_id
+       RETURNING last_message_id`,
+      [workspaceId, connectionId, chatHash, messageId, nowSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
   async grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void> {
     if (!IDENTIFIER_PATTERN.test(record.connectionId) || !/^[a-f0-9]{64}$/.test(record.chatHash) ||
         !["openai", "xai"].includes(record.provider) || record.clientLabel.length > 100 ||
+        !Number.isSafeInteger(record.grantedMessageId) || record.grantedMessageId < 1 ||
         !Number.isFinite(Date.parse(record.grantedAt)) || !Number.isFinite(Date.parse(record.expiresAt)) ||
         Date.parse(record.expiresAt) <= Date.parse(record.grantedAt)) return;
     await this.queryable.query(
       `INSERT INTO business_chat_ai_consents
-         (workspace_id, connection_id, chat_hash, client_label, provider, consent_version, granted_at, expires_at)
-       SELECT $1, $2, $3, $4, $5, 'telegram-chat-ai-v1', to_timestamp($6), to_timestamp($7)
+         (workspace_id, connection_id, chat_hash, client_label, provider, consent_version, granted_at, expires_at,
+          granted_message_id)
+       SELECT $1, $2, $3, $4, $5, 'telegram-chat-ai-v2', to_timestamp($6), to_timestamp($7), $8
        FROM business_connections
        WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash) DO UPDATE
          SET client_label = EXCLUDED.client_label, provider = EXCLUDED.provider,
              consent_version = EXCLUDED.consent_version, granted_at = EXCLUDED.granted_at,
-             expires_at = EXCLUDED.expires_at`,
+             expires_at = EXCLUDED.expires_at, granted_message_id = EXCLUDED.granted_message_id
+       WHERE business_chat_ai_consents.granted_message_id IS NULL
+          OR business_chat_ai_consents.granted_message_id < EXCLUDED.granted_message_id`,
       [workspaceId, record.connectionId, record.chatHash, record.clientLabel, record.provider,
-        Math.floor(Date.parse(record.grantedAt) / 1_000), Math.floor(Date.parse(record.expiresAt) / 1_000)]
+        Math.floor(Date.parse(record.grantedAt) / 1_000), Math.floor(Date.parse(record.expiresAt) / 1_000),
+        record.grantedMessageId]
     );
   }
 
@@ -1326,12 +1362,14 @@ export class PostgresTenantRepository implements TenantRepository {
       client_label: string;
       provider: "openai" | "xai";
       granted_at: string;
+      granted_message_id: string | number | null;
       expires_at: string;
     }>(
-      `SELECT connection_id, chat_hash, client_label, provider,
+      `SELECT connection_id, chat_hash, client_label, provider, granted_message_id,
               granted_at::text AS granted_at, expires_at::text AS expires_at
        FROM business_chat_ai_consents
        WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
+         AND consent_version = 'telegram-chat-ai-v2' AND granted_message_id IS NOT NULL
          AND expires_at > to_timestamp($4)`,
       [workspaceId, connectionId, chatHash, nowSeconds]
     );
@@ -1342,6 +1380,7 @@ export class PostgresTenantRepository implements TenantRepository {
       clientLabel: row.client_label,
       provider: row.provider,
       grantedAt: new Date(row.granted_at).toISOString(),
+      grantedMessageId: Number(row.granted_message_id),
       expiresAt: new Date(row.expires_at).toISOString()
     };
   }
@@ -1363,7 +1402,8 @@ export class PostgresTenantRepository implements TenantRepository {
   ): Promise<string | undefined> {
     if (!IDENTIFIER_PATTERN.test(input.connectionId) || !/^[a-f0-9]{64}$/.test(input.chatHash) ||
         !["openai", "xai"].includes(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
-        input.sourceMessageId < 1 || !Number.isSafeInteger(input.createdAtSeconds)) return undefined;
+        input.sourceMessageId < 1 ||
+        !Number.isSafeInteger(input.createdAtSeconds)) return undefined;
     const result = await this.queryable.query<{ suggestion_id: string | number }>(
       `INSERT INTO business_chat_ai_suggestions
          (workspace_id, connection_id, chat_hash, client_label, provider, source_message_id,
@@ -1375,6 +1415,8 @@ export class PostgresTenantRepository implements TenantRepository {
          ON connection.workspace_id = consent.workspace_id AND connection.connection_id = consent.connection_id
        WHERE consent.workspace_id = $1 AND consent.connection_id = $2 AND consent.chat_hash = $3
          AND consent.provider = $4 AND consent.expires_at > to_timestamp($6)
+         AND consent.consent_version = 'telegram-chat-ai-v2'
+         AND consent.granted_message_id IS NOT NULL AND consent.granted_message_id < $5
          AND connection.is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash, source_message_id) DO NOTHING
        RETURNING suggestion_id`,
@@ -1401,6 +1443,9 @@ export class PostgresTenantRepository implements TenantRepository {
            WHERE consent.workspace_id = suggestion.workspace_id
              AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
              AND consent.provider = suggestion.provider AND consent.expires_at > to_timestamp($6)
+             AND consent.consent_version = 'telegram-chat-ai-v2'
+             AND consent.granted_message_id IS NOT NULL
+             AND suggestion.source_message_id > consent.granted_message_id
          )
        RETURNING suggestion.suggestion_id`,
       [workspaceId, suggestionId, suggestion.serviceRequest, suggestion.agreedPrice, suggestion.bookingStatus, nowSeconds]
@@ -1418,7 +1463,9 @@ export class PostgresTenantRepository implements TenantRepository {
            SELECT 1 FROM business_chat_ai_consents AS consent
            WHERE consent.workspace_id = suggestion.workspace_id
              AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
-             AND consent.provider = suggestion.provider
+             AND consent.provider = suggestion.provider AND consent.consent_version = 'telegram-chat-ai-v2'
+             AND consent.granted_message_id IS NOT NULL
+             AND suggestion.source_message_id > consent.granted_message_id
          )
        RETURNING suggestion.suggestion_id`,
       [workspaceId, suggestionId]
@@ -1526,8 +1573,15 @@ export class PostgresTenantRepository implements TenantRepository {
        RETURNING chat_hash`,
       [nowSeconds]
     );
+    const commands = await this.queryable.query(
+      `DELETE FROM business_chat_ai_consent_commands
+       WHERE expires_at <= to_timestamp($1)
+       RETURNING chat_hash`,
+      [nowSeconds]
+    );
     return (unavailable.rowCount ?? unavailable.rows.length) +
-      (expired.rowCount ?? expired.rows.length) + (consents.rowCount ?? consents.rows.length);
+      (expired.rowCount ?? expired.rows.length) + (consents.rowCount ?? consents.rows.length) +
+      (commands.rowCount ?? commands.rows.length);
   }
 
   async claimProcessedUpdate(
@@ -1535,6 +1589,9 @@ export class PostgresTenantRepository implements TenantRepository {
     eventType: TelegramEventType,
     connectionId: string
   ): Promise<boolean> {
+    await this.queryable.query(
+      "DELETE FROM processed_updates WHERE processed_at <= CURRENT_TIMESTAMP - INTERVAL '48 hours'"
+    );
     const result = await this.queryable.query<{ update_id: string }>(
       `INSERT INTO processed_updates (update_id, event_type, connection_id)
        VALUES ($1, $2, $3) ON CONFLICT (update_id) DO NOTHING

@@ -206,6 +206,7 @@ test("AI usage remains fail-closed without model-matched caps or prices and keep
     assert.equal(summary.spentUsd, "0.006260");
     assert.equal(summary.reservedUsd, "0.000000");
     assert.equal(summary.requestCount, 1);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i);
     const usageTable = await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.ai_usage_events') AS table_name"

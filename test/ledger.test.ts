@@ -95,7 +95,7 @@ test("ledger input and query parsers reject malformed values and enforce limits"
 test("ledger migration, tenant-scoped repository CRUD, currency grouping, and rollback work in PGlite", async () => {
   const { pool } = createPostgresHarness();
   try {
-    assert.equal((await runMigrations(pool, "up")).at(-1), "0011_ai_usage_budget");
+    assert.equal((await runMigrations(pool, "up")).at(-1), "0012_business_chat_update_order");
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace("ledger_workspace_a"), true);
     assert.equal(await repository.createWorkspace("ledger_workspace_b"), true);
@@ -152,13 +152,14 @@ test("ledger migration, tenant-scoped repository CRUD, currency grouping, and ro
     );
     assert.equal(amountColumn.rows[0]?.data_type, "integer");
 
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.equal((await pool.query<{ table_name: string | null }>("SELECT to_regclass('public.ledger_entries') AS table_name")).rows[0]?.table_name, null);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"]);
     assert.equal((await repository.listLedgerEntries("ledger_workspace_a", { limit: 10, offset: 0 })).length, 0);
   } finally {
     await pool.end();

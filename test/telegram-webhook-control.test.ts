@@ -83,6 +83,51 @@ test("webhook controller refuses to overwrite a different registered destination
   assert.equal(setWebhookCalls, 0);
 });
 
+test("webhook controller can disconnect its own destination without dropping pending updates or requiring a secret", async () => {
+  let currentUrl = WEBHOOK_URL;
+  let deleteBody: Record<string, unknown> | undefined;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/getWebhookInfo")) return telegramResponse({ url: currentUrl, pending_update_count: 2 });
+    if (url.endsWith("/deleteWebhook")) {
+      deleteBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      currentUrl = "";
+      return telegramResponse(true);
+    }
+    throw new Error("Unexpected synthetic Telegram API endpoint");
+  };
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    webhookUrl: WEBHOOK_URL,
+    fetcher
+  });
+
+  const status = await controller.unregister();
+
+  assert.equal(status.registered, false);
+  assert.equal(status.pendingUpdateCount, 2);
+  assert.deepEqual(deleteBody, { drop_pending_updates: false });
+});
+
+test("webhook controller refuses to disconnect a different destination", async () => {
+  let deleteWebhookCalls = 0;
+  const fetcher: typeof fetch = async (input) => {
+    if (String(input).endsWith("/getWebhookInfo")) {
+      return telegramResponse({ url: "https://another-service.example/webhook", pending_update_count: 0 });
+    }
+    deleteWebhookCalls += 1;
+    return telegramResponse(true);
+  };
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    webhookUrl: WEBHOOK_URL,
+    fetcher
+  });
+
+  await assert.rejects(controller.unregister(), TelegramWebhookConflictError);
+  assert.equal(deleteWebhookCalls, 0);
+});
+
 test("webhook status can inspect Telegram without a secret, but registration requires one", async () => {
   const fetcher: typeof fetch = async () => telegramResponse({ url: "", pending_update_count: 0 });
   const controller = createTelegramWebhookController({
@@ -236,6 +281,48 @@ test("owner webhook controls authenticate and enforce same-origin confirmation",
       assert.equal(response.status, 409);
       assert.deepEqual(await response.json(), { error: "telegram_webhook_conflict" });
       assert.equal(setWebhookCalls, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("owner can disconnect only the LUNA webhook and preserve pending updates", async () => {
+    let currentUrl = WEBHOOK_URL;
+    let deleteBody: Record<string, unknown> | undefined;
+    const fetcher: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/getWebhookInfo")) {
+        return telegramResponse({ url: currentUrl, pending_update_count: 2 });
+      }
+      if (String(input).endsWith("/deleteWebhook")) {
+        deleteBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        currentUrl = "";
+        return telegramResponse(true);
+      }
+      throw new Error("Unexpected synthetic Telegram API endpoint");
+    };
+    const app = await createOwnerServer(fetcher, "");
+    try {
+      const unauthorized = await fetch(`${app.origin}/api/owner/telegram/webhook`, {
+        method: "DELETE",
+        headers: { origin: "https://luna-development.example" }
+      });
+      assert.equal(unauthorized.status, 401);
+
+      const crossOrigin = await fetch(`${app.origin}/api/owner/telegram/webhook`, {
+        method: "DELETE",
+        headers: { ...app.ownerHeaders, origin: "https://attacker.example" }
+      });
+      assert.equal(crossOrigin.status, 403);
+
+      const response = await fetch(`${app.origin}/api/owner/telegram/webhook`, {
+        method: "DELETE",
+        headers: { ...app.ownerHeaders, origin: "https://luna-development.example" }
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json() as { registered: boolean; pendingUpdateCount: number };
+      assert.equal(body.registered, false);
+      assert.equal(body.pendingUpdateCount, 2);
+      assert.deepEqual(deleteBody, { drop_pending_updates: false });
     } finally {
       await app.close();
     }

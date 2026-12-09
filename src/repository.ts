@@ -114,6 +114,13 @@ export interface BusinessConnectionMappingRepository {
 }
 
 export interface BusinessChatAiRepository {
+  claimBusinessChatAiConsentCommand(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageId: number,
+    nowSeconds: number
+  ): Promise<boolean>;
   grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void>;
   activeBusinessChatAiConsent(
     workspaceId: string,

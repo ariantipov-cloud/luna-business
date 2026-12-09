@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { BusinessChatBookingStatus } from "./assistant.ts";
 
-export const BUSINESS_CHAT_AI_CONSENT_VERSION = "telegram-chat-ai-v1";
+export const BUSINESS_CHAT_AI_CONSENT_VERSION = "telegram-chat-ai-v2";
 export type BusinessChatAiProvider = "openai" | "xai";
 export type BusinessChatAiConsentCommand =
   | { type: "opt_in"; provider: BusinessChatAiProvider }
@@ -13,6 +13,7 @@ export interface BusinessChatAiConsentRecord {
   clientLabel: string;
   provider: BusinessChatAiProvider;
   grantedAt: string;
+  grantedMessageId: number;
   expiresAt: string;
 }
 
@@ -148,7 +149,7 @@ export function businessChatAiConsentNotice(
   const providerName = provider === "openai" ? "OpenAI" : "xAI (Grok)";
   const command = provider === "openai" ? "#LUNA_AI_YES_OPENAI" : "#LUNA_AI_YES_GROK";
   const text = language === "ru"
-    ? `Если вы согласны: после вашего opt-in новые текстовые сообщения в этом чате будут передаваться только выбранному AI-провайдеру (${providerName}), чтобы выделять запрос на услугу, явно согласованную цену и статус записи. Передавайте только то, что готовы сообщить этому провайдеру. Исходный текст LUNA не сохраняет; LUNA хранит отображаемое имя Telegram и краткую AI-подсказку для владельца до 12 месяцев. Подсказку проверяет владелец вручную: LUNA не отвечает и не меняет запись автоматически. Условия обработки у провайдера регулируются его правилами API. Чтобы согласиться, отправьте в этот чат ровно ${command}. Согласие действует до 12 месяцев; отозвать его можно в любое время сообщением #LUNA_AI_STOP.`
-    : `If you agree: after opting in, new text messages in this chat will be shared only with the selected AI provider (${providerName}) to identify a service request, an explicitly agreed price, and booking status. Only share information you are comfortable sending to this provider. LUNA does not store the original message text; it stores your Telegram display name and a short AI suggestion for the owner for up to 12 months. The owner reviews every suggestion manually. LUNA does not reply or change bookings automatically. The provider processes API data under its own terms. To opt in, send exactly ${command} in this chat. Consent lasts for up to 12 months and can be withdrawn any time by sending #LUNA_AI_STOP.`;
+    ? `Если вы согласны: после вашего opt-in только новые текстовые сообщения, отправленные после команды согласия, будут передаваться только выбранному AI-провайдеру (${providerName}), чтобы выделять запрос на услугу, явно согласованную цену и статус записи. Старые сообщения не анализируются, даже если Telegram доставит их позже или не по порядку. Передавайте только то, что готовы сообщить этому провайдеру. Исходный текст LUNA не сохраняет; LUNA хранит отображаемое имя Telegram и краткую AI-подсказку для владельца до 12 месяцев. Подсказку проверяет владелец вручную: LUNA не отвечает и не меняет запись автоматически. Условия обработки у провайдера регулируются его правилами API. Чтобы согласиться, отправьте в этот чат ровно ${command}. Согласие действует до 12 месяцев; отозвать его можно в любое время сообщением #LUNA_AI_STOP.`
+    : `If you agree: after opting in, only new text messages sent after your consent command will be shared only with the selected AI provider (${providerName}) to identify a service request, an explicitly agreed price, and booking status. Older messages will not be analyzed, even if Telegram delivers them later or out of order. Only share information you are comfortable sending to this provider. LUNA does not store the original message text; it stores your Telegram display name and a short AI suggestion for the owner for up to 12 months. The owner reviews every suggestion manually. LUNA does not reply or change bookings automatically. The provider processes API data under its own terms. To opt in, send exactly ${command} in this chat. Consent lasts for up to 12 months and can be withdrawn any time by sending #LUNA_AI_STOP.`;
   return { version: BUSINESS_CHAT_AI_CONSENT_VERSION, provider, text };
 }

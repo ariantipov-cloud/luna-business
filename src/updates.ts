@@ -136,23 +136,33 @@ export async function processTelegramUpdate(
           const command = parseBusinessChatAiConsentCommand(chatEvent.text);
           if (command?.type === "opt_in") {
             const expiresAt = businessChatAiConsentExpiry(options.nowSeconds);
-            if (expiresAt !== undefined) {
+            const isCurrentCommand = await transaction.claimBusinessChatAiConsentCommand(
+              tenantId, details.connectionId, chatHash, chatEvent.messageId, options.nowSeconds
+            );
+            if (expiresAt !== undefined && isCurrentCommand) {
               await transaction.grantBusinessChatAiConsent(tenantId, {
                 connectionId: details.connectionId,
                 chatHash,
                 clientLabel: chatEvent.clientLabel,
                 provider: command.provider,
                 grantedAt: new Date(options.nowSeconds * 1_000).toISOString(),
+                grantedMessageId: chatEvent.messageId,
                 expiresAt
               });
             }
           } else if (command?.type === "opt_out") {
-            await transaction.revokeBusinessChatAiConsent(tenantId, details.connectionId, chatHash);
+            const isCurrentCommand = await transaction.claimBusinessChatAiConsentCommand(
+              tenantId, details.connectionId, chatHash, chatEvent.messageId, options.nowSeconds
+            );
+            if (isCurrentCommand) {
+              await transaction.revokeBusinessChatAiConsent(tenantId, details.connectionId, chatHash);
+            }
           } else if (options.aiReadyProviders.length > 0) {
             const consent = await transaction.activeBusinessChatAiConsent(
               tenantId, details.connectionId, chatHash, options.nowSeconds
             );
-            if (consent !== undefined && options.aiReadyProviders.includes(consent.provider)) {
+            if (consent !== undefined && chatEvent.messageId > consent.grantedMessageId &&
+                options.aiReadyProviders.includes(consent.provider)) {
               const suggestionId = await transaction.createPendingBusinessChatAiSuggestion(tenantId, {
                 connectionId: details.connectionId,
                 chatHash,

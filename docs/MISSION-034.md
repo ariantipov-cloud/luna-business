@@ -27,15 +27,17 @@ isolated synthetic Telegram Business chat passes end-to-end validation.
 - A random webhook secret was generated in memory and stored only in Railway
   Development; its value was not displayed or added to the repository.
 - No Telegram Bot API request, AI provider request, customer message, database
-  change, webhook registration, or production change was made by this mission.
+  change, Telegram webhook modification, or production change was made by this
+  mission. Existing Telegram webhook state was not queried, so its actual
+  destination must be checked in the authenticated owner dashboard.
 
 ## Known limitation
 
-The Development webhook secret is configured. The webhook has not been
-registered with Telegram, and no Telegram messages have been routed to LUNA.
-The owner can inspect its current state and register it from the dashboard only
-after verifying the bot is dedicated to LUNA and a synthetic Business chat is
-ready. A real synthetic end-to-end test remains outstanding.
+The Development webhook secret is configured. This mission did not register or
+delete a Telegram webhook, but any pre-existing Bot API registration was not
+checked. The owner must inspect the live destination in the dashboard before
+deciding whether to connect or disconnect. A real synthetic end-to-end test
+remains outstanding.
 
 ## Rollback
 

@@ -1022,6 +1022,36 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "DELETE" && pathname === "/api/owner/telegram/webhook") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      if (!isSameOriginOwnerRequest(request)) {
+        sendJson(response, 403, { error: "same_origin_required" });
+        return;
+      }
+      try {
+        sendJson(response, 200, await telegramWebhook.unregister());
+      } catch (error) {
+        if (error instanceof TelegramWebhookConflictError) {
+          sendJson(response, 409, { error: "telegram_webhook_conflict" });
+        } else if (error instanceof TelegramWebhookConfigurationError) {
+          sendJson(response, 503, { error: "telegram_webhook_not_configured" });
+        } else {
+          sendJson(response, 502, { error: "telegram_webhook_removal_failed" });
+        }
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/business-chat-ai/status") {
       if (hasRequestBody(request) || requestUrl.search.length > 0) {
         request.resume();

@@ -62,6 +62,8 @@ const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
 const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
 const BUSINESS_CHAT_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const BUSINESS_CHAT_AI_PROVIDER_SET = new Set(["openai", "xai"]);
+const BUSINESS_CHAT_AI_COMMAND_TTL_SECONDS = 48 * 60 * 60;
+const PROCESSED_UPDATE_TTL_MILLISECONDS = BUSINESS_CHAT_AI_COMMAND_TTL_SECONDS * 1_000;
 
 function businessChatAiConsentKey(workspaceId: string, connectionId: string, chatHash: string): string {
   return JSON.stringify([workspaceId, connectionId, chatHash]);
@@ -137,7 +139,7 @@ interface MemoryState {
   nextServiceId: number;
   workspaceByOwner: Map<string, string>;
   connectionById: Map<string, ConnectionRecord>;
-  processedUpdates: Map<number, { eventType: TelegramEventType; connectionId: string }>;
+  processedUpdates: Map<number, { eventType: TelegramEventType; connectionId: string; processedAtMilliseconds: number }>;
   ownerSessions: Map<string, OwnerSession & { revokedAtSeconds?: number }>;
   bookingRequests: Map<string, StoredBookingRequest>;
   availabilityWindows: Map<string, AvailabilityWindowRecord & { workspaceId: string }>;
@@ -146,6 +148,7 @@ interface MemoryState {
   marketingBrandProfiles: Map<string, MarketingBrandProfile>;
   marketingCampaigns: Map<string, StoredMarketingCampaign>;
   businessChatAiConsents: Map<string, BusinessChatAiConsentRecord>;
+  businessChatAiConsentCommands: Map<string, { connectionId: string; lastMessageId: number; expiresAtSeconds: number }>;
   businessChatAiSuggestions: Map<string, BusinessChatAiSuggestionRecord>;
   nextBusinessChatAiSuggestionId: number;
   aiUsageGlobalMonths: Map<string, MemoryAiUsagePeriod>;
@@ -195,6 +198,7 @@ function emptyState(): MemoryState {
     marketingBrandProfiles: new Map(),
     marketingCampaigns: new Map(),
     businessChatAiConsents: new Map(),
+    businessChatAiConsentCommands: new Map(),
     businessChatAiSuggestions: new Map(),
     nextBusinessChatAiSuggestionId: 1,
     aiUsageGlobalMonths: new Map(),
@@ -225,6 +229,7 @@ function cloneState(state: MemoryState): MemoryState {
       feedback: record.feedback === null ? null : { ...record.feedback }
     }])),
     businessChatAiConsents: new Map([...state.businessChatAiConsents].map(([key, record]) => [key, { ...record }])),
+    businessChatAiConsentCommands: new Map([...state.businessChatAiConsentCommands].map(([key, record]) => [key, { ...record }])),
     businessChatAiSuggestions: new Map([...state.businessChatAiSuggestions].map(([key, record]) => [key, { ...record }])),
     nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId,
     aiUsageGlobalMonths: new Map([...state.aiUsageGlobalMonths].map(([key, period]) => [key, { ...period }])),
@@ -881,6 +886,9 @@ export class MemoryTenantRepository implements TenantRepository {
         }
       }
     }
+    for (const [key, command] of this.state.businessChatAiConsentCommands) {
+      if (command.connectionId === connectionId) this.state.businessChatAiConsentCommands.delete(key);
+    }
     return current.workspaceId;
   }
 
@@ -899,8 +907,15 @@ export class MemoryTenantRepository implements TenantRepository {
     eventType: TelegramEventType,
     connectionId: string
   ): Promise<boolean> {
-    if (!Number.isSafeInteger(updateId) || updateId < 0 || this.state.processedUpdates.has(updateId)) return false;
-    this.state.processedUpdates.set(updateId, { eventType, connectionId });
+    if (!Number.isSafeInteger(updateId) || updateId < 0) return false;
+    const now = Date.now();
+    for (const [processedId, record] of this.state.processedUpdates) {
+      if (record.processedAtMilliseconds <= now - PROCESSED_UPDATE_TTL_MILLISECONDS) {
+        this.state.processedUpdates.delete(processedId);
+      }
+    }
+    if (this.state.processedUpdates.has(updateId)) return false;
+    this.state.processedUpdates.set(updateId, { eventType, connectionId, processedAtMilliseconds: now });
     return true;
   }
 
@@ -908,17 +923,40 @@ export class MemoryTenantRepository implements TenantRepository {
     this.state.processedUpdates.delete(updateId);
   }
 
+  async claimBusinessChatAiConsentCommand(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageId: number,
+    nowSeconds: number
+  ): Promise<boolean> {
+    if (!Number.isSafeInteger(messageId) || messageId < 1 || !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 ||
+        !BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return false;
+    const connection = this.state.connectionById.get(connectionId);
+    if (connection?.enabled !== true || connection.workspaceId !== workspaceId) return false;
+    const key = businessChatAiConsentKey(workspaceId, connectionId, chatHash);
+    const current = this.state.businessChatAiConsentCommands.get(key);
+    if (current !== undefined && current.expiresAtSeconds > nowSeconds && messageId <= current.lastMessageId) return false;
+    this.state.businessChatAiConsentCommands.set(key, {
+      connectionId,
+      lastMessageId: messageId,
+      expiresAtSeconds: nowSeconds + BUSINESS_CHAT_AI_COMMAND_TTL_SECONDS
+    });
+    return true;
+  }
+
   async grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void> {
     const connection = this.state.connectionById.get(record.connectionId);
     if (!this.state.workspaces.has(workspaceId) || connection?.enabled !== true ||
         connection.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(record.chatHash) ||
         !BUSINESS_CHAT_AI_PROVIDER_SET.has(record.provider) || record.clientLabel.length > 100 ||
+        !Number.isSafeInteger(record.grantedMessageId) || record.grantedMessageId < 1 ||
         !Number.isFinite(Date.parse(record.grantedAt)) || !Number.isFinite(Date.parse(record.expiresAt)) ||
         Date.parse(record.expiresAt) <= Date.parse(record.grantedAt)) return;
-    this.state.businessChatAiConsents.set(
-      businessChatAiConsentKey(workspaceId, record.connectionId, record.chatHash),
-      { ...record }
-    );
+    const key = businessChatAiConsentKey(workspaceId, record.connectionId, record.chatHash);
+    const current = this.state.businessChatAiConsents.get(key);
+    if (current !== undefined && current.grantedMessageId >= record.grantedMessageId) return;
+    this.state.businessChatAiConsents.set(key, { ...record });
   }
 
   async activeBusinessChatAiConsent(
@@ -955,7 +993,8 @@ export class MemoryTenantRepository implements TenantRepository {
   ): Promise<string | undefined> {
     if (!this.state.workspaces.has(workspaceId) || !BUSINESS_CHAT_HASH_PATTERN.test(input.chatHash) ||
         !BUSINESS_CHAT_AI_PROVIDER_SET.has(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
-        input.sourceMessageId < 1 || !Number.isSafeInteger(input.createdAtSeconds) ||
+        input.sourceMessageId < 1 ||
+        !Number.isSafeInteger(input.createdAtSeconds) ||
         !Number.isFinite(Date.parse(input.expiresAt))) return undefined;
     const connection = this.state.connectionById.get(input.connectionId);
     if (connection?.enabled !== true || connection.workspaceId !== workspaceId) return undefined;
@@ -963,7 +1002,7 @@ export class MemoryTenantRepository implements TenantRepository {
       businessChatAiConsentKey(workspaceId, input.connectionId, input.chatHash)
     );
     const createdAtMilliseconds = input.createdAtSeconds * 1_000;
-    if (consent === undefined || consent.provider !== input.provider ||
+    if (consent === undefined || consent.provider !== input.provider || input.sourceMessageId <= consent.grantedMessageId ||
         Date.parse(consent.expiresAt) <= createdAtMilliseconds ||
         Date.parse(input.expiresAt) > Date.parse(consent.expiresAt)) return undefined;
     const duplicate = [...this.state.businessChatAiSuggestions.values()].some((suggestion) =>
@@ -998,7 +1037,8 @@ export class MemoryTenantRepository implements TenantRepository {
     const consent = await this.activeBusinessChatAiConsent(
       workspaceId, current.connectionId, current.chatHash, nowSeconds
     );
-    if (consent === undefined || consent.provider !== current.provider) return false;
+    if (consent === undefined || consent.provider !== current.provider ||
+        current.sourceMessageId <= consent.grantedMessageId) return false;
     Object.assign(current, result, { status: "ready" });
     return true;
   }
@@ -1010,7 +1050,8 @@ export class MemoryTenantRepository implements TenantRepository {
     const consent = this.state.businessChatAiConsents.get(
       businessChatAiConsentKey(workspaceId, current.connectionId, current.chatHash)
     );
-    if (consent === undefined || consent.provider !== current.provider) return false;
+    if (consent === undefined || consent.provider !== current.provider ||
+        current.sourceMessageId <= consent.grantedMessageId) return false;
     current.status = "unavailable";
     return true;
   }
@@ -1063,6 +1104,12 @@ export class MemoryTenantRepository implements TenantRepository {
     if (!Number.isSafeInteger(nowSeconds)) return 0;
     const cutoff = nowSeconds * 1_000;
     let removed = 0;
+    for (const [key, command] of this.state.businessChatAiConsentCommands) {
+      if (command.expiresAtSeconds <= nowSeconds) {
+        this.state.businessChatAiConsentCommands.delete(key);
+        removed += 1;
+      }
+    }
     for (const [key, consent] of this.state.businessChatAiConsents) {
       if (Date.parse(consent.expiresAt) > cutoff) continue;
       this.state.businessChatAiConsents.delete(key);
