@@ -1,4 +1,10 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type {
+  BusinessChatAiConsentRecord,
+  BusinessChatAiSuggestionInput,
+  BusinessChatAiSuggestionRecord
+} from "./business-chat.ts";
+import type { BusinessChatAiSuggestion } from "./assistant.ts";
 import type { BookingRequestInput, BookingRequestOwnerRecord, FollowUpContactRecord } from "./booking-requests.ts";
 import type {
   AppointmentCalendarRecord,
@@ -100,6 +106,38 @@ export interface BusinessConnectionMappingRepository {
   enableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
   disableConnection(connectionId: string, telegramUserId: string): Promise<string | undefined>;
   tenantForEnabledConnection(connectionId: string): Promise<string | undefined>;
+  ownerForEnabledConnection(connectionId: string): Promise<string | undefined>;
+}
+
+export interface BusinessChatAiRepository {
+  grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void>;
+  activeBusinessChatAiConsent(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    nowSeconds: number
+  ): Promise<BusinessChatAiConsentRecord | undefined>;
+  revokeBusinessChatAiConsent(workspaceId: string, connectionId: string, chatHash: string): Promise<boolean>;
+  createPendingBusinessChatAiSuggestion(
+    workspaceId: string,
+    input: BusinessChatAiSuggestionInput
+  ): Promise<string | undefined>;
+  completeBusinessChatAiSuggestion(
+    workspaceId: string,
+    suggestionId: string,
+    nowSeconds: number,
+    suggestion: BusinessChatAiSuggestion
+  ): Promise<boolean>;
+  markBusinessChatAiSuggestionUnavailable(workspaceId: string, suggestionId: string): Promise<boolean>;
+  listBusinessChatAiSuggestions(workspaceId: string, nowSeconds: number): Promise<BusinessChatAiSuggestionRecord[]>;
+  removeBusinessChatAiSuggestion(workspaceId: string, suggestionId: string): Promise<boolean>;
+  deleteBusinessChatAiSuggestionsByMessages(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageIds: number[]
+  ): Promise<number>;
+  expireBusinessChatAiData(nowSeconds: number): Promise<number>;
 }
 
 export interface ProcessedUpdateRepository {
@@ -133,6 +171,7 @@ export interface TenantRepositorySession extends
   MarketingRepository,
   TelegramOwnerBindingRepository,
   BusinessConnectionMappingRepository,
+  BusinessChatAiRepository,
   ProcessedUpdateRepository,
   OwnerSessionRepository {}
 

@@ -8,12 +8,31 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days.
 3. Public booking and finance: the client-facing request and withdrawal pages are implemented in [Mission 025](MISSION-025.md). [Mission 026](MISSION-026.md) adds optional post-visit follow-up consent, an owner-only contact list, and deletion 12 months after the opted-in completed visit. [Mission 027](MISSION-027.md) opens the existing owner-reviewed AI draft flow from those contacts without sending client identity to the provider. A submitted request remains pending and does not reserve availability; the owner separately confirms it. Atomic reservation at request time, rescheduling, campaign attribution, and payment tracking remain open. No revenue is recorded before confirmed payment.
-4. Mobile UI and branding; test on real devices with pilot owner.
+4. Mobile UI and branding; test on real devices with pilot owner. In a later
+   presentation-architecture step, add a workspace-scoped declarative
+   presentation configuration and shared renderer for layouts, navigation,
+   visible modules, imagery, typography, and terminology. Do not build a visual
+   constructor or per-specialist app copies in the current AI work.
 5. Assistant, retention and marketing: structured outputs, tool permissions, confirmation, token budgets, shareable templates; no autoposting.
    AI work is in progress: [Mission 012](MISSION-012.md) adds a mock-first campaign draft flow with OpenAI and xAI provider adapters. [Mission 013](MISSION-013.md) adds a workspace-scoped reusable brand profile, explicitly saved campaign history, and owner feedback. [Mission 014](MISSION-014.md) adds one-request opt-in use of owner-rated helpful drafts as style and structure examples. [Mission 015](MISSION-015.md) adds owner-selected discount offers with deterministic promotional prices. [Mission 016](MISSION-016.md) adds optional owner-selected calendar periods after removing confirmed appointments. [Mission 017](MISSION-017.md) adds downloadable branded campaign cards rendered locally from one selected service and its catalog prices. [Mission 018](MISSION-018.md) adds owner-reviewed campaign goal and audience ideas. [Mission 019](MISSION-019.md) starts the text-based, read-only owner assistant over active services and currency-separated ledger summaries. [Mission 020](MISSION-020.md) adds on-device voice input for those same read-only assistant questions. [Mission 021](MISSION-021.md) adds an owner-reviewed assistant flow to prepare one-time availability, with a separate final calendar confirmation. [Mission 022](MISSION-022.md) adds assistant-prepared manual ledger entries with exact currency conversion and a separate save confirmation.
-   [Mission 023](MISSION-023.md) extends on-device dictation to assistant availability and ledger commands; transcripts remain editable and never trigger an action automatically. [Mission 024](MISSION-024.md) adds an owner-reviewed, generic customer-message draft using only one selected service's facts, with no customer records and no automatic send. [Mission 027](MISSION-027.md) connects that draft flow to opted-in completed-visit contacts without exposing client identity.
+   [Mission 023](MISSION-023.md) extends on-device dictation to assistant availability and ledger commands; transcripts remain editable and never trigger an action automatically. [Mission 024](MISSION-024.md) adds an owner-reviewed, generic customer-message draft using only one selected service's facts, with no customer records and no automatic send. [Mission 027](MISSION-027.md) connects that draft flow to opted-in completed-visit contacts without exposing client identity. [Mission 028](MISSION-028.md) adds per-chat, provider-specific Telegram consent and manually reviewed booking suggestions; paid chat analysis stays off unless separately enabled.
 6. Pilot, measure usefulness and costs, fix defects.
-7. Admin onboarding, subscription and commercial validation.
+7. Admin onboarding, subscription and commercial validation. After the account
+   and subscription model is defined, implement the separate platform-owner
+   Super Admin area for specialist/workspace management, interface settings,
+   access and subscription status, with narrowly scoped cross-workspace
+   authorization and an audit trail. Keep entitlement management independent
+   from payment integrations: support manual free grants of arbitrary duration,
+   extensions, suspension and restoration without deleting workspace data,
+   automatic expiry, and a reviewable change history. Later payment adapters
+   may extend access only after confirmed payment and must call the same
+   entitlement service as manual actions. This is not part of the current AI or
+   MVP mission.
+8. Before broad commercial onboarding, complete the evidence-based readiness
+   audit in [ARCHITECTURE.md](ARCHITECTURE.md), close the release-critical
+   identity, tenant-isolation, AI-budget, backup/restore, and operations gaps,
+   and verify them with synthetic, real-device, and load checks appropriate
+   to each flow. This gate does not expand the current AI mission.
 Each mission requires test evidence, changed files, known limitations, rollback notes. No secrets or personal data in this public repo. No NEXUS changes.
 
 For database configuration, migration apply/rollback commands, stored fields,

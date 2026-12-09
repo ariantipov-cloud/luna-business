@@ -18,6 +18,12 @@ import {
   type FollowUpContactRecord,
   type FollowUpConsentStatus
 } from "./booking-requests.ts";
+import type {
+  BusinessChatAiConsentRecord,
+  BusinessChatAiSuggestionInput,
+  BusinessChatAiSuggestionRecord
+} from "./business-chat.ts";
+import type { BusinessChatAiSuggestion } from "./assistant.ts";
 import {
   newLedgerEntryId,
   type LedgerEntryInput,
@@ -47,6 +53,12 @@ const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
 const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
 const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
 const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
+const BUSINESS_CHAT_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const BUSINESS_CHAT_AI_PROVIDER_SET = new Set(["openai", "xai"]);
+
+function businessChatAiConsentKey(workspaceId: string, connectionId: string, chatHash: string): string {
+  return JSON.stringify([workspaceId, connectionId, chatHash]);
+}
 
 interface StoredBookingRequest {
   requestId: string;
@@ -110,6 +122,9 @@ interface MemoryState {
   ledgerEntries: Map<string, StoredLedgerEntry>;
   marketingBrandProfiles: Map<string, MarketingBrandProfile>;
   marketingCampaigns: Map<string, StoredMarketingCampaign>;
+  businessChatAiConsents: Map<string, BusinessChatAiConsentRecord>;
+  businessChatAiSuggestions: Map<string, BusinessChatAiSuggestionRecord>;
+  nextBusinessChatAiSuggestionId: number;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -152,7 +167,10 @@ function emptyState(): MemoryState {
     appointments: new Map(),
     ledgerEntries: new Map(),
     marketingBrandProfiles: new Map(),
-    marketingCampaigns: new Map()
+    marketingCampaigns: new Map(),
+    businessChatAiConsents: new Map(),
+    businessChatAiSuggestions: new Map(),
+    nextBusinessChatAiSuggestionId: 1
   };
 }
 
@@ -176,7 +194,10 @@ function cloneState(state: MemoryState): MemoryState {
       ...record,
       brief: { ...record.brief, services: record.brief.services.map((service) => ({ ...service })) },
       feedback: record.feedback === null ? null : { ...record.feedback }
-    }]))
+    }])),
+    businessChatAiConsents: new Map([...state.businessChatAiConsents].map(([key, record]) => [key, { ...record }])),
+    businessChatAiSuggestions: new Map([...state.businessChatAiSuggestions].map(([key, record]) => [key, { ...record }])),
+    nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId
   };
 }
 
@@ -793,12 +814,26 @@ export class MemoryTenantRepository implements TenantRepository {
     const current = this.state.connectionById.get(connectionId);
     if (current === undefined || current.telegramUserId !== telegramUserId || !current.enabled) return undefined;
     current.enabled = false;
+    for (const [key, consent] of this.state.businessChatAiConsents) {
+      if (consent.connectionId !== connectionId) continue;
+      this.state.businessChatAiConsents.delete(key);
+      for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+        if (suggestion.connectionId === connectionId && suggestion.chatHash === consent.chatHash) {
+          this.state.businessChatAiSuggestions.delete(suggestionId);
+        }
+      }
+    }
     return current.workspaceId;
   }
 
   async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {
     const current = this.state.connectionById.get(connectionId);
     return current?.enabled === true ? current.workspaceId : undefined;
+  }
+
+  async ownerForEnabledConnection(connectionId: string): Promise<string | undefined> {
+    const current = this.state.connectionById.get(connectionId);
+    return current?.enabled === true ? current.telegramUserId : undefined;
   }
 
   async claimProcessedUpdate(
@@ -813,6 +848,182 @@ export class MemoryTenantRepository implements TenantRepository {
 
   async forgetProcessedUpdate(updateId: number): Promise<void> {
     this.state.processedUpdates.delete(updateId);
+  }
+
+  async grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void> {
+    const connection = this.state.connectionById.get(record.connectionId);
+    if (!this.state.workspaces.has(workspaceId) || connection?.enabled !== true ||
+        connection.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(record.chatHash) ||
+        !BUSINESS_CHAT_AI_PROVIDER_SET.has(record.provider) || record.clientLabel.length > 100 ||
+        !Number.isFinite(Date.parse(record.grantedAt)) || !Number.isFinite(Date.parse(record.expiresAt)) ||
+        Date.parse(record.expiresAt) <= Date.parse(record.grantedAt)) return;
+    this.state.businessChatAiConsents.set(
+      businessChatAiConsentKey(workspaceId, record.connectionId, record.chatHash),
+      { ...record }
+    );
+  }
+
+  async activeBusinessChatAiConsent(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    nowSeconds: number
+  ): Promise<BusinessChatAiConsentRecord | undefined> {
+    if (!Number.isSafeInteger(nowSeconds) || !BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return undefined;
+    const connection = this.state.connectionById.get(connectionId);
+    if (connection?.enabled !== true || connection.workspaceId !== workspaceId) return undefined;
+    const key = businessChatAiConsentKey(workspaceId, connectionId, chatHash);
+    const record = this.state.businessChatAiConsents.get(key);
+    if (record === undefined || Date.parse(record.expiresAt) <= nowSeconds * 1_000) return undefined;
+    return { ...record };
+  }
+
+  async revokeBusinessChatAiConsent(workspaceId: string, connectionId: string, chatHash: string): Promise<boolean> {
+    if (!BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return false;
+    if (this.state.connectionById.get(connectionId)?.workspaceId !== workspaceId) return false;
+    const key = businessChatAiConsentKey(workspaceId, connectionId, chatHash);
+    const removed = this.state.businessChatAiConsents.delete(key);
+    for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+      if (suggestion.connectionId === connectionId && suggestion.chatHash === chatHash) {
+        this.state.businessChatAiSuggestions.delete(suggestionId);
+      }
+    }
+    return removed;
+  }
+
+  async createPendingBusinessChatAiSuggestion(
+    workspaceId: string,
+    input: BusinessChatAiSuggestionInput
+  ): Promise<string | undefined> {
+    if (!this.state.workspaces.has(workspaceId) || !BUSINESS_CHAT_HASH_PATTERN.test(input.chatHash) ||
+        !BUSINESS_CHAT_AI_PROVIDER_SET.has(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
+        input.sourceMessageId < 1 || !Number.isSafeInteger(input.createdAtSeconds) ||
+        !Number.isFinite(Date.parse(input.expiresAt))) return undefined;
+    const connection = this.state.connectionById.get(input.connectionId);
+    if (connection?.enabled !== true || connection.workspaceId !== workspaceId) return undefined;
+    const consent = this.state.businessChatAiConsents.get(
+      businessChatAiConsentKey(workspaceId, input.connectionId, input.chatHash)
+    );
+    const createdAtMilliseconds = input.createdAtSeconds * 1_000;
+    if (consent === undefined || consent.provider !== input.provider ||
+        Date.parse(consent.expiresAt) <= createdAtMilliseconds ||
+        Date.parse(input.expiresAt) > Date.parse(consent.expiresAt)) return undefined;
+    const duplicate = [...this.state.businessChatAiSuggestions.values()].some((suggestion) =>
+      suggestion.connectionId === input.connectionId && suggestion.chatHash === input.chatHash &&
+      suggestion.sourceMessageId === input.sourceMessageId);
+    if (duplicate) return undefined;
+    const suggestionId = String(this.state.nextBusinessChatAiSuggestionId);
+    this.state.nextBusinessChatAiSuggestionId += 1;
+    this.state.businessChatAiSuggestions.set(suggestionId, {
+      ...input,
+      suggestionId,
+      status: "pending",
+      serviceRequest: null,
+      agreedPrice: null,
+      bookingStatus: null,
+      createdAt: new Date(createdAtMilliseconds).toISOString()
+    });
+    return suggestionId;
+  }
+
+  async completeBusinessChatAiSuggestion(
+    workspaceId: string,
+    suggestionId: string,
+    nowSeconds: number,
+    result: BusinessChatAiSuggestion
+  ): Promise<boolean> {
+    if (!Number.isSafeInteger(nowSeconds)) return false;
+    const current = this.state.businessChatAiSuggestions.get(suggestionId);
+    if (current === undefined || current.status !== "pending" ||
+        this.state.connectionById.get(current.connectionId)?.workspaceId !== workspaceId ||
+        Date.parse(current.expiresAt) <= nowSeconds * 1_000) return false;
+    const consent = await this.activeBusinessChatAiConsent(
+      workspaceId, current.connectionId, current.chatHash, nowSeconds
+    );
+    if (consent === undefined || consent.provider !== current.provider) return false;
+    Object.assign(current, result, { status: "ready" });
+    return true;
+  }
+
+  async markBusinessChatAiSuggestionUnavailable(workspaceId: string, suggestionId: string): Promise<boolean> {
+    const current = this.state.businessChatAiSuggestions.get(suggestionId);
+    if (current === undefined || current.status !== "pending" ||
+        this.state.connectionById.get(current.connectionId)?.workspaceId !== workspaceId) return false;
+    const consent = this.state.businessChatAiConsents.get(
+      businessChatAiConsentKey(workspaceId, current.connectionId, current.chatHash)
+    );
+    if (consent === undefined || consent.provider !== current.provider) return false;
+    current.status = "unavailable";
+    return true;
+  }
+
+  async listBusinessChatAiSuggestions(
+    workspaceId: string,
+    nowSeconds: number
+  ): Promise<BusinessChatAiSuggestionRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds)) return [];
+    return [...this.state.businessChatAiSuggestions.values()]
+      .filter((suggestion) => {
+        const connection = this.state.connectionById.get(suggestion.connectionId);
+        return connection?.enabled === true && connection.workspaceId === workspaceId &&
+          Date.parse(suggestion.expiresAt) > nowSeconds * 1_000;
+      })
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) ||
+        right.suggestionId.localeCompare(left.suggestionId))
+      .map((suggestion) => ({ ...suggestion }));
+  }
+
+  async removeBusinessChatAiSuggestion(workspaceId: string, suggestionId: string): Promise<boolean> {
+    const current = this.state.businessChatAiSuggestions.get(suggestionId);
+    if (current === undefined || this.state.connectionById.get(current.connectionId)?.workspaceId !== workspaceId) {
+      return false;
+    }
+    return this.state.businessChatAiSuggestions.delete(suggestionId);
+  }
+
+  async deleteBusinessChatAiSuggestionsByMessages(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageIds: number[]
+  ): Promise<number> {
+    const connection = this.state.connectionById.get(connectionId);
+    if (connection?.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return 0;
+    const ids = new Set(messageIds);
+    let removed = 0;
+    for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+      if (suggestion.connectionId === connectionId && suggestion.chatHash === chatHash &&
+          ids.has(suggestion.sourceMessageId)) {
+        this.state.businessChatAiSuggestions.delete(suggestionId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  async expireBusinessChatAiData(nowSeconds: number): Promise<number> {
+    if (!Number.isSafeInteger(nowSeconds)) return 0;
+    const cutoff = nowSeconds * 1_000;
+    let removed = 0;
+    for (const [key, consent] of this.state.businessChatAiConsents) {
+      if (Date.parse(consent.expiresAt) > cutoff) continue;
+      this.state.businessChatAiConsents.delete(key);
+      for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+        if (suggestion.connectionId === consent.connectionId && suggestion.chatHash === consent.chatHash) {
+          this.state.businessChatAiSuggestions.delete(suggestionId);
+          removed += 1;
+        }
+      }
+    }
+    for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+      if (Date.parse(suggestion.expiresAt) <= cutoff) {
+        this.state.businessChatAiSuggestions.delete(suggestionId);
+        removed += 1;
+      } else if (suggestion.status === "pending" && Date.parse(suggestion.createdAt) + 5 * 60 * 1_000 <= cutoff) {
+        suggestion.status = "unavailable";
+      }
+    }
+    return removed;
   }
 
   async issueSession(

@@ -478,6 +478,46 @@
               <p class="muted">Loading follow-up contacts…</p>
             </div>
           </section>
+
+          <section class="panel calendar-panel" aria-labelledby="business-chat-ai-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">CLIENT OPT-IN REQUIRED</p>
+                <h2 id="business-chat-ai-title">Telegram chat suggestions</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✦</span>
+            </div>
+            <p id="business-chat-ai-status" class="field-hint" role="status" aria-live="polite">Checking AI setup…</p>
+            <p class="field-hint">After a client opts in for one chat, new text messages may go to only the selected AI provider. LUNA does not store original messages, reply to clients, or change bookings. Review every suggestion yourself. Consent expires within 12 months and can be revoked by the client at any time.</p>
+            <div class="field-row">
+              <label>Selected AI provider
+                <select id="business-chat-ai-provider">
+                  <option value="openai">OpenAI</option>
+                  <option value="xai">xAI (Grok)</option>
+                </select>
+              </label>
+              <label>Consent language
+                <select id="business-chat-ai-language">
+                  <option value="ru">Russian</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+            </div>
+            <button id="business-chat-ai-prepare-consent" class="button button-quiet" type="button" disabled>Prepare consent text</button>
+            <p id="business-chat-ai-consent-status" class="field-hint" role="status" aria-live="polite"></p>
+            <section id="business-chat-ai-consent-preview" class="assistant-result" aria-labelledby="business-chat-ai-consent-preview-title" hidden>
+              <h3 id="business-chat-ai-consent-preview-title" class="subsection-title">Client consent text</h3>
+              <pre id="business-chat-ai-consent-text" class="assistant-action-command"></pre>
+              <p class="field-hint">Copy this text and send it yourself in the selected Telegram chat. LUNA never sends this invitation.</p>
+              <button id="business-chat-ai-copy-consent" class="button button-primary" type="button">Copy consent text</button>
+            </section>
+            <section class="assistant-action" aria-labelledby="business-chat-ai-suggestions-title">
+              <h3 id="business-chat-ai-suggestions-title" class="subsection-title">Owner-reviewed suggestions</h3>
+              <div id="business-chat-ai-suggestions" class="stack-list" aria-live="polite">
+                <p class="muted">Loading AI suggestions…</p>
+              </div>
+            </section>
+          </section>
         </div>
       </div>
     </main>

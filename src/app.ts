@@ -24,6 +24,7 @@ import {
   createOwnerCustomerMessageProviderInput,
   createOwnerAssistantFacts,
   createOwnerAssistantProviderInput,
+  createBusinessChatAiProviderInput,
   createOwnerLedgerEntryProviderInput,
   hashOwnerAvailabilityProviderInput,
   hashOwnerAvailabilityWindow,
@@ -59,6 +60,7 @@ import {
   parseMarketingGenerationRequest,
   parseMarketingStrategyRequest
 } from "./marketing.ts";
+import { businessChatAiConsentNotice, type BusinessChatAiProvider } from "./business-chat.ts";
 import { calculateOpenMarketingWindows, type MarketingOpenWindowFact } from "./marketing-availability.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
@@ -111,6 +113,7 @@ export interface AppOptions {
   botUsername: string;
   repository?: TenantRepository;
   marketingGenerator?: MarketingCampaignGenerator;
+  businessChatAiLiveRequestsEnabled?: boolean;
   nowSeconds?: () => number;
   secureCookies?: boolean;
   sessionPersistenceAvailable?: boolean;
@@ -239,6 +242,18 @@ async function createOwnerSession(
 export function createAppServer(options: AppOptions): Server {
   const repository = options.repository ?? new MemoryTenantRepository();
   const marketingGenerator = options.marketingGenerator ?? new MarketingCampaignGenerator({ liveRequestsEnabled: false });
+  const businessChatAiStatus = () => {
+    const providerStatus = marketingGenerator.status();
+    const enabled = options.businessChatAiLiveRequestsEnabled === true &&
+      options.repository !== undefined && providerStatus.liveRequestsEnabled;
+    return {
+      enabled,
+      providers: {
+        openai: { configured: providerStatus.providers.openai.configured, enabled: enabled && providerStatus.providers.openai.configured },
+        xai: { configured: providerStatus.providers.xai.configured, enabled: enabled && providerStatus.providers.xai.configured }
+      }
+    };
+  };
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const secureCookies = options.secureCookies ?? process.env.NODE_ENV === "production";
   const sessionPersistenceAvailable = options.sessionPersistenceAvailable ?? options.repository !== undefined;
@@ -870,6 +885,49 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "GET" && pathname === "/api/owner/business-chat-ai/status") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      sendJson(response, 200, businessChatAiStatus());
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/business-chat-ai/suggestions") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const suggestions = await repository.listBusinessChatAiSuggestions(access.session.workspaceId, nowSeconds());
+        sendJson(response, 200, {
+          suggestions: suggestions.map(({ suggestionId, clientLabel, provider, status,
+            serviceRequest, agreedPrice, bookingStatus, createdAt, expiresAt }) => ({
+            suggestionId, clientLabel, provider, status,
+            serviceRequest, agreedPrice, bookingStatus, createdAt, expiresAt
+          }))
+        });
+      } catch {
+        sendJson(response, 503, { error: "business_chat_ai_unavailable" });
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/marketing/status") {
       if (hasRequestBody(request) || hasTenantSelectorQuery(requestUrl)) {
         request.resume();
@@ -1390,6 +1448,36 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    const businessChatAiSuggestionDeleteMatch = request.method === "DELETE"
+      ? /^\/api\/owner\/business-chat-ai\/suggestions\/([1-9][0-9]{0,18})$/.exec(pathname)
+      : null;
+    if (businessChatAiSuggestionDeleteMatch !== null) {
+      if (requestUrl.search.length > 0 || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const removed = await repository.removeBusinessChatAiSuggestion(
+          access.session.workspaceId, businessChatAiSuggestionDeleteMatch[1] ?? ""
+        );
+        if (!removed) {
+          sendJson(response, 404, { error: "business_chat_ai_suggestion_not_found" });
+          return;
+        }
+        sendJson(response, 200, { removed: true });
+      } catch {
+        sendJson(response, 503, { error: "business_chat_ai_unavailable" });
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/services") {
       if (hasTenantSelectorQuery(requestUrl)) {
         sendJson(response, 400, { error: "invalid_request" });
@@ -1807,6 +1895,48 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (pathname === "/api/owner/business-chat-ai/consent-notice") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const body = await readJson(request);
+        if (typeof body !== "object" || body === null || Array.isArray(body) ||
+            Object.keys(body).some((key) => key !== "provider" && key !== "language") ||
+            !((body as { provider?: unknown }).provider === "openai" ||
+              (body as { provider?: unknown }).provider === "xai") ||
+            !((body as { language?: unknown }).language === "ru" ||
+              (body as { language?: unknown }).language === "en")) {
+          sendJson(response, 400, { error: "invalid_consent_notice_request" });
+          return;
+        }
+        const provider = (body as { provider: BusinessChatAiProvider }).provider;
+        const language = (body as { language: "ru" | "en" }).language;
+        const status = businessChatAiStatus();
+        if (!status.providers[provider].enabled) {
+          sendJson(response, 409, { error: "business_chat_ai_disabled" });
+          return;
+        }
+        sendJson(response, 200, { notice: businessChatAiConsentNotice(provider, language) });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "business_chat_ai_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
     if (pathname === "/telegram/webhook") {
       if (options.webhookSecret.length === 0) {
         request.resume();
@@ -1821,10 +1951,42 @@ export function createAppServer(options: AppOptions): Server {
 
       try {
         const update = await readJson(request);
-        const outcome = await processTelegramUpdate(update, repository);
+        const status = businessChatAiStatus();
+        const aiReadyProviders = (Object.entries(status.providers) as [BusinessChatAiProvider, { enabled: boolean }][])
+          .filter(([, provider]) => provider.enabled)
+          .map(([provider]) => provider);
+        const outcome = await processTelegramUpdate(update, repository, {
+          nowSeconds: nowSeconds(),
+          chatHashSecret: options.webhookSecret,
+          aiReadyProviders
+        });
         if (outcome.status === "invalid") {
           sendJson(response, 400, { error: "invalid_update" });
           return;
+        }
+        if (outcome.status === "accepted" && outcome.aiMessage !== undefined) {
+          const { connectionId, chatHash, suggestionId, provider, messageText } = outcome.aiMessage;
+          try {
+            const currentConsent = await repository.activeBusinessChatAiConsent(
+              outcome.tenantId, connectionId, chatHash, nowSeconds()
+            );
+            const input = createBusinessChatAiProviderInput(messageText);
+            if (currentConsent?.provider !== provider || input === undefined ||
+                !businessChatAiStatus().providers[provider].enabled) {
+              await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
+            } else {
+              const result = await marketingGenerator.extractBusinessChatFacts(provider, input);
+              await repository.completeBusinessChatAiSuggestion(
+                outcome.tenantId, suggestionId, nowSeconds(), result
+              );
+            }
+          } catch {
+            try {
+              await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
+            } catch {
+              // The stale pending record is marked unavailable by the privacy cleanup job.
+            }
+          }
         }
         sendJson(response, 200, { ok: true });
       } catch (error) {

@@ -22,6 +22,15 @@ const requestList = document.getElementById("request-list");
 const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
 const followUpContactList = document.getElementById("follow-up-contact-list");
+const businessChatAiStatusLabel = document.getElementById("business-chat-ai-status");
+const businessChatAiProviderSelect = document.getElementById("business-chat-ai-provider");
+const businessChatAiLanguageSelect = document.getElementById("business-chat-ai-language");
+const businessChatAiPrepareConsentButton = document.getElementById("business-chat-ai-prepare-consent");
+const businessChatAiConsentStatus = document.getElementById("business-chat-ai-consent-status");
+const businessChatAiConsentPreview = document.getElementById("business-chat-ai-consent-preview");
+const businessChatAiConsentText = document.getElementById("business-chat-ai-consent-text");
+const businessChatAiCopyConsentButton = document.getElementById("business-chat-ai-copy-consent");
+const businessChatAiSuggestionsList = document.getElementById("business-chat-ai-suggestions");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
 const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
@@ -65,6 +74,8 @@ let requests = [];
 let availabilityWindows = [];
 let appointments = [];
 let followUpContacts = [];
+let businessChatAiStatus = null;
+let businessChatAiSuggestions = [];
 let marketingStatus = null;
 let marketingProfile = null;
 let marketingCampaigns = [];
@@ -1356,6 +1367,132 @@ async function loadFollowUpContacts() {
   }
 }
 
+function selectedBusinessChatAiProviderReady() {
+  const provider = businessChatAiProviderSelect.value;
+  return businessChatAiStatus?.enabled === true &&
+    businessChatAiStatus.providers?.[provider]?.enabled === true;
+}
+
+function renderBusinessChatAiStatus() {
+  const providers = businessChatAiStatus?.providers ?? {};
+  const enabledNames = [
+    providers.openai?.enabled ? "OpenAI" : "",
+    providers.xai?.enabled ? "xAI (Grok)" : ""
+  ].filter(Boolean);
+  const configuredNames = [
+    providers.openai?.configured ? "OpenAI" : "",
+    providers.xai?.configured ? "xAI (Grok)" : ""
+  ].filter(Boolean);
+  businessChatAiStatusLabel.textContent = enabledNames.length > 0
+    ? `AI chat analysis is enabled for: ${enabledNames.join(", ")}. A client opt-in is still required for each chat.`
+    : configuredNames.length > 0
+      ? "AI chat analysis is currently switched off. No client messages will be sent to an AI provider."
+      : "AI chat analysis is not configured. No client messages will be sent to an AI provider.";
+  for (const option of businessChatAiProviderSelect.options) {
+    option.disabled = providers[option.value]?.enabled !== true;
+  }
+  if (!selectedBusinessChatAiProviderReady()) {
+    const available = [...businessChatAiProviderSelect.options].find((option) => !option.disabled);
+    if (available) businessChatAiProviderSelect.value = available.value;
+  }
+  businessChatAiPrepareConsentButton.disabled = !selectedBusinessChatAiProviderReady();
+}
+
+async function loadBusinessChatAiStatus() {
+  try {
+    businessChatAiStatus = await requestJson("/api/owner/business-chat-ai/status");
+    renderBusinessChatAiStatus();
+  } catch (error) {
+    businessChatAiStatusLabel.textContent = "Could not verify AI chat settings. Chat analysis remains unavailable.";
+    businessChatAiPrepareConsentButton.disabled = true;
+    showApiFailure("Checking AI chat settings", error);
+  }
+}
+
+function renderBusinessChatAiSuggestions() {
+  businessChatAiSuggestionsList.replaceChildren();
+  if (businessChatAiSuggestions.length === 0) {
+    businessChatAiSuggestionsList.append(emptyState("No AI suggestions are available."));
+    return;
+  }
+  for (const suggestion of businessChatAiSuggestions) {
+    const card = document.createElement("article");
+    card.className = "item-card";
+    card.append(textElement("h4", suggestion.clientLabel));
+    card.append(textElement("p", `${suggestion.provider === "openai" ? "OpenAI" : "xAI (Grok)"} · ${formatUtc(suggestion.createdAt)}`, "field-hint"));
+    if (suggestion.status === "pending") {
+      card.append(textElement("p", "Processing one new message…"));
+    } else if (suggestion.status === "unavailable") {
+      card.append(textElement("p", "The message could not be analyzed. It was not retried automatically."));
+    } else {
+      card.append(textElement("p", `Booking status: ${suggestion.bookingStatus ?? "unclear"}`));
+      if (suggestion.serviceRequest) card.append(textElement("p", `Service request: ${suggestion.serviceRequest}`));
+      if (suggestion.agreedPrice) card.append(textElement("p", `Agreed price: ${suggestion.agreedPrice}`));
+      if (!suggestion.serviceRequest && !suggestion.agreedPrice) {
+        card.append(textElement("p", "No explicit service request or agreed price was found."));
+      }
+    }
+    card.append(textElement("p", `Suggestion is removed after: ${formatUtc(suggestion.expiresAt)}`, "field-hint"));
+    card.append(makeButton("Delete suggestion", "button button-quiet button-small", () => {
+      void deleteBusinessChatAiSuggestion(suggestion);
+    }));
+    businessChatAiSuggestionsList.append(card);
+  }
+}
+
+async function loadBusinessChatAiSuggestions() {
+  try {
+    const result = await requestJson("/api/owner/business-chat-ai/suggestions");
+    businessChatAiSuggestions = result.suggestions;
+    renderBusinessChatAiSuggestions();
+  } catch (error) {
+    renderLoadError(businessChatAiSuggestionsList, "Could not load AI suggestions.", loadBusinessChatAiSuggestions);
+    showApiFailure("Loading AI chat suggestions", error);
+  }
+}
+
+async function prepareBusinessChatAiConsent() {
+  if (!requireActiveSession() || !selectedBusinessChatAiProviderReady()) return;
+  businessChatAiPrepareConsentButton.disabled = true;
+  businessChatAiConsentStatus.textContent = "Preparing the consent text…";
+  try {
+    const result = await requestJson("/api/owner/business-chat-ai/consent-notice", {
+      method: "POST",
+      body: JSON.stringify({ provider: businessChatAiProviderSelect.value, language: businessChatAiLanguageSelect.value })
+    });
+    businessChatAiConsentText.textContent = result.notice.text;
+    businessChatAiConsentPreview.hidden = false;
+    businessChatAiConsentStatus.textContent = "Review the notice, then copy and send it yourself to one Telegram chat.";
+  } catch (error) {
+    showApiFailure("Preparing the client consent text", error);
+    businessChatAiConsentStatus.textContent = "Could not prepare the consent text.";
+  } finally {
+    businessChatAiPrepareConsentButton.disabled = !selectedBusinessChatAiProviderReady();
+  }
+}
+
+async function copyBusinessChatAiConsent() {
+  const text = businessChatAiConsentText.textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    businessChatAiConsentStatus.textContent = "Consent text copied. Send it yourself in the selected Telegram chat.";
+  } catch {
+    businessChatAiConsentStatus.textContent = "Could not copy the text. Select it and copy manually.";
+  }
+}
+
+async function deleteBusinessChatAiSuggestion(suggestion) {
+  if (!requireActiveSession() || !window.confirm("Delete this AI suggestion?")) return;
+  try {
+    await api(`/api/owner/business-chat-ai/suggestions/${encodeURIComponent(suggestion.suggestionId)}`, { method: "DELETE" });
+    businessChatAiSuggestions = businessChatAiSuggestions.filter((item) => item.suggestionId !== suggestion.suggestionId);
+    renderBusinessChatAiSuggestions();
+  } catch (error) {
+    showApiFailure("Deleting the AI suggestion", error);
+  }
+}
+
 async function completeAppointment(appointment) {
   if (!requireActiveSession()) return;
   try {
@@ -1526,7 +1663,8 @@ async function deleteLedgerEntry(entry) {
 async function loadDashboard() {
   await Promise.all([
     loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
-    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus()
+    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
+    loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions()
   ]);
 }
 
@@ -1666,6 +1804,13 @@ async function initialize() {
   marketingVisualPalette.addEventListener("change", renderMarketingVisualCard);
   marketingVisualDownloadButton.addEventListener("click", downloadMarketingVisualCard);
   marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
+  businessChatAiProviderSelect.addEventListener("change", () => {
+    businessChatAiConsentPreview.hidden = true;
+    businessChatAiConsentStatus.textContent = "";
+    renderBusinessChatAiStatus();
+  });
+  businessChatAiPrepareConsentButton.addEventListener("click", () => { void prepareBusinessChatAiConsent(); });
+  businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {

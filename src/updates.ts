@@ -1,9 +1,28 @@
 import type { TelegramEventType, TenantRepository } from "./repository.ts";
+import {
+  businessChatAiConsentExpiry,
+  hashBusinessChatId,
+  parseBusinessChatAiConsentCommand,
+  parseTelegramBusinessChatEvent,
+  type BusinessChatAiProvider
+} from "./business-chat.ts";
 
 type JsonRecord = Record<string, unknown>;
 
 export type UpdateOutcome =
-  | { status: "accepted"; eventType: string; tenantId: string; updateId: number }
+  | {
+      status: "accepted";
+      eventType: string;
+      tenantId: string;
+      updateId: number;
+      aiMessage?: {
+        connectionId: string;
+        chatHash: string;
+        suggestionId: string;
+        provider: BusinessChatAiProvider;
+        messageText: string;
+      };
+    }
   | { status: "duplicate"; updateId: number }
   | { status: "ignored" }
   | { status: "invalid" };
@@ -20,6 +39,12 @@ interface EventDetails {
   eventType: TelegramEventType;
   connectionId: string;
   connectionUpdate?: { ownerId: string; enabled: boolean };
+}
+
+export interface TelegramUpdateProcessingOptions {
+  nowSeconds: number;
+  chatHashSecret: string;
+  aiReadyProviders: readonly BusinessChatAiProvider[];
 }
 
 function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invalid" {
@@ -60,10 +85,15 @@ function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invali
   return "ignored";
 }
 
-/** Routes only event metadata; message text and media are never retained. */
+/** Keeps message text transient; only an opted-in live AI request may consume it. */
 export async function processTelegramUpdate(
   rawUpdate: unknown,
-  repository: TenantRepository
+  repository: TenantRepository,
+  options: TelegramUpdateProcessingOptions = {
+    nowSeconds: Math.floor(Date.now() / 1_000),
+    chatHashSecret: "",
+    aiReadyProviders: []
+  }
 ): Promise<UpdateOutcome> {
   if (!isRecord(rawUpdate) || typeof rawUpdate.update_id !== "number" ||
       !Number.isSafeInteger(rawUpdate.update_id) || rawUpdate.update_id < 0) {
@@ -75,6 +105,7 @@ export async function processTelegramUpdate(
   if (details === "ignored") return { status: "ignored" };
 
   const updateId = rawUpdate.update_id;
+  const chatEvent = parseTelegramBusinessChatEvent(rawUpdate);
   return repository.transaction(async (transaction) => {
     if (!await transaction.claimProcessedUpdate(updateId, details.eventType, details.connectionId)) {
       return { status: "duplicate", updateId };
@@ -92,6 +123,72 @@ export async function processTelegramUpdate(
     if (tenantId === undefined) {
       await transaction.forgetProcessedUpdate(updateId);
       return { status: "ignored" };
+    }
+
+    if (chatEvent !== undefined && chatEvent.connectionId === details.connectionId) {
+      const chatHash = options.chatHashSecret.length === 0 ? undefined
+        : hashBusinessChatId(tenantId, details.connectionId, chatEvent.chatId, options.chatHashSecret);
+      if (chatHash !== undefined && chatEvent.type === "new" && details.eventType === "business_message" &&
+          chatEvent.senderId !== undefined && !chatEvent.senderIsBot &&
+          chatEvent.text !== undefined && chatEvent.text.length <= 4_000) {
+        const ownerId = await transaction.ownerForEnabledConnection(details.connectionId);
+        if (ownerId !== undefined && String(chatEvent.senderId) !== ownerId) {
+          const command = parseBusinessChatAiConsentCommand(chatEvent.text);
+          if (command?.type === "opt_in") {
+            const expiresAt = businessChatAiConsentExpiry(options.nowSeconds);
+            if (expiresAt !== undefined) {
+              await transaction.grantBusinessChatAiConsent(tenantId, {
+                connectionId: details.connectionId,
+                chatHash,
+                clientLabel: chatEvent.clientLabel,
+                provider: command.provider,
+                grantedAt: new Date(options.nowSeconds * 1_000).toISOString(),
+                expiresAt
+              });
+            }
+          } else if (command?.type === "opt_out") {
+            await transaction.revokeBusinessChatAiConsent(tenantId, details.connectionId, chatHash);
+          } else if (options.aiReadyProviders.length > 0) {
+            const consent = await transaction.activeBusinessChatAiConsent(
+              tenantId, details.connectionId, chatHash, options.nowSeconds
+            );
+            if (consent !== undefined && options.aiReadyProviders.includes(consent.provider)) {
+              const suggestionId = await transaction.createPendingBusinessChatAiSuggestion(tenantId, {
+                connectionId: details.connectionId,
+                chatHash,
+                clientLabel: chatEvent.clientLabel,
+                provider: consent.provider,
+                sourceMessageId: chatEvent.messageId,
+                createdAtSeconds: options.nowSeconds,
+                expiresAt: consent.expiresAt
+              });
+              if (suggestionId !== undefined) {
+                return {
+                  status: "accepted",
+                  eventType: details.eventType,
+                  tenantId,
+                  updateId,
+                  aiMessage: {
+                    connectionId: details.connectionId,
+                    chatHash,
+                    suggestionId,
+                    provider: consent.provider,
+                    messageText: chatEvent.text
+                  }
+                };
+              }
+            }
+          }
+        }
+      } else if (chatHash !== undefined && chatEvent.type === "edited") {
+        await transaction.deleteBusinessChatAiSuggestionsByMessages(
+          tenantId, details.connectionId, chatHash, [chatEvent.messageId]
+        );
+      } else if (chatHash !== undefined && chatEvent.type === "deleted") {
+        await transaction.deleteBusinessChatAiSuggestionsByMessages(
+          tenantId, details.connectionId, chatHash, chatEvent.messageIds
+        );
+      }
     }
 
     return { status: "accepted", eventType: details.eventType, tenantId, updateId };

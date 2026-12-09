@@ -131,6 +131,25 @@ export interface OwnerCustomerMessageProviderInput {
   service: { title: string; description: string; descriptionTruncated: boolean };
 }
 
+export interface BusinessChatAiProviderInput {
+  task: "extract_booking_facts_from_one_new_message";
+  messageText: string;
+}
+
+export type BusinessChatBookingStatus =
+  | "inquiry"
+  | "price_agreed"
+  | "booking_requested"
+  | "booking_confirmed"
+  | "cancellation_requested"
+  | "unclear";
+
+export interface BusinessChatAiSuggestion {
+  serviceRequest: string | null;
+  agreedPrice: string | null;
+  bookingStatus: BusinessChatBookingStatus;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -411,6 +430,48 @@ export function createOwnerCustomerMessageProviderInput(
       description,
       descriptionTruncated: service.description.length > description.length
     }
+  };
+}
+
+export function createBusinessChatAiProviderInput(messageText: unknown): BusinessChatAiProviderInput | undefined {
+  if (typeof messageText !== "string") return undefined;
+  const normalized = messageText.trim();
+  if (normalized.length === 0 || normalized.length > 4_000) return undefined;
+  return { task: "extract_booking_facts_from_one_new_message", messageText: normalized };
+}
+
+export function parseBusinessChatAiSuggestion(value: unknown): BusinessChatAiSuggestion | undefined {
+  let parsed = value;
+  if (typeof value === "string") {
+    if (value.length > 1_200) return undefined;
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isRecord(parsed) ||
+      !hasOnlyFields(parsed, new Set(["serviceRequest", "agreedPrice", "bookingStatus"])) ||
+      !(parsed.serviceRequest === null || typeof parsed.serviceRequest === "string") ||
+      !(parsed.agreedPrice === null || typeof parsed.agreedPrice === "string") ||
+      !["inquiry", "price_agreed", "booking_requested", "booking_confirmed", "cancellation_requested", "unclear"]
+        .includes(String(parsed.bookingStatus))) return undefined;
+
+  const serviceRequest = typeof parsed.serviceRequest === "string" ? parsed.serviceRequest.trim() : null;
+  const agreedPrice = typeof parsed.agreedPrice === "string" ? parsed.agreedPrice.trim() : null;
+  if ((serviceRequest !== null && (serviceRequest.length === 0 || serviceRequest.length > 400 ||
+       /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(serviceRequest) ||
+       /(?:\+|00)\s*\d{1,3}(?:[\s().-]*\d){7,14}\b/u.test(serviceRequest) ||
+       /\b(?:https?:\/\/|www\.)\S+/iu.test(serviceRequest) ||
+       /@[A-Z0-9_]{5,32}\b/iu.test(serviceRequest))) ||
+      (agreedPrice !== null && (agreedPrice.length === 0 || agreedPrice.length > 40 ||
+       !/^(?:[A-Z]{3}\s*)?\d{1,8}(?:[.,]\d{1,2})?(?:\s*(?:[A-Z]{3}|руб(?:лей|ля|\.)?|[$€£¥₹₽]))?$/iu.test(agreedPrice)))) {
+    return undefined;
+  }
+  return {
+    serviceRequest,
+    agreedPrice,
+    bookingStatus: parsed.bookingStatus as BusinessChatBookingStatus
   };
 }
 

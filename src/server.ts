@@ -12,24 +12,26 @@ const botToken = process.env.TELEGRAM_BOT_TOKEN;
 const databaseUrl = databaseUrlFromEnvironment();
 const pool = databaseUrl === undefined ? undefined : createSqlPool(databaseUrl);
 const repository = pool === undefined ? undefined : createPostgresTenantRepository(pool);
-const cleanupFollowUpContacts = async () => {
+const cleanupPrivacyData = async () => {
   if (repository === undefined) return;
   try {
     await repository.expireFollowUpContactData(Math.floor(Date.now() / 1_000));
+    await repository.expireBusinessChatAiData(Math.floor(Date.now() / 1_000));
   } catch {
-    process.stderr.write("LUNA follow-up privacy cleanup failed\n");
+    process.stderr.write("LUNA privacy cleanup failed\n");
   }
 };
-let followUpCleanupTimer: ReturnType<typeof setInterval> | undefined;
+let privacyCleanupTimer: ReturnType<typeof setInterval> | undefined;
 if (repository !== undefined) {
-  void cleanupFollowUpContacts();
-  followUpCleanupTimer = setInterval(() => { void cleanupFollowUpContacts(); }, 60 * 60 * 1_000);
-  followUpCleanupTimer.unref();
+  void cleanupPrivacyData();
+  privacyCleanupTimer = setInterval(() => { void cleanupPrivacyData(); }, 60 * 60 * 1_000);
+  privacyCleanupTimer.unref();
 }
 const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
   marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(),
+  businessChatAiLiveRequestsEnabled: process.env.AI_CHAT_LIVE_REQUESTS_ENABLED === "true",
   ...(repository === undefined ? {} : { repository }),
   ...(botToken === undefined ? {} : { botToken }),
   sessionPersistenceAvailable: pool !== undefined
@@ -37,7 +39,7 @@ const server = createAppServer({
 
 if (pool !== undefined) {
   server.on("close", () => {
-    if (followUpCleanupTimer !== undefined) clearInterval(followUpCleanupTimer);
+    if (privacyCleanupTimer !== undefined) clearInterval(privacyCleanupTimer);
     void pool.end();
   });
 }

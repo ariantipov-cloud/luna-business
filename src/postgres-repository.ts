@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type {
+  BusinessChatAiConsentRecord,
+  BusinessChatAiSuggestionInput,
+  BusinessChatAiSuggestionRecord
+} from "./business-chat.ts";
+import type { BusinessChatAiSuggestion } from "./assistant.ts";
 import {
   BOOKING_FOLLOW_UP_CONSENT_NOTICE,
   type BookingRequestInput,
@@ -1220,7 +1226,14 @@ export class PostgresTenantRepository implements TenantRepository {
        RETURNING workspace_id`,
       [connectionId, telegramUserId]
     );
-    return firstValue(result, "workspace_id") as string | undefined;
+    const workspaceId = firstValue(result, "workspace_id") as string | undefined;
+    if (workspaceId !== undefined) {
+      await this.queryable.query(
+        "DELETE FROM business_chat_ai_consents WHERE workspace_id = $1 AND connection_id = $2",
+        [workspaceId, connectionId]
+      );
+    }
+    return workspaceId;
   }
 
   async tenantForEnabledConnection(connectionId: string): Promise<string | undefined> {
@@ -1229,6 +1242,252 @@ export class PostgresTenantRepository implements TenantRepository {
       [connectionId]
     );
     return firstValue(result, "workspace_id") as string | undefined;
+  }
+
+  async ownerForEnabledConnection(connectionId: string): Promise<string | undefined> {
+    const result = await this.queryable.query<{ telegram_user_id: string }>(
+      "SELECT telegram_user_id FROM business_connections WHERE connection_id = $1 AND is_enabled = TRUE",
+      [connectionId]
+    );
+    return firstValue(result, "telegram_user_id") as string | undefined;
+  }
+
+  async grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void> {
+    if (!IDENTIFIER_PATTERN.test(record.connectionId) || !/^[a-f0-9]{64}$/.test(record.chatHash) ||
+        !["openai", "xai"].includes(record.provider) || record.clientLabel.length > 100 ||
+        !Number.isFinite(Date.parse(record.grantedAt)) || !Number.isFinite(Date.parse(record.expiresAt)) ||
+        Date.parse(record.expiresAt) <= Date.parse(record.grantedAt)) return;
+    await this.queryable.query(
+      `INSERT INTO business_chat_ai_consents
+         (workspace_id, connection_id, chat_hash, client_label, provider, consent_version, granted_at, expires_at)
+       SELECT $1, $2, $3, $4, $5, 'telegram-chat-ai-v1', to_timestamp($6), to_timestamp($7)
+       FROM business_connections
+       WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
+       ON CONFLICT (workspace_id, connection_id, chat_hash) DO UPDATE
+         SET client_label = EXCLUDED.client_label, provider = EXCLUDED.provider,
+             consent_version = EXCLUDED.consent_version, granted_at = EXCLUDED.granted_at,
+             expires_at = EXCLUDED.expires_at`,
+      [workspaceId, record.connectionId, record.chatHash, record.clientLabel, record.provider,
+        Math.floor(Date.parse(record.grantedAt) / 1_000), Math.floor(Date.parse(record.expiresAt) / 1_000)]
+    );
+  }
+
+  async activeBusinessChatAiConsent(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    nowSeconds: number
+  ): Promise<BusinessChatAiConsentRecord | undefined> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+        !Number.isSafeInteger(nowSeconds)) return undefined;
+    const result = await this.queryable.query<{
+      connection_id: string;
+      chat_hash: string;
+      client_label: string;
+      provider: "openai" | "xai";
+      granted_at: string;
+      expires_at: string;
+    }>(
+      `SELECT connection_id, chat_hash, client_label, provider,
+              granted_at::text AS granted_at, expires_at::text AS expires_at
+       FROM business_chat_ai_consents
+       WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
+         AND expires_at > to_timestamp($4)`,
+      [workspaceId, connectionId, chatHash, nowSeconds]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      connectionId: row.connection_id,
+      chatHash: row.chat_hash,
+      clientLabel: row.client_label,
+      provider: row.provider,
+      grantedAt: new Date(row.granted_at).toISOString(),
+      expiresAt: new Date(row.expires_at).toISOString()
+    };
+  }
+
+  async revokeBusinessChatAiConsent(workspaceId: string, connectionId: string, chatHash: string): Promise<boolean> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash)) return false;
+    const result = await this.queryable.query(
+      `DELETE FROM business_chat_ai_consents
+       WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
+       RETURNING chat_hash`,
+      [workspaceId, connectionId, chatHash]
+    );
+    return result.rows.length === 1;
+  }
+
+  async createPendingBusinessChatAiSuggestion(
+    workspaceId: string,
+    input: BusinessChatAiSuggestionInput
+  ): Promise<string | undefined> {
+    if (!IDENTIFIER_PATTERN.test(input.connectionId) || !/^[a-f0-9]{64}$/.test(input.chatHash) ||
+        !["openai", "xai"].includes(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
+        input.sourceMessageId < 1 || !Number.isSafeInteger(input.createdAtSeconds)) return undefined;
+    const result = await this.queryable.query<{ suggestion_id: string | number }>(
+      `INSERT INTO business_chat_ai_suggestions
+         (workspace_id, connection_id, chat_hash, client_label, provider, source_message_id,
+          status, service_request, agreed_price, booking_status, created_at, expires_at)
+       SELECT $1, consent.connection_id, consent.chat_hash, consent.client_label, consent.provider, $5,
+              'pending', NULL, NULL, NULL, to_timestamp($6), consent.expires_at
+       FROM business_chat_ai_consents AS consent
+       JOIN business_connections AS connection
+         ON connection.workspace_id = consent.workspace_id AND connection.connection_id = consent.connection_id
+       WHERE consent.workspace_id = $1 AND consent.connection_id = $2 AND consent.chat_hash = $3
+         AND consent.provider = $4 AND consent.expires_at > to_timestamp($6)
+         AND connection.is_enabled = TRUE
+       ON CONFLICT (workspace_id, connection_id, chat_hash, source_message_id) DO NOTHING
+       RETURNING suggestion_id`,
+      [workspaceId, input.connectionId, input.chatHash, input.provider, input.sourceMessageId, input.createdAtSeconds]
+    );
+    const id = result.rows[0]?.suggestion_id;
+    return id === undefined ? undefined : String(id);
+  }
+
+  async completeBusinessChatAiSuggestion(
+    workspaceId: string,
+    suggestionId: string,
+    nowSeconds: number,
+    suggestion: BusinessChatAiSuggestion
+  ): Promise<boolean> {
+    if (!/^[1-9][0-9]{0,18}$/.test(suggestionId) || !Number.isSafeInteger(nowSeconds)) return false;
+    const result = await this.queryable.query(
+      `UPDATE business_chat_ai_suggestions AS suggestion
+       SET status = 'ready', service_request = $3, agreed_price = $4, booking_status = $5
+       WHERE suggestion.workspace_id = $1 AND suggestion.suggestion_id = $2 AND suggestion.status = 'pending'
+         AND suggestion.expires_at > to_timestamp($6)
+         AND EXISTS (
+           SELECT 1 FROM business_chat_ai_consents AS consent
+           WHERE consent.workspace_id = suggestion.workspace_id
+             AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
+             AND consent.provider = suggestion.provider AND consent.expires_at > to_timestamp($6)
+         )
+       RETURNING suggestion.suggestion_id`,
+      [workspaceId, suggestionId, suggestion.serviceRequest, suggestion.agreedPrice, suggestion.bookingStatus, nowSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async markBusinessChatAiSuggestionUnavailable(workspaceId: string, suggestionId: string): Promise<boolean> {
+    if (!/^[1-9][0-9]{0,18}$/.test(suggestionId)) return false;
+    const result = await this.queryable.query(
+      `UPDATE business_chat_ai_suggestions AS suggestion
+       SET status = 'unavailable'
+       WHERE suggestion.workspace_id = $1 AND suggestion.suggestion_id = $2 AND suggestion.status = 'pending'
+         AND EXISTS (
+           SELECT 1 FROM business_chat_ai_consents AS consent
+           WHERE consent.workspace_id = suggestion.workspace_id
+             AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
+             AND consent.provider = suggestion.provider
+         )
+       RETURNING suggestion.suggestion_id`,
+      [workspaceId, suggestionId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async listBusinessChatAiSuggestions(
+    workspaceId: string,
+    nowSeconds: number
+  ): Promise<BusinessChatAiSuggestionRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds)) return [];
+    const result = await this.queryable.query<{
+      suggestion_id: string | number;
+      connection_id: string;
+      chat_hash: string;
+      client_label: string;
+      provider: "openai" | "xai";
+      source_message_id: string | number;
+      status: "pending" | "ready" | "unavailable";
+      service_request: string | null;
+      agreed_price: string | null;
+      booking_status: BusinessChatAiSuggestionRecord["bookingStatus"];
+      created_at: string;
+      expires_at: string;
+    }>(
+      `SELECT suggestion.suggestion_id, suggestion.connection_id, suggestion.chat_hash,
+              suggestion.client_label, suggestion.provider, suggestion.source_message_id,
+              suggestion.status, suggestion.service_request, suggestion.agreed_price,
+              suggestion.booking_status, suggestion.created_at::text AS created_at,
+              suggestion.expires_at::text AS expires_at
+       FROM business_chat_ai_suggestions AS suggestion
+       JOIN business_connections AS connection
+         ON connection.workspace_id = suggestion.workspace_id AND connection.connection_id = suggestion.connection_id
+       WHERE suggestion.workspace_id = $1 AND suggestion.expires_at > to_timestamp($2)
+         AND connection.is_enabled = TRUE
+       ORDER BY suggestion.created_at DESC, suggestion.suggestion_id DESC
+       LIMIT 100`,
+      [workspaceId, nowSeconds]
+    );
+    return result.rows.map((row) => ({
+      suggestionId: String(row.suggestion_id),
+      connectionId: row.connection_id,
+      chatHash: row.chat_hash,
+      clientLabel: row.client_label,
+      provider: row.provider,
+      sourceMessageId: Number(row.source_message_id),
+      status: row.status,
+      serviceRequest: row.service_request,
+      agreedPrice: row.agreed_price,
+      bookingStatus: row.booking_status,
+      createdAtSeconds: Math.floor(Date.parse(row.created_at) / 1_000),
+      expiresAt: new Date(row.expires_at).toISOString(),
+      createdAt: new Date(row.created_at).toISOString()
+    }));
+  }
+
+  async removeBusinessChatAiSuggestion(workspaceId: string, suggestionId: string): Promise<boolean> {
+    if (!/^[1-9][0-9]{0,18}$/.test(suggestionId)) return false;
+    const result = await this.queryable.query(
+      `DELETE FROM business_chat_ai_suggestions
+       WHERE workspace_id = $1 AND suggestion_id = $2
+       RETURNING suggestion_id`,
+      [workspaceId, suggestionId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async deleteBusinessChatAiSuggestionsByMessages(
+    workspaceId: string,
+    connectionId: string,
+    chatHash: string,
+    messageIds: number[]
+  ): Promise<number> {
+    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+        messageIds.length === 0 || !messageIds.every((id) => Number.isSafeInteger(id) && id > 0)) return 0;
+    const result = await this.queryable.query(
+      `DELETE FROM business_chat_ai_suggestions
+       WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
+         AND source_message_id = ANY($4::bigint[])
+       RETURNING suggestion_id`,
+      [workspaceId, connectionId, chatHash, messageIds]
+    );
+    return result.rows.length;
+  }
+
+  async expireBusinessChatAiData(nowSeconds: number): Promise<number> {
+    if (!Number.isSafeInteger(nowSeconds)) return 0;
+    const unavailable = await this.queryable.query(
+      `UPDATE business_chat_ai_suggestions SET status = 'unavailable'
+       WHERE status = 'pending' AND created_at <= to_timestamp($1 - 300)
+         AND expires_at > to_timestamp($1)
+       RETURNING suggestion_id`,
+      [nowSeconds]
+    );
+    const expired = await this.queryable.query(
+      `DELETE FROM business_chat_ai_suggestions
+       WHERE expires_at <= to_timestamp($1)
+       RETURNING suggestion_id`,
+      [nowSeconds]
+    );
+    const consents = await this.queryable.query(
+      `DELETE FROM business_chat_ai_consents
+       WHERE expires_at <= to_timestamp($1)
+       RETURNING chat_hash`,
+      [nowSeconds]
+    );
+    return (unavailable.rowCount ?? unavailable.rows.length) +
+      (expired.rowCount ?? expired.rows.length) + (consents.rowCount ?? consents.rows.length);
   }
 
   async claimProcessedUpdate(

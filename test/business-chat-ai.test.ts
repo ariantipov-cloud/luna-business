@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { createAppServer } from "../src/app.ts";
+import { createPostgresTenantRepository } from "../src/database.ts";
+import { businessChatAiConsentExpiry, businessChatAiConsentNotice, hashBusinessChatId } from "../src/business-chat.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import { runMigrations } from "../src/migrations.ts";
+import { MarketingCampaignGenerator } from "../src/marketing.ts";
+import type { SqlClient, SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
+import {
+  SYNTHETIC_BOT_TOKEN,
+  SYNTHETIC_CONNECTION_ID,
+  SYNTHETIC_OWNER_ID,
+  SYNTHETIC_TENANT_ID,
+  SYNTHETIC_WEBHOOK_SECRET,
+  syntheticConnectionUpdate
+} from "../synthetic-fixtures.ts";
+
+const NOW_SECONDS = 1_800_000_000;
+const OWNER_TOKEN = "A".repeat(43);
+const OTHER_OWNER_TOKEN = "B".repeat(43);
+const OTHER_OWNER_ID = "700000002";
+const OTHER_WORKSPACE_ID = "tenant_demo_002";
+
+function createPostgresHarness(): { database: PGlite; pool: SqlPool } {
+  const database = new PGlite();
+  const query = async <Row extends Record<string, unknown> = Record<string, unknown>>(
+    sql: string,
+    parameters?: readonly unknown[]
+  ): Promise<SqlQueryResult<Row>> => {
+    const result = await database.query<Row>(sql, parameters === undefined ? undefined : [...parameters] as never[]);
+    return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length };
+  };
+  const client: SqlClient = { query, release: () => undefined };
+  const pool: SqlPool = { query, connect: async () => client, end: () => database.close() };
+  return { database, pool };
+}
+
+test("business-chat consent is explicit, provider-specific, hashed by tenant and expires within 12 months", () => {
+  const notice = businessChatAiConsentNotice("xai", "ru");
+  assert.equal(notice.version, "telegram-chat-ai-v1");
+  assert.equal(notice.provider, "xai");
+  assert.match(notice.text, /только выбранному AI-провайдеру \(xAI \(Grok\)\)/u);
+  assert.match(notice.text, /#LUNA_AI_YES_GROK/u);
+  assert.match(notice.text, /#LUNA_AI_STOP/u);
+  assert.notEqual(
+    hashBusinessChatId("workspace_a", "connection_a", 100, "synthetic-secret"),
+    hashBusinessChatId("workspace_b", "connection_a", 100, "synthetic-secret")
+  );
+  const expiry = businessChatAiConsentExpiry(NOW_SECONDS);
+  assert.equal(Date.parse(expiry ?? "") - NOW_SECONDS * 1_000, 365 * 24 * 60 * 60 * 1_000);
+});
+
+test("business-chat AI stays disabled unless its dedicated flag is enabled", async () => {
+  const repository = new MemoryTenantRepository();
+  await repository.createWorkspace(SYNTHETIC_TENANT_ID);
+  await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+  await repository.issueSession(
+    createHash("sha256").update(OWNER_TOKEN).digest("hex"),
+    SYNTHETIC_OWNER_ID,
+    SYNTHETIC_TENANT_ID,
+    NOW_SECONDS + 100_000
+  );
+  let providerCalls = 0;
+  const server = createAppServer({
+    webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
+    botUsername: "synthetic_business_chat_disabled_bot",
+    repository,
+    marketingGenerator: new MarketingCampaignGenerator({
+      liveRequestsEnabled: true,
+      openAiApiKey: "synthetic-openai-key",
+      xaiApiKey: "synthetic-xai-key",
+      fetcher: async () => {
+        providerCalls += 1;
+        throw new Error("Disabled chat AI must not make provider calls");
+      }
+    }),
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  try {
+    const origin = "http://127.0.0.1:" + address.port;
+    const owner = { cookie: "luna_session=" + OWNER_TOKEN };
+    const status = await fetch(origin + "/api/owner/business-chat-ai/status", { headers: owner });
+    assert.deepEqual(await status.json(), {
+      enabled: false,
+      providers: {
+        openai: { configured: true, enabled: false },
+        xai: { configured: true, enabled: false }
+      }
+    });
+    const notice = await fetch(origin + "/api/owner/business-chat-ai/consent-notice", {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", language: "ru" })
+    });
+    assert.equal(notice.status, 409);
+    assert.equal((await notice.json() as { error: string }).error, "business_chat_ai_disabled");
+    assert.equal(providerCalls, 0);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("Telegram chat AI processes only opted-in messages, isolates owners, and retains no raw text", async () => {
+  const { pool } = createPostgresHarness();
+  let providerCalls = 0;
+  const providerUrls: string[] = [];
+  const providerBodies: Array<Record<string, unknown>> = [];
+  const repository = createPostgresTenantRepository(pool);
+  const server = createAppServer({
+    webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_business_chat_bot",
+    repository,
+    businessChatAiLiveRequestsEnabled: true,
+    marketingGenerator: new MarketingCampaignGenerator({
+      liveRequestsEnabled: true,
+      openAiApiKey: "synthetic-openai-key",
+      xaiApiKey: "synthetic-xai-key",
+      fetcher: async (url, init = {}) => {
+        providerCalls += 1;
+        providerUrls.push(String(url));
+        providerBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          output_text: JSON.stringify({
+            serviceRequest: "Synthetic consultation",
+            agreedPrice: "USD 80",
+            bookingStatus: "inquiry"
+          })
+        }), { status: 200 });
+      }
+    }),
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+
+  try {
+    await runMigrations(pool, "up");
+    assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.createWorkspace(OTHER_WORKSPACE_ID), true);
+    assert.equal(await repository.bindOwner(OTHER_OWNER_ID, OTHER_WORKSPACE_ID), true);
+    assert.equal(await repository.issueSession(
+      createHash("sha256").update(OWNER_TOKEN).digest("hex"), SYNTHETIC_OWNER_ID,
+      SYNTHETIC_TENANT_ID, NOW_SECONDS + 100_000
+    ), true);
+    assert.equal(await repository.issueSession(
+      createHash("sha256").update(OTHER_OWNER_TOKEN).digest("hex"), OTHER_OWNER_ID,
+      OTHER_WORKSPACE_ID, NOW_SECONDS + 100_000
+    ), true);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address !== null && typeof address !== "string");
+    if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const owner = { cookie: `luna_session=${OWNER_TOKEN}` };
+    const otherOwner = { cookie: `luna_session=${OTHER_OWNER_TOKEN}` };
+
+    const unauthorizedStatus = await fetch(`${origin}/api/owner/business-chat-ai/status`);
+    assert.equal(unauthorizedStatus.status, 401);
+    const status = await fetch(`${origin}/api/owner/business-chat-ai/status`, { headers: owner });
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), {
+      enabled: true,
+      providers: {
+        openai: { configured: true, enabled: true },
+        xai: { configured: true, enabled: true }
+      }
+    });
+
+    const notice = await fetch(`${origin}/api/owner/business-chat-ai/consent-notice`, {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", language: "ru" })
+    });
+    assert.equal(notice.status, 200);
+    assert.match((await notice.json() as { notice: { text: string } }).notice.text, /#LUNA_AI_YES_GROK/u);
+
+    const headers = { "content-type": "application/json", "x-telegram-bot-api-secret-token": SYNTHETIC_WEBHOOK_SECRET };
+    const deliver = async (update: unknown) => fetch(`${origin}/telegram/webhook`, {
+      method: "POST", headers, body: JSON.stringify(update)
+    });
+    assert.equal((await deliver(syntheticConnectionUpdate)).status, 200);
+
+    const clientMessage = (updateId: number, messageId: number, text: string) => ({
+      update_id: updateId,
+      business_message: {
+        message_id: messageId,
+        date: NOW_SECONDS,
+        business_connection_id: SYNTHETIC_CONNECTION_ID,
+        chat: { id: 900_000_001, type: "private" },
+        from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" },
+        text
+      }
+    });
+    const ownerOptIn = clientMessage(100_500, 50, "#LUNA_AI_YES_GROK");
+    ownerOptIn.business_message.from.id = Number(SYNTHETIC_OWNER_ID);
+    assert.equal((await deliver(ownerOptIn)).status, 200);
+    const noConsent = await deliver(clientMessage(100_501, 51, "Synthetic private inquiry before consent"));
+    assert.equal(noConsent.status, 200);
+    assert.equal(providerCalls, 0);
+
+    const optIn = await deliver(clientMessage(100_502, 52, "#LUNA_AI_YES_GROK"));
+    assert.equal(optIn.status, 200);
+    assert.equal(providerCalls, 0);
+
+    const approvedMessage = "I need a synthetic consultation for USD 80; please call +1 202-555-0101";
+    assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
+    assert.equal(providerCalls, 1);
+    assert.equal(providerUrls[0], "https://api.x.ai/v1/responses");
+    const providerInput = providerBodies[0]?.input as Array<{ content: string }>;
+    const providerData = JSON.parse(providerInput[1]?.content ?? "{}") as Record<string, unknown>;
+    assert.deepEqual(Object.keys(providerData).sort(), ["messageText", "task"]);
+    assert.equal(providerData.messageText, approvedMessage);
+    assert.equal(JSON.stringify(providerBodies[0]).includes("Synthetic Client"), false);
+
+    const suggestionsResponse = await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner });
+    assert.equal(suggestionsResponse.status, 200);
+    const suggestions = (await suggestionsResponse.json() as { suggestions: Array<{
+      suggestionId: string; clientLabel: string; status: string; serviceRequest: string | null; agreedPrice: string | null;
+      bookingStatus: string | null; chatHash?: string; connectionId?: string;
+    }> }).suggestions;
+    assert.equal(suggestions.length, 1);
+    assert.equal(suggestions[0]?.status, "ready");
+    assert.equal(suggestions[0]?.serviceRequest, "Synthetic consultation");
+    assert.equal(suggestions[0]?.agreedPrice, "USD 80");
+    assert.equal(suggestions[0]?.bookingStatus, "inquiry");
+    assert.equal(suggestions[0]?.clientLabel, "Synthetic Client");
+    assert.equal(suggestions[0]?.chatHash, undefined);
+    assert.equal(suggestions[0]?.connectionId, undefined);
+
+    const crossTenant = await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: otherOwner });
+    assert.deepEqual(await crossTenant.json(), { suggestions: [] });
+
+    const schema = await pool.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'business_chat_ai_suggestions' ORDER BY column_name`
+    );
+    assert.equal(schema.rows.some((column) => /message_text|raw_message|message_body/u.test(column.column_name)), false);
+    const stored = await pool.query<{ contents: string }>(
+      "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
+    );
+    assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
+    await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
+      "rollback must be blocked while business-chat AI data remains");
+
+    assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
+    assert.equal(providerCalls, 1, "Telegram update retries must not create another paid call");
+
+    const deleted = await fetch(`${origin}/api/owner/business-chat-ai/suggestions/${suggestions[0]?.suggestionId}`, {
+      method: "DELETE", headers: owner
+    });
+    assert.deepEqual(await deleted.json(), { removed: true });
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+
+    assert.equal((await deliver(clientMessage(100_504, 54, "Another synthetic inquiry"))).status, 200);
+    assert.equal(providerCalls, 2);
+    const edited = await deliver({
+      update_id: 100_505,
+      edited_business_message: {
+        message_id: 54,
+        date: NOW_SECONDS + 1,
+        business_connection_id: SYNTHETIC_CONNECTION_ID,
+        chat: { id: 900_000_001, type: "private" },
+        from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" },
+        text: "Synthetic corrected text"
+      }
+    });
+    assert.equal(edited.status, 200);
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+
+    assert.equal((await deliver(clientMessage(100_506, 56, "A third synthetic inquiry"))).status, 200);
+    assert.equal(providerCalls, 3);
+    assert.equal((await deliver({
+      update_id: 100_507,
+      deleted_business_messages: {
+        business_connection_id: SYNTHETIC_CONNECTION_ID,
+        chat: { id: 900_000_001, type: "private" },
+        message_ids: [56]
+      }
+    })).status, 200);
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+
+    assert.equal((await deliver(clientMessage(100_508, 57, "A fourth synthetic inquiry"))).status, 200);
+    assert.equal(providerCalls, 4);
+    assert.equal((await deliver(clientMessage(100_509, 58, "#LUNA_AI_STOP"))).status, 200);
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+
+    assert.equal((await deliver(clientMessage(100_510, 59, "#LUNA_AI_YES_GROK"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_511, 60, "A final synthetic inquiry"))).status, 200);
+    assert.equal(providerCalls, 5);
+    assert.ok(await repository.expireBusinessChatAiData(NOW_SECONDS + 366 * 24 * 60 * 60) > 0);
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
+  } finally {
+    if (server.listening) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await pool.end();
+  }
+});
