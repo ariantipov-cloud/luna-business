@@ -1,6 +1,6 @@
 # LUNA commercial architecture review
 
-**Snapshot:** branch `codex/owner-ai-assistant`, commit `4b2d015`, 2026-12-10.
+**Snapshot:** branch `codex/owner-ai-assistant`, commit `8a5035b`, 2026-12-10.
 This is an evidence-based
 architecture audit, not a production certification. The AI spend gate and
 request-idempotency handling pass the repository's automated checks and are
@@ -20,7 +20,10 @@ database-readiness probe.
 Since the initial 2026-12-09 snapshot, Mission 047 and its follow-up classify
 non-success Telegram responses from HTTP status before reading their bodies;
 Mission 048 labels LUNA's provider-cost estimate without implying that it is
-an invoice. An authenticated owner status refresh after `4b2d015` returned
+an invoice. Mission 049 changes the setup checklist to open the authenticated
+LUNA workspace before connecting Telegram Business, then reconnect only the
+selected synthetic chat if its workspace mapping is still missing. An
+authenticated owner status refresh after `4b2d015` returned
 HTTP 200 and confirmed Telegram Business updates are connected to LUNA, but no
 Business account is mapped to the workspace yet. Development HTTP logs show
 nine webhook POSTs returning 200 during the setup window, but do not retain
@@ -39,7 +42,11 @@ connected. The owner configured only one owner-controlled test chat and
 granted the read-message permission; no client opt-in or chat-text provider
 call has been performed.
 Owner-approved global and workspace monthly caps apply across OpenAI and xAI
-together; exact amounts are kept out of this public repository. Both earlier
+together. The corresponding `AI_GLOBAL_MONTHLY_BUDGET_USD` and
+`AI_WORKSPACE_MONTHLY_BUDGET_USD` settings are present in Railway Development
+and were set to the owner's approved limit. The connected Railway view hides
+variable values; no paid request was made to verify account billing balances.
+Exact amounts are kept out of this public repository. Both earlier
 owner-selected provider calls used only synthetic business data; no client
 data was sent. The LUNA usage ledger recorded provider-reported usage and
 estimated cost, and the final reserved amount returned to zero.
