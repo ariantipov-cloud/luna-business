@@ -460,6 +460,33 @@ test("each live provider uses its own Responses endpoint with storage disabled",
   assert.deepEqual(userPayload.styleExamples, [longStyleExample.slice(0, 3_000)]);
 });
 
+test("xAI request rejection keeps its possible policy fee reserved as uncertain", async () => {
+  const usageBudgetGuard = syntheticAiUsageController();
+  let providerCalls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard,
+    fetcher: async (input) => {
+      providerCalls += 1;
+      assert.equal(String(input), "https://api.x.ai/v1/responses");
+      return new Response(JSON.stringify({ error: { code: "usage_guideline_violation" } }), {
+        status: 400,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  });
+
+  await assert.rejects(generator.generate("xai", brief, [],
+    syntheticAiCallContext("marketing_campaign", "xai-policy-rejection-001")), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "provider_failed");
+  assert.equal(providerCalls, 1);
+  assert.equal(usageBudgetGuard.reservations.length, 1);
+  assert.equal(usageBudgetGuard.reservations[0]?.provider, "xai");
+  assert.equal(usageBudgetGuard.uncertain.length, 1);
+  assert.equal(usageBudgetGuard.completed.length, 0);
+});
+
 test("live generation is blocked without explicit enablement or a provider key", async () => {
   let calls = 0;
   const disabled = new MarketingCampaignGenerator({
