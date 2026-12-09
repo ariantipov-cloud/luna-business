@@ -3,12 +3,19 @@
 **Snapshot:** local working tree, 2026-12-09. This is an evidence-based
 architecture audit, not a production certification. The AI spend gate and
 request-idempotency handling pass the repository's automated checks and are
-deployed to Railway `development` at commit `96318a4`; they have not been
-connected to live provider billing. Railway's `/health` returned 200 with
-`synthetic-foundation`, and the environment has no `DATABASE_URL` or Postgres
-service. Persistent owner sessions, workspace records, and AI usage accounting
-are therefore not active there. Automated repository tests use synthetic data
-and do not prove production behavior.
+deployed to Railway `development`; they have not been connected to live
+provider billing. The environment now has one PostgreSQL service in `iad`, a
+private `DATABASE_URL` reference on the API, and a mounted persistent volume.
+The pre-deploy migration command applied migrations `0001`–`0011` to the newly
+created empty database. Railway reports 11 migration records and zero business
+rows; both the API and database are online with one replica each. The current
+deployed health response is HTTP 200, but still carries a hard-coded
+`synthetic-foundation` label. The local follow-up removes that misleading label
+and keeps `/health` as a liveness check; deployment verification is pending.
+`TELEGRAM_BOT_TOKEN` is not configured, so real owner login is not yet usable.
+Both live-AI switches are explicitly false, no monthly budget is configured,
+and no provider request has been made. Automated repository tests use
+synthetic data and do not prove production behavior.
 
 The product decisions for workspace-specific applications and Super Admin are
 defined once in [PRODUCT.md](PRODUCT.md). This document adds the broader
@@ -51,7 +58,7 @@ production validation. Deferral cost is relative, not a financial forecast.
 | Durable reminders, background tasks, and Telegram delivery | **Safe later until customer-facing scheduled actions are approved.** Retention cleanup uses an in-process hourly timer. No durable queue/outbox, reminder schedule, delivery receipt, or duplicate-notification guard exists; there is no auto-message product behavior. Evidence: `src/server.ts`, `src/repository.ts`. | M–L when notification feature is approved | High if a process restart loses a reminder or multiple replicas send duplicates. | Before reminders or outbound messaging. Persist jobs/outbox, delivery state, retry bounds, idempotency, and cancellation. |
 | Files, quotas, export, restore, deletion, and retention | **Partial; substantial change needed before files or broad commercial use.** Specific booking, follow-up, and business-chat records have withdrawal, retention, or deletion paths. No user file store, quota, workspace-wide export, complete deletion workflow, reversible deletion for important records, or restore procedure is implemented. Several owner operations issue permanent SQL `DELETE`s. Evidence: `src/booking-requests.ts`, `src/business-chat.ts`, `src/postgres-repository.ts`, migrations `0004`–`0010`. | M–L before client history or files become business-critical | High once users rely on unexportable records or an accidental permanent delete cannot be undone. | Before accepting substantial long-lived data or any file. Design quotas, scanning, export, retention, reversible deletion, final deletion, and backup together. |
 | Environments, secrets, migrations, backup, and rollback | **Partially implemented; production operations remain.** Versioned migrations and rollback checks run in PGlite with synthetic data. Secrets are environment-provided and absent from `.env.example`; the local runner has a pattern-based secret scan, but the GitHub CI workflow does not. Separate development/test/production isolation, tested production backups, restore drills, and expand/contract migration procedure are not evidenced. Migration `0011` deliberately refuses rollback after usage events exist. | M for environment/runbook and restore drill; ongoing per migration | High: destructive rollback or missing backup can lose real client history. | Before real customer data. Separate environments, rehearse restore, and use compatible forward migrations for populated production schemas. |
-| Health, logs, monitoring, cost visibility, and load tests | **Partial/absent.** `/health` returns only generic `ok` and `synthetic-foundation` fields; there is no dispatcher-safe operational summary. The AI owner view can show a workspace's estimated spend when configured; no Super Admin aggregate cost view, infrastructure monitoring/alerts, or load/security test suite is evidenced. Logs and status must not expose secrets, prompts, or client content. Evidence: `src/app.ts`, `src/server.ts`, `public/owner-dashboard.js`. | M for minimum operational visibility; L for production exercises | Medium before pilot, high before uptime or scale commitments. | Before commercial availability: metrics/alerts, a redacted technical status view, privacy-safe diagnostics, aggregate cost controls, load and recovery checks. |
+| Health, logs, monitoring, cost visibility, and load tests | **Partial/absent.** `/health` is a liveness check only; there is no dispatcher-safe operational summary. The AI owner view can show a workspace's estimated spend when configured; no Super Admin aggregate cost view, infrastructure monitoring/alerts, or load/security test suite is evidenced. Logs and status must not expose secrets, prompts, or client content. Evidence: `src/app.ts`, `src/server.ts`, `public/owner-dashboard.js`. | M for minimum operational visibility; L for production exercises | Medium before pilot, high before uptime or scale commitments. | Before commercial availability: metrics/alerts, a redacted technical status view, privacy-safe diagnostics, aggregate cost controls, load and recovery checks. |
 | Product usability, branding, and real-device verification | **Not established by repository tests.** The dashboard has responsive CSS and UI checks, but no completed real-device user evaluation or final brand approval is evidenced. Branding is intentionally temporary. | M for a focused device/pilot pass | Medium: confusing onboarding and mobile workflows reduce adoption. | Before commercial launch and final branding approval. |
 
 ## Critical decisions before the current architecture is considered stable

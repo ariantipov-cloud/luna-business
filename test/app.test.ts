@@ -34,7 +34,7 @@ test("serves health and validates webhook, initData, and booking routes locally"
   try {
     const health = await fetch(`${origin}/health`);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { status: "ok", mode: "synthetic-foundation" });
+    assert.deepEqual(await health.json(), { status: "ok" });
 
     const unauthorized = await fetch(`${origin}/telegram/webhook`, {
       method: "POST",

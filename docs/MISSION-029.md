@@ -62,16 +62,29 @@ an aggregate Super Admin cost view are future commercial-administration work.
 Changing any budget or price within an active month blocks calls under the
 previous policy until the next month, preventing mixed-rate accounting.
 
-No production migration, Railway configuration change, live provider API
-request, or paid smoke test was performed. Commit `96318a4` was deployed to
-Railway `development`; `/health` returned HTTP 200 with
-`mode: synthetic-foundation`. That environment has no `DATABASE_URL` or
-PostgreSQL service, and has no model prices or monthly budget settings. The
-request guard therefore blocks live AI before contacting either provider.
-Persistent usage reservations and owner sessions are not active in that
-environment. Do not enable paid calls until the database is provisioned and
-migrated and the owner has supplied a spend limit through protected
-configuration and accepted the rate basis.
+No production migration, live provider API request, or paid smoke test was
+performed. Railway `development` now has a single PostgreSQL service in `iad`
+with a private mounted volume and Railway-generated credentials. The API's
+`DATABASE_URL` is a private Railway reference; no credential value was read or
+printed. The new database was empty before setup. Its pre-deploy command
+`pnpm db:migrate` applied migrations `0001`–`0011`; database diagnostics show
+11 rows in `schema_migrations` and zero rows in all workspace-owned business
+tables. The API and database each report one running replica and no active
+Railway warnings. The current live `/health` route returns HTTP 200, but the
+deployed source still labels it `synthetic-foundation`; the local follow-up
+removes that stale label and its rollout is pending. `TELEGRAM_BOT_TOKEN` is
+not configured, so owner login is not yet verified.
+
+Both Railway AI live-request flags are explicitly `false`; no monthly budget
+variables are configured. The request guard remains fail-closed, and no paid
+provider call or client-data transfer occurred. No provider keys or budget
+values were changed. The Postgres volume has 50 GB capacity and currently uses
+about 845 MB; Railway pricing bills used volume storage. A manual database
+resource-limit override triggered Railway's warning that such edits may move
+the managed database outside its support scope. Keep this service in
+development and verify the effective limits/support state before production.
+Do not enable paid calls until exact-model prices and an owner-approved budget
+are configured securely.
 
 ## Verification and rollback
 

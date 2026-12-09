@@ -336,7 +336,7 @@ export function createAppServer(options: AppOptions): Server {
     }
 
     if (request.method === "GET" && pathname === "/health") {
-      sendJson(response, 200, { status: "ok", mode: "synthetic-foundation" });
+      sendJson(response, 200, { status: "ok" });
       return;
     }
 
