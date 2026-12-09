@@ -24,10 +24,9 @@ Eight live requests completed successfully through the Telegram Mini App:
 - Ledger preparation: one OpenAI request correctly parsed a synthetic
   `1.00 USD` income command. The entry was not saved.
 
-Campaign drafts and ideas were not saved or applied. The owner dashboard
-recorded the completed provider charges and returned reserved usage to zero;
-the total remained within the pre-approved monthly development cap. Provider
-invoice reconciliation was not performed.
+Campaign drafts and ideas were not saved or applied. The LUNA usage ledger
+recorded provider-reported usage and estimated cost, and returned reserved
+usage to zero. Provider invoice reconciliation was not performed.
 
 ## Privacy and release boundary
 

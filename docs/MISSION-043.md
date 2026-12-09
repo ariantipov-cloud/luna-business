@@ -29,7 +29,9 @@ same test.
   available. The read-only Check connection action reconfirmed this status.
 - Recent webhook and owner status/suggestion requests returned HTTP 200, but
   HTTP logs do not reveal the update type or provider result. The dashboard's
-  cumulative estimated usage was $0.024555 charged, $0 reserved, of the $5 cap.
+  cumulative LUNA-tracked usage remained an estimate; provider invoices were
+  not reconciled. Exact usage and budget values are omitted from this public
+  record.
 
 ## Known limits
 

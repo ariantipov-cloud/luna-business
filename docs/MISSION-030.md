@@ -29,10 +29,10 @@ Mini App window while preserving the exact-data review and explicit send gate.
   Mini App on Railway Development. Both calls used only the synthetic
   `Synthetic Demo Studio` profile and `Synthetic Demo Service`; no client,
   booking, appointment, calendar-window, or chat data was included.
-- Both live requests returned a campaign draft. The owner dashboard recorded
-  the provider charges and showed zero reserved usage after both completed;
-  the requests stayed within the authorized monthly development cap. No other
-  provider calls were made for this verification.
+- Both live requests returned a campaign draft. LUNA recorded provider-reported
+  usage and estimated cost, then showed zero reserved usage after both
+  completed. Provider invoices were not reconciled. No other provider calls
+  were made for this verification.
 - The generated drafts were left unsaved in campaign history. No campaign was
   posted or sent to customers. Business-chat AI remains disabled.
 
