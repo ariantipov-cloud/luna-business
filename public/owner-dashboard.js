@@ -14,6 +14,7 @@ import {
 } from "./ai-idempotency.js";
 import { ApiError, aiFailureMessage, apiErrorFromResponse } from "./api-errors.js";
 import { confirmProviderReview } from "./ai-provider-review.js";
+import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -606,6 +607,11 @@ function renderMarketingProviderStatus() {
     !marketingStatus.providers.openai.configured || !marketingStatus.providers.openai.costGuardConfigured;
   xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.costGuardConfigured ||
     !marketingStatus.providers.xai.configured || !marketingStatus.providers.xai.costGuardConfigured;
+  providerSelect.value = chooseAiProviderAfterStatus(
+    providerSelect.value,
+    providerSelect.dataset.userSelected === "true",
+    { openai: !openai.disabled, xai: !xai.disabled }
+  );
 
   if (!marketingStatus.liveRequestsEnabled) {
     marketingProviderStatus.textContent = "Preview mode is active. Live AI requests are disabled; no provider credits can be spent.";
@@ -1880,6 +1886,7 @@ async function logout() {
     clearLedgerEntryForm();
     marketingProfileForm.reset();
     marketingForm.reset();
+    delete marketingForm.elements.namedItem("provider").dataset.userSelected;
     marketingProfile = null;
     marketingCampaigns = [];
     marketingCampaignsHaveMore = false;
@@ -1929,6 +1936,9 @@ async function initialize() {
   });
   ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
   marketingForm.addEventListener("submit", (event) => { void createMarketingDraft(event); });
+  marketingForm.elements.namedItem("provider").addEventListener("change", (event) => {
+    event.currentTarget.dataset.userSelected = "true";
+  });
   marketingIdeasButton.addEventListener("click", () => { void suggestMarketingIdeas(); });
   marketingProfileForm.addEventListener("submit", (event) => { void saveMarketingProfile(event); });
   marketingSaveButton.addEventListener("click", () => { void saveMarketingCampaign(); });

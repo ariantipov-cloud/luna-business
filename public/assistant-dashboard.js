@@ -1,5 +1,6 @@
 import { minorUnitsToDecimalText } from "./ledger-dashboard.js";
 import { aiFailureMessage } from "./api-errors.js";
+import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
 
@@ -1028,6 +1029,9 @@ export function createAssistantDashboard({
         field.addEventListener("input", () => { clearReview(); clearResult(); });
         field.addEventListener("change", () => { clearReview(); clearResult(); });
       }
+      for (const select of [providerInput, messageProviderInput, availabilityProviderInput, ledgerEntryProviderInput]) {
+        select.addEventListener("change", () => { select.dataset.userSelected = "true"; });
+      }
       messageForm.addEventListener("submit", (event) => { void previewCustomerMessage(event); });
       for (const field of [messagePurposeInput, messageServiceInput, messageToneInput, messageLanguageInput, messageProviderInput]) {
         field.addEventListener("change", () => {
@@ -1135,11 +1139,13 @@ export function createAssistantDashboard({
       }
       if (statusResult.status === "fulfilled") {
         const data = statusResult.value;
+        const readyProviders = {};
         for (const provider of ["openai", "xai"]) {
           const option = providerInput.querySelector(`option[value="${provider}"]`);
           const ready = data.liveRequestsEnabled === true && data.costGuardConfigured === true &&
             data.providers?.[provider]?.configured === true &&
             data.providers?.[provider]?.costGuardConfigured === true;
+          readyProviders[provider] = ready;
           option.disabled = !ready;
           if (!ready && providerInput.value === provider) providerInput.value = "mock";
           const availabilityOption = availabilityProviderInput.querySelector(`option[value="${provider}"]`);
@@ -1151,6 +1157,13 @@ export function createAssistantDashboard({
           const messageProviderOption = messageProviderInput.querySelector(`option[value="${provider}"]`);
           messageProviderOption.disabled = !ready;
           if (!ready && messageProviderInput.value === provider) messageProviderInput.value = "mock";
+        }
+        for (const select of [providerInput, messageProviderInput, availabilityProviderInput, ledgerEntryProviderInput]) {
+          select.value = chooseAiProviderAfterStatus(
+            select.value,
+            select.dataset.userSelected === "true",
+            readyProviders
+          );
         }
         if (!data.liveRequestsEnabled) {
           status.textContent = "Live AI requests are disabled. You can use the local preview without spending provider credits.";
@@ -1181,6 +1194,9 @@ export function createAssistantDashboard({
       ledgerEntryForm.reset();
       clearLedgerEntryDrafts();
       ledgerEntryFormStatus.textContent = "";
+      for (const select of [providerInput, messageProviderInput, availabilityProviderInput, ledgerEntryProviderInput]) {
+        delete select.dataset.userSelected;
+      }
       status.textContent = "Checking AI setup…";
     }
   };

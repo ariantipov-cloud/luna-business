@@ -60,8 +60,9 @@ history.
 ## Remaining gate
 
 The Development release succeeded, and its deployment log confirms migration
-`0012_business_chat_update_order` was applied. A live Telegram Business test
-still requires a synthetic business owner/client chat and owner-authenticated
-inspection of the webhook destination; its current Telegram-side state is
-unknown. No live Telegram Bot API request or paid AI provider request was made
-for this mission.
+`0012_business_chat_update_order` was applied. The current owner dashboard's
+read-only status check reports Telegram is not connected to LUNA and no
+conflicting destination was reported; no webhook change was made. A live
+Telegram Business test still requires a synthetic business owner/client chat.
+No live Telegram Bot API request or paid AI provider request was made for
+Mission 036.

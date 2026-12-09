@@ -27,9 +27,9 @@ zero.
 Automated repository tests use synthetic data and do not prove Production
 behavior. The open draft branch includes the tenant-scoped appointment-count
 summary and the owner-controlled Telegram webhook lifecycle. Its current
-Development deployment is online, but the actual Telegram webhook state has not
-been inspected through the owner session, and no webhook registration or
-deletion was requested from Telegram during these missions. Business-chat AI
+Development deployment is online. The owner's read-only Telegram status check
+reports that the bot is not connected to LUNA and no conflicting destination
+was reported; no registration or deletion was performed. Business-chat AI
 remains disabled pending the isolated synthetic Business-chat test.
 
 The product decisions for workspace-specific applications and Super Admin are
