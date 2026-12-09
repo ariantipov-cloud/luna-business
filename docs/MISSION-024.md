@@ -1,7 +1,7 @@
 # Mission 024 — Owner-reviewed customer-message drafts
 
-Status: implemented and locally verified; CI and Railway Development deployment
-verification pending.
+Status: implemented, locally verified, CI-passed, and deployed to Railway
+Development.
 
 ## Outcome
 
@@ -71,10 +71,19 @@ Local checks:
 - `git diff --check`: PASS (Git printed only working-copy line-ending notices).
 - Changed-file secret-pattern scan: PASS (0 matches).
 
+Remote verification:
+
+- GitHub Actions [CI run 33](https://github.com/ariantipov-cloud/luna-business/actions/runs/48212330640): PASS for commit `06009bc7a0e11e7db5f26fbd27ff26fc9a2707a0`.
+- Railway Development [deployment `b1dc9899-7941-423a-9447-bf538ccacdb5`](https://railway.com/project/cd328378-8757-4d2a-bff6-dc2768805055/service/3e7f60e3-a42d-45c8-94c7-b27ad879a770?id=b1dc9899-7941-423a-9447-bf538ccacdb5&environmentId=b6694366-98d6-4be7-a2c7-2ddd3b1a0cb6): SUCCESS from `codex/owner-ai-assistant`, commit `06009bc`.
+- `/health`, `/owner`, `/owner-dashboard.js`, `/assistant-dashboard.js`, `/ledger-dashboard.js`, and `/owner-dashboard.css` returned HTTP 200. The deployed page contains the draft form, and the served assistant script contains the approved draft route and manual copy action.
+- An unauthenticated POST to the new route returned HTTP 503 because Railway Development has no `DATABASE_URL`, so the service cannot validate persistent owner sessions. Synthetic-session integration tests verify the route's authorization, workspace isolation, approvals, and provider behavior.
+
 The live provider test uses a local fetch stub and synthetic content. No
 OpenAI/xAI request or customer communication was made. UI behavior was checked
 by automated page/script assertions; microphone, clipboard permissions, and an
-authenticated Telegram owner session were not tested manually.
+authenticated Telegram owner session were not tested manually. Persistent
+owner login still requires PostgreSQL and `TELEGRAM_BOT_TOKEN` in Railway
+Development.
 
 ## Rollback
 
