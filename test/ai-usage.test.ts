@@ -52,6 +52,40 @@ function request(workspaceId: string, idempotencyKey: string) {
   };
 }
 
+test("AI preflight estimate matches the exact amount reserved without writing usage", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_quote");
+    const guard = new AiUsageBudgetGuard(repository, LIMITS, MODELS);
+    const call = request("tenant_ai_quote", "request-idempotency-quote-0001");
+    const quote = guard.estimate(call);
+
+    assert.equal(quote.provider, "openai");
+    assert.equal(quote.model, MODELS.openai);
+    assert.equal(quote.estimatedInputTokens, Buffer.byteLength(call.requestBody, "utf8") + 512);
+    assert.equal(quote.maxOutputTokens, call.maxOutputTokens);
+    assert.equal(quote.reservedMicroUsd, "6260");
+    assert.match(quote.quoteHash, /^[a-f0-9]{64}$/);
+    assert.equal(guard.estimate(call).quoteHash, quote.quoteHash);
+    assert.notEqual(guard.estimate({ ...call, requestBody: "different synthetic body" }).quoteHash, quote.quoteHash);
+    assert.deepEqual(await guard.workspaceSummary(call.workspaceId, FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "0.010000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.000000",
+      requestCount: 0
+    });
+
+    const reservation = await guard.reserve(call, FIXED_TIME);
+    assert.equal(reservation.reservedMicroUsd.toString(), quote.reservedMicroUsd);
+  } finally {
+    await pool.end();
+  }
+});
+
 test("AI usage accounting enforces the global limit and isolates monthly totals", async () => {
   const { pool } = createPostgresHarness();
   try {

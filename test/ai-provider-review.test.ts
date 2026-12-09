@@ -62,10 +62,20 @@ function reviewElements(documentRef: FakeDocument) {
   };
 }
 
+function syntheticQuote(provider: "openai" | "xai") {
+  return {
+    provider,
+    model: "synthetic-model",
+    maximumReservationUsd: "0.100000",
+    quoteHash: "a".repeat(64)
+  };
+}
+
 test("provider review keeps paid request buttons visible in a modal and inserts data as text", async () => {
   const documentRef = new FakeDocument();
   const promise = confirmProviderReview({
     provider: "openai",
+    usageQuote: syntheticQuote("openai"),
     sections: [{ title: "Business facts", content: "<img src=x onerror=alert(1)>\nSynthetic offer" }],
     documentRef: documentRef as unknown as Document
   });
@@ -75,6 +85,8 @@ test("provider review keeps paid request buttons visible in a modal and inserts 
   assert.deepEqual(buttons.map((button) => button.textContent), ["Cancel — send nothing", "Send to OpenAI"]);
   assert.equal(buttons[0]?.focused, true);
   assert.equal(copies[0]?.textContent, "<img src=x onerror=alert(1)>\nSynthetic offer");
+  assert.match(documentRef.elements.find((node) => node.className === "provider-review-cost")?.textContent ?? "",
+    /maximum luna reservation estimate.*\$0\.100000/iu);
   assert.equal(copies[0]?.innerHTML, undefined);
   assert.equal(documentRef.elements.some((node) => node.tagName === "img"), false);
 
@@ -87,6 +99,7 @@ test("cancel, Escape, and unsupported dialog APIs never approve a provider reque
   const cancelledDocument = new FakeDocument();
   const cancelled = confirmProviderReview({
     provider: "xai",
+    usageQuote: syntheticQuote("xai"),
     sections: [{ title: "Campaign brief", content: "Synthetic only" }],
     documentRef: cancelledDocument as unknown as Document
   });
@@ -98,6 +111,7 @@ test("cancel, Escape, and unsupported dialog APIs never approve a provider reque
   const escapedDocument = new FakeDocument();
   const escaped = confirmProviderReview({
     provider: "openai",
+    usageQuote: syntheticQuote("openai"),
     sections: [],
     documentRef: escapedDocument as unknown as Document
   });
@@ -108,8 +122,20 @@ test("cancel, Escape, and unsupported dialog APIs never approve a provider reque
   const unsupportedDocument = new FakeDocument(false);
   const unsupportedPromise = confirmProviderReview({
     provider: "openai",
+    usageQuote: syntheticQuote("openai"),
     sections: [],
     documentRef: unsupportedDocument as unknown as Document
   });
   assert.equal(await unsupportedPromise, false);
+});
+
+test("provider review fails closed without a valid matching estimate", async () => {
+  const documentRef = new FakeDocument();
+  assert.throws(() => confirmProviderReview({
+    provider: "openai",
+    usageQuote: syntheticQuote("xai"),
+    sections: [],
+    documentRef: documentRef as unknown as Document
+  }), /cost estimate/u);
+  assert.equal(documentRef.body.children.length, 0);
 });

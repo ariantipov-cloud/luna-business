@@ -7,9 +7,16 @@ function element(documentRef, tagName, className, text) {
   return node;
 }
 
-export function confirmProviderReview({ provider, sections, documentRef = globalThis.document }) {
+export function confirmProviderReview({ provider, sections, usageQuote, documentRef = globalThis.document }) {
   const providerName = provider === "openai" ? "OpenAI" : provider === "xai" ? "Grok" : undefined;
   if (providerName === undefined) throw new TypeError("Unsupported AI provider review.");
+  if (usageQuote?.provider !== provider || typeof usageQuote.model !== "string" ||
+      usageQuote.model.length < 1 || usageQuote.model.length > 100 ||
+      typeof usageQuote.maximumReservationUsd !== "string" ||
+      !/^(0|[1-9][0-9]{0,8})\.[0-9]{6}$/.test(usageQuote.maximumReservationUsd) ||
+      typeof usageQuote.quoteHash !== "string" || !/^[a-f0-9]{64}$/.test(usageQuote.quoteHash)) {
+    throw new TypeError("A valid provider cost estimate is required before approval.");
+  }
   if (!Array.isArray(sections) || sections.some((section) =>
     typeof section?.title !== "string" || typeof section?.content !== "string")) {
     throw new TypeError("Provider review sections must contain text titles and content.");
@@ -34,7 +41,11 @@ export function confirmProviderReview({ provider, sections, documentRef = global
     `This sends the exact information below to ${providerName} and uses paid API credits. ` +
     "No client names, contact details, bookings, appointment information, or chat messages are included.");
   introduction.id = introductionId;
-  header.append(title, introduction);
+  const costEstimate = element(documentRef, "p", "provider-review-cost",
+    `Maximum LUNA reservation estimate for ${usageQuote.model}: $${usageQuote.maximumReservationUsd}. ` +
+    "LUNA reserves up to this amount from its shared monthly AI budget before sending; final usage may be lower. " +
+    "Provider invoices may differ.");
+  header.append(title, introduction, costEstimate);
 
   const content = element(documentRef, "div", "provider-review-content");
   for (const sectionData of sections) {

@@ -221,6 +221,7 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .provider-review-header { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
 .provider-review-header h2 { margin: 0 0 7px; font-size: 1.18rem; }
 .provider-review-intro { margin: 0; color: var(--ink-soft); font-size: .83rem; line-height: 1.5; }
+.provider-review-cost { margin: 9px 0 0; color: var(--ink); font-size: .83rem; line-height: 1.5; font-weight: 600; }
 .provider-review-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 15px 20px 20px; -webkit-overflow-scrolling: touch; }
 .provider-review-section + .provider-review-section { margin-top: 16px; }
 .provider-review-section h3 { margin: 0 0 7px; color: var(--green-deep); font-size: .86rem; }

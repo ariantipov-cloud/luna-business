@@ -146,11 +146,17 @@ class RequestBodyError extends Error {
 function aiCallContext(
   request: IncomingMessage,
   workspaceId: string,
-  feature: MarketingAiCallContext["feature"]
+  feature: MarketingAiCallContext["feature"],
+  approvedUsageQuoteHash?: string
 ): MarketingAiCallContext | undefined {
   const idempotencyKey = request.headers["idempotency-key"];
   if (typeof idempotencyKey !== "string") return undefined;
-  return { workspaceId, idempotencyKey, feature };
+  return {
+    workspaceId,
+    idempotencyKey,
+    feature,
+    ...(approvedUsageQuoteHash === undefined ? {} : { approvedUsageQuoteHash })
+  };
 }
 
 function marketingProviderFailure(error: MarketingProviderError): { statusCode: number; errorCode: string } {
@@ -165,6 +171,7 @@ function marketingProviderFailure(error: MarketingProviderError): { statusCode: 
     case "usage_unavailable": return { statusCode: 503, errorCode: "ai_usage_accounting_unavailable" };
     case "provider_failed": return { statusCode: 502, errorCode: "ai_provider_failed" };
     case "unsupported_numeric_claim": return { statusCode: 502, errorCode: "ai_campaign_numeric_claim_rejected" };
+    case "cost_estimate_changed": return { statusCode: 409, errorCode: "ai_cost_estimate_changed" };
     case "consent_revoked": return { statusCode: 409, errorCode: "ai_consent_revoked" };
     case "consent_unavailable": return { statusCode: 503, errorCode: "ai_consent_unavailable" };
   }
@@ -1181,11 +1188,17 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 409, { error: "marketing_facts_changed" });
           return;
         }
+        const usageQuote = input.provider === "mock" && input.estimateProvider !== undefined
+          ? marketingGenerator.estimateIdeasRequest(input.estimateProvider, facts)
+          : undefined;
         const ideas = await marketingGenerator.suggestIdeas(
           input.provider, facts,
-          aiCallContext(request, access.session.workspaceId, "marketing_ideas")
+          aiCallContext(request, access.session.workspaceId, "marketing_ideas", input.approvedUsageQuoteHash)
         );
-        sendJson(response, 200, { provider: input.provider, ideas, facts, factsHash });
+        sendJson(response, 200, {
+          provider: input.provider, ideas, facts, factsHash,
+          ...(usageQuote === undefined ? {} : { usageQuote })
+        });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
           const failure = marketingProviderFailure(error);
@@ -1292,27 +1305,36 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 409, { error: "marketing_facts_changed" });
           return;
         }
-        const selectedExamples = input.provider === "mock" || input.campaignExampleIds.length === 0
+        const usesExamples = input.provider !== "mock" || input.estimateProvider !== undefined;
+        const selectedExamples = !usesExamples || input.campaignExampleIds.length === 0
           ? []
           : await repository.getHelpfulMarketingCampaignExamples(
             access.session.workspaceId, input.campaignExampleIds
           );
-        if (selectedExamples.length !== (input.provider === "mock" ? 0 : input.campaignExampleIds.length)) {
+        if (selectedExamples.length !== (usesExamples ? input.campaignExampleIds.length : 0)) {
           sendJson(response, 400, { error: "invalid_marketing_examples" });
           return;
         }
+        const usageQuote = input.provider === "mock" && input.estimateProvider !== undefined
+          ? marketingGenerator.estimateCampaignRequest(
+            input.estimateProvider,
+            normalizedBrief,
+            selectedExamples.map((campaign) => ({ draft: campaign.draft }))
+          )
+          : undefined;
         const draft = await marketingGenerator.generate(
           input.provider,
           normalizedBrief,
           selectedExamples.map((campaign) => ({ draft: campaign.draft })),
-          aiCallContext(request, access.session.workspaceId, "marketing_campaign")
+          aiCallContext(request, access.session.workspaceId, "marketing_campaign", input.approvedUsageQuoteHash)
         );
         sendJson(response, 200, {
           provider: input.provider,
           draft,
           brief: normalizedBrief,
           briefHash,
-          exampleCount: selectedExamples.length
+          exampleCount: selectedExamples.length,
+          ...(usageQuote === undefined ? {} : { usageQuote })
         });
       } catch (error) {
         if (error instanceof MarketingProviderError) {

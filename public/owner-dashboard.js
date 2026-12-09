@@ -1085,10 +1085,13 @@ async function suggestMarketingIdeas() {
     if (provider !== "mock") {
       const preview = await requestJson("/api/owner/marketing/ideas", {
         method: "POST",
-        body: JSON.stringify({ provider: "mock", serviceIds })
+        body: JSON.stringify({ provider: "mock", serviceIds, estimateProvider: provider })
       });
       if (typeof preview.factsHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.factsHash)) {
         throw new Error("Campaign facts could not be confirmed.");
+      }
+      if (preview.usageQuote?.provider !== provider || typeof preview.usageQuote.quoteHash !== "string") {
+        throw new Error("The request cost could not be estimated. No provider request was sent.");
       }
       approvedFactsHash = preview.factsHash;
       const profileDetails = [
@@ -1103,6 +1106,7 @@ async function suggestMarketingIdeas() {
         .join("\n");
       if (!await confirmProviderReview({
         provider,
+        usageQuote: preview.usageQuote,
         sections: [
           { title: "Business profile", content: profileDetails || "(none provided)" },
           { title: "Selected services", content: serviceDetails || "(none selected)" }
@@ -1117,7 +1121,12 @@ async function suggestMarketingIdeas() {
       method: "POST",
       body: JSON.stringify(provider === "mock"
         ? { provider, serviceIds }
-        : { provider, serviceIds, approvedFactsHash })
+        : {
+          provider,
+          serviceIds,
+          approvedFactsHash,
+          approvedUsageQuoteHash: preview.usageQuote.quoteHash
+        })
     });
     renderMarketingIdeas(result.ideas);
     marketingIdeasStatus.textContent = result.provider === "mock"
@@ -1128,6 +1137,9 @@ async function suggestMarketingIdeas() {
     if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       marketingIdeasStatus.textContent = "The profile or selected services changed after review. Try again.";
       setNotice("Campaign facts changed after review. Check the profile and try again.", "error");
+    } else if (error instanceof ApiError && error.code === "ai_cost_estimate_changed") {
+      marketingIdeasStatus.textContent = "The provider cost estimate changed. Review the updated estimate before sending.";
+      setNotice("The provider cost estimate changed. Start again to review the new estimate; no request was sent.", "error");
     } else {
       marketingIdeasStatus.textContent = "Campaign ideas could not be prepared.";
       showApiFailure("Suggesting campaign ideas", error);
@@ -1164,16 +1176,26 @@ async function createMarketingDraft(event) {
   };
   setBusy(form, true);
   let approvedBriefHash;
+  let approvedUsageQuoteHash;
   try {
     if (provider !== "mock") {
       const preview = await requestJson("/api/owner/marketing/generate", {
         method: "POST",
-        body: JSON.stringify({ ...requestBody, provider: "mock", campaignExampleIds: [] })
+        body: JSON.stringify({
+          ...requestBody,
+          provider: "mock",
+          estimateProvider: provider,
+          campaignExampleIds: exampleIds
+        })
       });
       if (typeof preview.briefHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.briefHash)) {
         throw new Error("Campaign preview could not be confirmed.");
       }
+      if (preview.usageQuote?.provider !== provider || typeof preview.usageQuote.quoteHash !== "string") {
+        throw new Error("The request cost could not be estimated. No provider request was sent.");
+      }
       approvedBriefHash = preview.briefHash;
+      approvedUsageQuoteHash = preview.usageQuote.quoteHash;
       const reviewedExamples = exampleIds.map((id) => marketingCampaigns.find((campaign) =>
         campaign.campaignId === id && campaign.feedback?.rating === "helpful"));
       if (reviewedExamples.some((campaign) => campaign === undefined)) {
@@ -1213,6 +1235,7 @@ async function createMarketingDraft(event) {
         }).join("\n\n");
       if (!await confirmProviderReview({
         provider,
+        usageQuote: preview.usageQuote,
         sections: [
           { title: "Business profile sent", content: profileDetails },
           { title: "Campaign brief sent", content: campaignDetails },
@@ -1229,7 +1252,11 @@ async function createMarketingDraft(event) {
     }
     const result = await requestJson("/api/owner/marketing/generate", {
       method: "POST",
-      body: JSON.stringify(provider === "mock" ? requestBody : { ...requestBody, approvedBriefHash })
+      body: JSON.stringify(provider === "mock" ? requestBody : {
+        ...requestBody,
+        approvedBriefHash,
+        approvedUsageQuoteHash
+      })
     });
     marketingDraft.textContent = result.draft;
     marketingResult.hidden = false;
@@ -1249,6 +1276,8 @@ async function createMarketingDraft(event) {
   } catch (error) {
     if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       setNotice("The selected prices or calendar periods changed after review. Check the current campaign details and confirm again.", "error");
+    } else if (error instanceof ApiError && error.code === "ai_cost_estimate_changed") {
+      setNotice("The provider cost estimate changed. Review the updated estimate before sending; no request was sent.", "error");
     } else {
       showApiFailure("Creating the campaign draft", error);
     }

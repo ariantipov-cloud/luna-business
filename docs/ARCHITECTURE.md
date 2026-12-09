@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 059. This is an evidence-based audit, not a production
+2026-12-10 through Mission 060. This is an evidence-based audit, not a production
 certification.
 Mission 053 adds per-connection Telegram Business update watermarks and disabled
 connection tombstones. Synthetic checks cover stale enable-after-disable
@@ -43,6 +43,15 @@ that a provider resists every injection attempt or detect every name or form of
 personal data; human review remains required. Focused checks passed 2/2; full
 suite 136/136 and lint, typecheck, browser syntax, secret scan, and diff-check
 passed. No database change, live Telegram request, or paid AI request was made.
+Mission 060 adds a server-calculated upper-bound reservation estimate to the
+live marketing review for campaigns and campaign ideas. The estimate uses the
+same request body, configured model rates, input bound, output limit, and
+selected useful style examples as the provider request. A quote is bound to
+the current request and spend policy; a stale quote is rejected before spend
+reservation or provider dispatch. Preflight makes no provider request and
+writes no usage. Focused checks passed 29/29; the full suite passed 138/138;
+lint, typecheck, browser syntax, secret scan, and diff-check passed. No paid
+request was made. The estimate is not provider invoice reconciliation.
 The Mission 050 AI input-cost guard and request-idempotency handling are
 deployed to Railway `development`. Mission 051 adds a provider-response size
 guard. Its local checks passed, GitHub Actions CI run #90 succeeded, and

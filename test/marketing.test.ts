@@ -53,13 +53,22 @@ test("strategy request and idea parsers accept only bounded owner-scoped shapes"
   assert.deepEqual(parseMarketingStrategyRequest({
     provider: "openai",
     serviceIds: ["1"],
-    approvedFactsHash: "a".repeat(64)
-  }), { provider: "openai", serviceIds: ["1"], approvedFactsHash: "a".repeat(64) });
+    approvedFactsHash: "a".repeat(64),
+    approvedUsageQuoteHash: "b".repeat(64)
+  }), {
+    provider: "openai", serviceIds: ["1"],
+    approvedFactsHash: "a".repeat(64), approvedUsageQuoteHash: "b".repeat(64)
+  });
+  assert.deepEqual(parseMarketingStrategyRequest({
+    provider: "mock", serviceIds: ["1"], estimateProvider: "xai"
+  }), { provider: "mock", serviceIds: ["1"], estimateProvider: "xai" });
   for (const value of [
     { provider: "mock", serviceIds: ["1"], workspaceId: "tenant_other" },
     { provider: "mock", serviceIds: ["1", "1"] },
     { provider: "openai", serviceIds: ["1"] },
-    { provider: "xai", serviceIds: ["1"], approvedFactsHash: "bad" }
+    { provider: "xai", serviceIds: ["1"], approvedFactsHash: "bad" },
+    { provider: "mock", serviceIds: ["1"], estimateProvider: "mock" },
+    { provider: "mock", serviceIds: ["1"], approvedUsageQuoteHash: "a".repeat(64) }
   ]) assert.equal(parseMarketingStrategyRequest(value), undefined);
 
   const ideaJson = JSON.stringify({ ideas: [
@@ -110,6 +119,23 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     audience: "Audience",
     serviceIds: ["1"]
   }), undefined);
+  assert.deepEqual(parseMarketingGenerationRequest({
+    provider: "mock",
+    estimateProvider: "openai",
+    goal: "Goal",
+    audience: "Audience",
+    serviceIds: ["1"]
+  }), {
+    provider: "mock",
+    estimateProvider: "openai",
+    goal: "Goal",
+    audience: "Audience",
+    brandVoice: "",
+    constraints: "",
+    serviceIds: ["1"],
+    availabilityWindowIds: [],
+    campaignExampleIds: []
+  });
   const availabilityWindowId = `av-${"a".repeat(32)}`;
   assert.deepEqual(parseMarketingGenerationRequest({
     provider: "mock",
@@ -163,6 +189,7 @@ test("marketing request parser accepts a bounded brief and rejects unsafe shapes
     audience: "Audience",
     serviceIds: ["1"],
     approvedBriefHash: "a".repeat(64),
+    approvedUsageQuoteHash: "b".repeat(64),
     campaignExampleIds: ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
   })?.campaignExampleIds, ["mc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mc-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]);
   assert.equal(parseMarketingGenerationRequest({
@@ -896,7 +923,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
         discountPercent: 15,
         serviceIds: [ownerService.serviceId],
         availabilityWindowIds: [ownerWindow.windowId],
-        approvedBriefHash: "0".repeat(64)
+        approvedBriefHash: "0".repeat(64),
+        approvedUsageQuoteHash: "a".repeat(64)
       })
     });
     assert.equal(staleConfirmation.status, 409);
@@ -1001,6 +1029,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
     assert.deepEqual(await unconfirmedLiveRequest.json(), { error: "invalid_marketing_request" });
 
     const providerBodies: Array<Record<string, unknown>> = [];
+    const liveUsageGuard = syntheticAiUsageController();
     const liveServer = createAppServer({
       webhookSecret: "synthetic-marketing-test-only",
       botToken: SYNTHETIC_BOT_TOKEN,
@@ -1009,7 +1038,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
       marketingGenerator: new MarketingCampaignGenerator({
         liveRequestsEnabled: true,
         openAiApiKey: "synthetic-openai-key",
-        usageBudgetGuard: syntheticAiUsageController(),
+        usageBudgetGuard: liveUsageGuard,
         fetcher: async (_url, init = {}) => {
           providerBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
           return new Response(JSON.stringify({ output_text: "Synthetic live campaign" }), { status: 200 });
@@ -1030,14 +1059,41 @@ test("marketing API requires the owner session and only sends that tenant's sele
         headers: { cookie, "content-type": "application/json" },
         body: JSON.stringify({
           provider: "mock",
+          estimateProvider: "openai",
           goal: "Introduce a synthetic service",
           audience: "Synthetic independent professionals",
-          serviceIds: [ownerService?.serviceId]
+          serviceIds: [ownerService?.serviceId],
+          campaignExampleIds: [savedCampaign.campaign.campaignId]
         })
       });
       assert.equal(confirmationPreview.status, 200);
-      const approvedBriefHash = (await confirmationPreview.json() as { briefHash: string }).briefHash;
+      const confirmationPreviewBody = await confirmationPreview.json() as {
+        briefHash: string;
+        usageQuote: { provider: string; maximumReservationUsd: string; quoteHash: string };
+      };
+      const approvedBriefHash = confirmationPreviewBody.briefHash;
       assert.match(approvedBriefHash, /^[a-f0-9]{64}$/);
+      assert.equal(confirmationPreviewBody.usageQuote.provider, "openai");
+      assert.match(confirmationPreviewBody.usageQuote.maximumReservationUsd, /^(0|[1-9][0-9]*)\.[0-9]{6}$/u);
+      assert.match(confirmationPreviewBody.usageQuote.quoteHash, /^[a-f0-9]{64}$/u);
+
+      const changedQuote = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", "idempotency-key": "marketing-campaign-stale-quote-001" },
+        body: JSON.stringify({
+          provider: "openai",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId],
+          approvedBriefHash,
+          approvedUsageQuoteHash: "f".repeat(64),
+          campaignExampleIds: [savedCampaign.campaign.campaignId]
+        })
+      });
+      assert.equal(changedQuote.status, 409);
+      assert.deepEqual(await changedQuote.json(), { error: "ai_cost_estimate_changed" });
+      assert.equal(providerBodies.length, 0);
+      assert.equal(liveUsageGuard.reservations.length, 0);
 
       const liveResponse = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
         method: "POST",
@@ -1048,6 +1104,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
           audience: "Synthetic independent professionals",
           serviceIds: [ownerService?.serviceId],
           approvedBriefHash,
+          approvedUsageQuoteHash: confirmationPreviewBody.usageQuote.quoteHash,
           campaignExampleIds: [savedCampaign.campaign.campaignId]
         })
       });
@@ -1061,6 +1118,28 @@ test("marketing API requires the owner session and only sends that tenant's sele
       assert.deepEqual(providerPayload.styleExamples, [result.draft]);
       assert.doesNotMatch(JSON.stringify(providerPayload), /Other tenant saved draft/);
 
+      const noExamplePreview = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "mock",
+          estimateProvider: "openai",
+          goal: "Introduce a synthetic service",
+          audience: "Synthetic independent professionals",
+          serviceIds: [ownerService?.serviceId]
+        })
+      });
+      const noExamplePreviewBody = await noExamplePreview.json() as {
+        briefHash: string;
+        usageQuote: { quoteHash: string; maximumReservationUsd: string };
+      };
+      assert.equal(noExamplePreview.status, 200);
+      assert.notEqual(
+        noExamplePreviewBody.usageQuote.maximumReservationUsd,
+        confirmationPreviewBody.usageQuote.maximumReservationUsd,
+        "selected style examples must contribute to the displayed request estimate"
+      );
+
       const withoutExamples = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
         method: "POST",
         headers: { cookie, "content-type": "application/json", "idempotency-key": "marketing-campaign-owner-002" },
@@ -1069,7 +1148,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
           goal: "Introduce a synthetic service",
           audience: "Synthetic independent professionals",
           serviceIds: [ownerService?.serviceId],
-          approvedBriefHash
+          approvedBriefHash: noExamplePreviewBody.briefHash,
+          approvedUsageQuoteHash: noExamplePreviewBody.usageQuote.quoteHash
         })
       });
       assert.equal(withoutExamples.status, 200);
@@ -1085,6 +1165,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
           audience: "Synthetic independent professionals",
           serviceIds: [ownerService?.serviceId],
           approvedBriefHash,
+          approvedUsageQuoteHash: confirmationPreviewBody.usageQuote.quoteHash,
           campaignExampleIds: [otherCampaign.campaignId]
         })
       });
@@ -1148,6 +1229,7 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
       liveRequestsEnabled: false,
       openAiApiKey: "synthetic-key",
       xaiApiKey: "synthetic-key",
+      usageBudgetGuard: syntheticAiUsageController(),
       fetcher: async () => {
         providerCalls += 1;
         throw new Error("Disabled strategy generation must not call a provider");
@@ -1223,7 +1305,8 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
       body: JSON.stringify({
         provider: "openai",
         serviceIds: [ownerService.serviceId],
-        approvedFactsHash: previewBody.factsHash
+        approvedFactsHash: previewBody.factsHash,
+        approvedUsageQuoteHash: "a".repeat(64)
       })
     });
     assert.equal(stale.status, 409);
@@ -1232,16 +1315,21 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
     const refreshedPreview = await fetch(`${origin}/api/owner/marketing/ideas`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "mock", serviceIds: [ownerService.serviceId] })
+      body: JSON.stringify({ provider: "mock", serviceIds: [ownerService.serviceId], estimateProvider: "xai" })
     });
-    const refreshedHash = (await refreshedPreview.json() as { factsHash: string }).factsHash;
+    const refreshedPreviewBody = await refreshedPreview.json() as {
+      factsHash: string;
+      usageQuote: { provider: string; quoteHash: string };
+    };
+    assert.equal(refreshedPreviewBody.usageQuote.provider, "xai");
     const disabledLive = await fetch(`${origin}/api/owner/marketing/ideas`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({
         provider: "xai",
         serviceIds: [ownerService.serviceId],
-        approvedFactsHash: refreshedHash
+        approvedFactsHash: refreshedPreviewBody.factsHash,
+        approvedUsageQuoteHash: refreshedPreviewBody.usageQuote.quoteHash
       })
     });
     assert.equal(disabledLive.status, 409);
@@ -1316,10 +1404,14 @@ test("AI provider outage and rejected numeric draft leave owner CRM services ava
     const preview = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "mock", ...request })
+      body: JSON.stringify({ provider: "mock", ...request, estimateProvider: "openai" })
     });
     assert.equal(preview.status, 200);
-    const approvedBriefHash = (await preview.json() as { briefHash: string }).briefHash;
+    const previewBody = await preview.json() as {
+      briefHash: string;
+      usageQuote: { quoteHash: string };
+    };
+    const approvedBriefHash = previewBody.briefHash;
 
     const failedAi = await fetch(`${origin}/api/owner/marketing/generate`, {
       method: "POST",
@@ -1328,7 +1420,10 @@ test("AI provider outage and rejected numeric draft leave owner CRM services ava
         "content-type": "application/json",
         "idempotency-key": "synthetic-provider-outage-001"
       },
-      body: JSON.stringify({ provider: "openai", ...request, approvedBriefHash })
+      body: JSON.stringify({
+        provider: "openai", ...request, approvedBriefHash,
+        approvedUsageQuoteHash: previewBody.usageQuote.quoteHash
+      })
     });
     assert.equal(failedAi.status, 502);
     assert.deepEqual(await failedAi.json(), { error: "ai_provider_failed" });
@@ -1340,7 +1435,10 @@ test("AI provider outage and rejected numeric draft leave owner CRM services ava
         "content-type": "application/json",
         "idempotency-key": "synthetic-unsupported-number-001"
       },
-      body: JSON.stringify({ provider: "openai", ...request, approvedBriefHash })
+      body: JSON.stringify({
+        provider: "openai", ...request, approvedBriefHash,
+        approvedUsageQuoteHash: previewBody.usageQuote.quoteHash
+      })
     });
     assert.equal(rejectedDraft.status, 502);
     const rejectedBody = await rejectedDraft.text();

@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import type {
+  AiUsageEstimate,
+  AiUsageEstimateInput,
   AiUsageBudgetController,
   AiUsageCall,
   AiUsageReservation
@@ -12,12 +15,30 @@ export interface FakeAiUsageBudgetController extends AiUsageBudgetController {
 }
 
 export function syntheticAiUsageController(): FakeAiUsageBudgetController {
+  const estimate = (input: AiUsageEstimateInput): AiUsageEstimate => {
+    const reservedMicroUsd = String(100_000 + Buffer.byteLength(input.requestBody, "utf8") * 2);
+    const quoteHash = createHash("sha256").update(JSON.stringify({
+      provider: input.provider,
+      model: input.model,
+      requestBodyHash: createHash("sha256").update(input.requestBody).digest("hex"),
+      maxOutputTokens: input.maxOutputTokens
+    })).digest("hex");
+    return {
+      provider: input.provider,
+      model: input.model,
+      estimatedInputTokens: Buffer.byteLength(input.requestBody, "utf8") + 512,
+      maxOutputTokens: input.maxOutputTokens,
+      reservedMicroUsd,
+      quoteHash
+    };
+  };
   const controller: FakeAiUsageBudgetController = {
     reservations: [],
     completed: [],
     cancelled: [],
     uncertain: [],
     configuredFor: () => true,
+    estimate,
     reserve: async (call) => {
       controller.reservations.push(call);
       const price = {
@@ -30,7 +51,7 @@ export function syntheticAiUsageController(): FakeAiUsageBudgetController {
       return {
         requestId: `synthetic-${controller.reservations.length}`,
         periodStart: "2026-12-01",
-        reservedMicroUsd: 100_000n,
+        reservedMicroUsd: BigInt(estimate(call).reservedMicroUsd),
         price
       } satisfies AiUsageReservation;
     },

@@ -85,6 +85,22 @@ export interface AiUsageCall {
   maxOutputTokens: number;
 }
 
+export interface AiUsageEstimateInput {
+  provider: AiUsageProvider;
+  model: string;
+  requestBody: string;
+  maxOutputTokens: number;
+}
+
+export interface AiUsageEstimate {
+  provider: AiUsageProvider;
+  model: string;
+  estimatedInputTokens: number;
+  maxOutputTokens: number;
+  reservedMicroUsd: string;
+  quoteHash: string;
+}
+
 export interface AiUsageReservation {
   requestId: string;
   periodStart: string;
@@ -94,6 +110,7 @@ export interface AiUsageReservation {
 
 export interface AiUsageBudgetController {
   configuredFor(provider: AiUsageProvider, model: string): boolean;
+  estimate(input: AiUsageEstimateInput): AiUsageEstimate;
   reserve(call: AiUsageCall, now?: Date): Promise<AiUsageReservation>;
   complete(
     reservation: AiUsageReservation,
@@ -246,6 +263,48 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
     return this.policy !== undefined && this.policy.providers[provider].model === model;
   }
 
+  estimate(input: AiUsageEstimateInput): AiUsageEstimate {
+    if (this.policy === undefined || !this.configuredFor(input.provider, input.model)) {
+      throw new AiUsageError("not_configured");
+    }
+    if (!Number.isSafeInteger(input.maxOutputTokens) || input.maxOutputTokens < 1 ||
+        input.maxOutputTokens > 16_000 || typeof input.requestBody !== "string") {
+      throw new AiUsageError("invalid_idempotency_key");
+    }
+
+    // Match the reservation calculation exactly so the owner can review the same
+    // conservative amount that will be held against the shared monthly limits.
+    const estimatedInputTokens = Buffer.byteLength(input.requestBody, "utf8") + INPUT_FRAMING_TOKEN_RESERVE;
+    if (estimatedInputTokens > MAX_STANDARD_TIER_INPUT_TOKENS) {
+      throw new AiUsageError("input_too_large");
+    }
+    const price = this.policy.providers[input.provider];
+    const reservedMicroUsd = estimateTokenCost(estimatedInputTokens, price.inputMicroUsdPerMillionTokens) +
+      estimateTokenCost(input.maxOutputTokens, price.outputMicroUsdPerMillionTokens) +
+      price.fixedMicroUsdPerRequest + price.possiblePolicyViolationFeeMicroUsd;
+    if (reservedMicroUsd <= 0n) throw new AiUsageError("not_configured");
+
+    const requestBodyHash = createHash("sha256").update(input.requestBody).digest("hex");
+    const quoteHash = createHash("sha256").update(JSON.stringify({
+      version: 1,
+      policyHash: this.policy.policyHash,
+      provider: input.provider,
+      model: input.model,
+      requestBodyHash,
+      estimatedInputTokens,
+      maxOutputTokens: input.maxOutputTokens,
+      reservedMicroUsd: reservedMicroUsd.toString()
+    })).digest("hex");
+    return {
+      provider: input.provider,
+      model: input.model,
+      estimatedInputTokens,
+      maxOutputTokens: input.maxOutputTokens,
+      reservedMicroUsd: reservedMicroUsd.toString(),
+      quoteHash
+    };
+  }
+
   async reserve(call: AiUsageCall, now = new Date()): Promise<AiUsageReservation> {
     if (this.policy === undefined || !this.configuredFor(call.provider, call.model)) {
       throw new AiUsageError("not_configured");
@@ -257,18 +316,11 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
       throw new AiUsageError("invalid_idempotency_key");
     }
 
+    const estimate = this.estimate(call);
     const periodStart = monthStartUtc(now);
     const price = this.policy.providers[call.provider];
-    // UTF-8 bytes conservatively bound text tokens; add room for provider framing.
-    // Fail closed below both providers' long-context price tiers because configured rates
-    // describe standard pricing only (xAI starts its higher tier at 200k prompt tokens).
-    const estimatedInputTokens = Buffer.byteLength(call.requestBody, "utf8") + INPUT_FRAMING_TOKEN_RESERVE;
-    if (estimatedInputTokens > MAX_STANDARD_TIER_INPUT_TOKENS) {
-      throw new AiUsageError("input_too_large");
-    }
-    const reservedMicroUsd = estimateTokenCost(estimatedInputTokens, price.inputMicroUsdPerMillionTokens) +
-      estimateTokenCost(call.maxOutputTokens, price.outputMicroUsdPerMillionTokens) +
-      price.fixedMicroUsdPerRequest + price.possiblePolicyViolationFeeMicroUsd;
+    const estimatedInputTokens = estimate.estimatedInputTokens;
+    const reservedMicroUsd = BigInt(estimate.reservedMicroUsd);
     if (reservedMicroUsd <= 0n) throw new AiUsageError("not_configured");
 
     const requestId = randomUUID();
