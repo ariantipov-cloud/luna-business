@@ -74,16 +74,169 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
   const result = document.getElementById("assistant-result");
   const answer = document.getElementById("assistant-answer");
   const resultFacts = document.getElementById("assistant-result-facts");
+  const voiceButton = document.getElementById("assistant-voice-button");
+  const voiceLanguage = document.getElementById("assistant-voice-language");
+  const voiceStatus = document.getElementById("assistant-voice-status");
   const questionInput = form.elements.namedItem("question");
   const fromInput = form.elements.namedItem("fromDate");
   const toInput = form.elements.namedItem("toDate");
   const providerInput = form.elements.namedItem("provider");
   let pendingReview = null;
+  let activeRecognition = null;
+  let voiceStarting = false;
+  let voiceError = false;
+
+  function onDeviceRecognitionConstructor() {
+    const constructor = window.SpeechRecognition;
+    if (!window.isSecureContext || typeof constructor !== "function" ||
+        typeof constructor.available !== "function" ||
+        !("processLocally" in constructor.prototype)) return undefined;
+    return constructor;
+  }
+
+  function stopVoiceInput() {
+    const recognition = activeRecognition;
+    activeRecognition = null;
+    voiceStarting = false;
+    voiceLanguage.disabled = false;
+    if (recognition !== null) {
+      try {
+        recognition.abort();
+      } catch {
+        // The recognition service may already have stopped.
+      }
+    }
+    voiceButton.disabled = onDeviceRecognitionConstructor() === undefined;
+  }
+
+  function finishVoiceSetup() {
+    voiceStarting = false;
+    voiceLanguage.disabled = false;
+    voiceButton.disabled = onDeviceRecognitionConstructor() === undefined;
+  }
+
+  async function startVoiceInput() {
+    if (!requireActiveSession() || voiceStarting || activeRecognition !== null) return;
+    const Recognition = onDeviceRecognitionConstructor();
+    if (Recognition === undefined) {
+      voiceStatus.textContent = "This browser does not support on-device dictation. You can type your question instead.";
+      voiceButton.disabled = true;
+      return;
+    }
+
+    voiceStarting = true;
+    voiceButton.disabled = true;
+    voiceLanguage.disabled = true;
+    voiceStatus.textContent = "Checking on-device speech recognition for this language…";
+    const language = voiceLanguage.value;
+    try {
+      const availability = await Recognition.available({ langs: [language], processLocally: true });
+      if (!voiceStarting) return;
+      if (availability === "downloadable") {
+        if (typeof Recognition.install !== "function") {
+          voiceStatus.textContent = "The on-device language pack is not installed, and this browser cannot install it. You can type your question instead.";
+          finishVoiceSetup();
+          return;
+        }
+        voiceStatus.textContent = "Downloading the on-device language pack. Tap Start voice input again when it is ready.";
+        const installed = await Recognition.install({ langs: [language], processLocally: true });
+        if (installed) {
+          voiceStatus.textContent = "The language pack is ready on this device. Tap Start voice input to dictate.";
+        } else {
+          voiceStatus.textContent = "The on-device language pack could not be installed. You can type your question instead.";
+        }
+        finishVoiceSetup();
+        return;
+      }
+      if (availability === "downloading") {
+        voiceStatus.textContent = "The on-device language pack is still downloading. Try again when it is ready.";
+        finishVoiceSetup();
+        return;
+      }
+      if (availability !== "available") {
+        voiceStatus.textContent = "On-device dictation is not available for this language on this device.";
+        finishVoiceSetup();
+        return;
+      }
+
+      const recognition = new Recognition();
+      if (!("processLocally" in recognition)) {
+        voiceStatus.textContent = "This browser cannot guarantee on-device dictation. You can type your question instead.";
+        finishVoiceSetup();
+        return;
+      }
+      recognition.processLocally = true;
+      if (recognition.processLocally !== true) {
+        voiceStatus.textContent = "This browser cannot guarantee on-device dictation. You can type your question instead.";
+        finishVoiceSetup();
+        return;
+      }
+      recognition.lang = language;
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      voiceError = false;
+      activeRecognition = recognition;
+      recognition.addEventListener("result", (event) => {
+        const transcript = Array.from(event.results ?? [])
+          .filter((item) => item.isFinal)
+          .map((item) => item[0]?.transcript ?? "")
+          .join(" ")
+          .trim();
+        if (transcript.length === 0) {
+          voiceStatus.textContent = "No speech was recognized. Try again or type your question.";
+          return;
+        }
+        const existing = questionInput.value.trim();
+        const combined = [existing, transcript].filter(Boolean).join(" ");
+        if (combined.length > 500) {
+          voiceStatus.textContent = "The recognized text is too long for one question. Shorten it or type a shorter question.";
+          return;
+        }
+        questionInput.value = combined;
+        questionInput.dispatchEvent(new Event("input", { bubbles: true }));
+        questionInput.focus();
+        voiceStatus.textContent = "Dictation added to the question. Review and edit it before choosing Preview answer.";
+      });
+      recognition.addEventListener("error", (event) => {
+        voiceError = true;
+        if (activeRecognition === recognition) activeRecognition = null;
+        voiceStarting = false;
+        voiceLanguage.disabled = false;
+        voiceButton.disabled = false;
+        voiceStatus.textContent = event.error === "not-allowed"
+          ? "Microphone permission was not granted. You can type your question instead."
+          : "On-device dictation stopped. Check microphone permission or language availability, then try again.";
+      });
+      recognition.addEventListener("end", () => {
+        if (activeRecognition === recognition) activeRecognition = null;
+        voiceStarting = false;
+        voiceLanguage.disabled = false;
+        voiceButton.disabled = false;
+        if (!voiceError && voiceStatus.textContent.startsWith("Listening")) {
+          voiceStatus.textContent = "Dictation ended. Review the question before continuing.";
+        }
+      });
+      voiceStarting = false;
+      voiceButton.disabled = false;
+      voiceStatus.textContent = "Listening on this device. Say one question, then review the transcript.";
+      recognition.start();
+      voiceButton.disabled = true;
+    } catch {
+      activeRecognition = null;
+      voiceStarting = false;
+      voiceLanguage.disabled = false;
+      voiceButton.disabled = false;
+      voiceStatus.textContent = "On-device dictation could not start. Check microphone permission and try again.";
+    }
+  }
 
   function setBusy(busy) {
     for (const button of form.querySelectorAll("button")) button.disabled = busy;
     confirmButton.disabled = busy || !reviewConfirm.checked;
     cancelButton.disabled = busy;
+    voiceButton.disabled = busy || voiceStarting || activeRecognition !== null ||
+      onDeviceRecognitionConstructor() === undefined;
   }
 
   function clearReview() {
@@ -140,6 +293,7 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
   async function preview(event) {
     event.preventDefault();
     if (!requireActiveSession()) return;
+    stopVoiceInput();
     clearReview();
     clearResult();
     const body = currentBody();
@@ -151,7 +305,7 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
       });
       if (data.previewOnly === true) {
         pendingReview = { body, factsHash: data.factsHash };
-        reviewSummary.textContent = `This will send the displayed ${data.providerInput.task === "describe_services" ? "service catalog fields" : "aggregated ledger totals"} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed question and customer, chat, booking, and appointment records are not included. Check service titles and descriptions for private details before approving.`;
+        reviewSummary.textContent = `This will send the displayed ${data.providerInput.task === "describe_services" ? "service catalog fields" : "aggregated ledger totals"} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed or dictated question and customer, chat, booking, and appointment records are not included. Check service titles and descriptions for private details before approving.`;
         renderFacts(reviewFacts, data.providerInput.facts);
         review.hidden = false;
         status.textContent = "Review the exact business facts below. Nothing has been sent yet.";
@@ -196,6 +350,12 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
       const today = new Date();
       fromInput.value = localIsoDate(new Date(today.getFullYear(), today.getMonth(), 1));
       toInput.value = localIsoDate(today);
+      const Recognition = onDeviceRecognitionConstructor();
+      voiceButton.disabled = Recognition === undefined;
+      if (Recognition === undefined) {
+        voiceStatus.textContent = "This browser does not support on-device dictation. You can type your question instead.";
+      }
+      voiceButton.addEventListener("click", () => { void startVoiceInput(); });
       form.addEventListener("submit", (event) => { void preview(event); });
       for (const field of [questionInput, fromInput, toInput, providerInput]) {
         field.addEventListener("input", () => { clearReview(); clearResult(); });
@@ -226,6 +386,7 @@ export function createAssistantDashboard({ requestJson, requireActiveSession }) 
       }
     },
     reset() {
+      stopVoiceInput();
       form.reset();
       const today = new Date();
       fromInput.value = localIsoDate(new Date(today.getFullYear(), today.getMonth(), 1));

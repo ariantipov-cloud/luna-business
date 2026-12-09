@@ -157,8 +157,18 @@
               </div>
               <span class="section-icon" aria-hidden="true">✦</span>
             </div>
-            <p class="field-hint">Ask about your active services or manual ledger totals. LUNA reads your question only to choose a supported workspace tool; the question itself is never sent to an AI provider. Customer, booking, appointment, and chat records are not loaded. Review service titles and descriptions for private details before approving a live request.</p>
+            <p class="field-hint">Ask about your active services or manual ledger totals. LUNA reads your question only to choose a supported workspace tool; the question itself is never sent to an AI provider. Customer, booking, appointment, and chat records are not loaded. Voice dictation is available only through on-device speech recognition in supported browsers.</p>
             <p id="assistant-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
+            <div class="field-row assistant-voice-controls">
+              <label>Dictation language
+                <select id="assistant-voice-language">
+                  <option value="ru-RU">Russian</option>
+                  <option value="en-US">English</option>
+                </select>
+              </label>
+              <button id="assistant-voice-button" class="button button-quiet" type="button" disabled>Start voice input</button>
+            </div>
+            <p id="assistant-voice-status" class="field-hint" role="status" aria-live="polite">Voice input requires browser support for on-device speech recognition. Audio and transcript stay on this device.</p>
             <form id="assistant-form" class="form-stack">
               <label>Question<textarea name="question" rows="3" maxlength="500" required placeholder="For example: What services do I offer? or Summarize my income and expenses"></textarea></label>
               <div class="field-row">

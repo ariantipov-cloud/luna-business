@@ -63,6 +63,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="marketing-example-status"/);
     assert.match(htmlText, /id="assistant-form"/);
     assert.match(htmlText, /id="assistant-review"/);
+    assert.match(htmlText, /id="assistant-voice-button"/);
+    assert.match(htmlText, /id="assistant-voice-language"/);
+    assert.match(htmlText, /on-device speech recognition/);
     assert.match(htmlText, /question itself is never sent to an AI provider/);
     assert.match(htmlText, /Only drafts marked Useful can be selected/);
     assert.match(htmlText, /the first 3,000 characters of each selected draft are sent/);
@@ -101,7 +104,12 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const assistantScriptText = await assistantScript.text();
     assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
     assert.match(assistantScriptText, /approvedFactsHash/);
-    assert.match(assistantScriptText, /Your typed question and customer, chat, booking, and appointment records are not included/);
+    assert.match(assistantScriptText, /Your typed or dictated question and customer, chat, booking, and appointment records are not included/);
+    assert.match(assistantScriptText, /processLocally = true/);
+    assert.match(assistantScriptText, /Recognition\.available/);
+    assert.match(assistantScriptText, /Recognition\.install/);
+    assert.match(assistantScriptText, /Dictation added to the question/);
+    assert.doesNotMatch(assistantScriptText, /webkitSpeechRecognition/);
 
     const marketingVisualsScript = await fetch(`${origin}/marketing-visuals.js`);
     assert.equal(marketingVisualsScript.status, 200);
