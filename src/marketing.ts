@@ -129,12 +129,13 @@ export interface MarketingProviderStatus {
 
 type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provider_failed" |
   "cost_guard_not_configured" | "budget_exceeded" | "duplicate_request" | "usage_unavailable" |
-  "idempotency_key_required";
+  "idempotency_key_required" | "consent_revoked" | "consent_unavailable";
 
 export interface MarketingAiCallContext {
   workspaceId: string;
   idempotencyKey: string;
   feature: AiUsageFeature;
+  beforeProviderRequest?: () => Promise<boolean>;
 }
 
 export class MarketingProviderError extends Error {
@@ -631,7 +632,9 @@ export class MarketingCampaignGenerator {
     let reservation: AiUsageReservation;
     try {
       reservation = await usageBudgetGuard.reserve({
-        ...context,
+        workspaceId: context.workspaceId,
+        idempotencyKey: context.idempotencyKey,
+        feature: context.feature,
         provider,
         model: settings.model,
         requestBody,
@@ -639,6 +642,28 @@ export class MarketingCampaignGenerator {
       });
     } catch (error) {
       throw marketingUsageError(error);
+    }
+
+    if (context.beforeProviderRequest !== undefined) {
+      let authorized = false;
+      try {
+        authorized = await context.beforeProviderRequest();
+      } catch {
+        try {
+          await usageBudgetGuard.cancel(reservation);
+        } catch (error) {
+          throw marketingUsageError(error);
+        }
+        throw new MarketingProviderError("consent_unavailable");
+      }
+      if (!authorized) {
+        try {
+          await usageBudgetGuard.cancel(reservation);
+        } catch (error) {
+          throw marketingUsageError(error);
+        }
+        throw new MarketingProviderError("consent_revoked");
+      }
     }
 
     let response: Response;

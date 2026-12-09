@@ -117,9 +117,23 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
 test("Telegram chat AI processes only opted-in messages, isolates owners, and retains no raw text", async () => {
   const { pool } = createPostgresHarness();
   let providerCalls = 0;
+  let revokeDuringNextReservation = false;
+  let deliverOptOutDuringReservation: (() => Promise<Response>) | undefined;
   const providerUrls: string[] = [];
   const providerBodies: Array<Record<string, unknown>> = [];
   const repository = createPostgresTenantRepository(pool);
+  const usageBudgetGuard = syntheticAiUsageController();
+  const reserveUsage = usageBudgetGuard.reserve.bind(usageBudgetGuard);
+  usageBudgetGuard.reserve = async (call, now) => {
+    const reservation = await reserveUsage(call, now);
+    if (revokeDuringNextReservation) {
+      revokeDuringNextReservation = false;
+      if (deliverOptOutDuringReservation === undefined) throw new Error("Opt-out fixture is not ready");
+      const response = await deliverOptOutDuringReservation();
+      assert.equal(response.status, 200);
+    }
+    return reservation;
+  };
   const server = createAppServer({
     webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
     botToken: SYNTHETIC_BOT_TOKEN,
@@ -130,7 +144,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       liveRequestsEnabled: true,
       openAiApiKey: "synthetic-openai-key",
       xaiApiKey: "synthetic-xai-key",
-      usageBudgetGuard: syntheticAiUsageController(),
+      usageBudgetGuard,
       fetcher: async (url, init = {}) => {
         providerCalls += 1;
         providerUrls.push(String(url));
@@ -210,6 +224,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
         text
       }
     });
+    deliverOptOutDuringReservation = () => deliver(clientMessage(100_609, 79, "#LUNA_AI_STOP"));
     const ownerOptIn = clientMessage(100_500, 50, "#LUNA_AI_YES_GROK");
     ownerOptIn.business_message.from.id = Number(SYNTHETIC_OWNER_ID);
     assert.equal((await deliver(ownerOptIn)).status, 200);
@@ -366,6 +381,13 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.equal((await deliver(clientMessage(100_606, 76, "#LUNA_AI_YES_GROK"))).status, 200);
     assert.equal((await deliver(clientMessage(100_607, 77, "A message after the renewed opt-in"))).status, 200);
     assert.equal(providerCalls, 7);
+    revokeDuringNextReservation = true;
+    assert.equal((await deliver(clientMessage(100_608, 78, "A message revoked during spend reservation"))).status, 200);
+    assert.equal(providerCalls, 7, "an opt-out during reservation must stop the provider call");
+    assert.equal(usageBudgetGuard.cancelled.length, 1, "the cancelled provider request releases its spend reservation");
+    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
+      suggestions: []
+    });
     assert.ok(await repository.expireBusinessChatAiData(NOW_SECONDS + 366 * 24 * 60 * 60) > 0);
     assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
       suggestions: []

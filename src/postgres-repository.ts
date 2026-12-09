@@ -1788,6 +1788,15 @@ export class PostgresTenantRepository implements TenantRepository {
     });
   }
 
+  async cancelAiUsageReservation(requestId: string, finalizedAt: string): Promise<void> {
+    if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
+    await this.finalizeAiUsage(requestId, "completed", finalizedAt, {
+      actualMicroUsd: "0",
+      inputTokens: 0,
+      outputTokens: 0
+    }, true);
+  }
+
   async markAiUsageUncertain(requestId: string, finalizedAt: string): Promise<void> {
     if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
     await this.finalizeAiUsage(requestId, "uncertain", finalizedAt);
@@ -1818,7 +1827,8 @@ export class PostgresTenantRepository implements TenantRepository {
     requestId: string,
     finalStatus: "completed" | "uncertain",
     finalizedAt: string,
-    usage?: { actualMicroUsd: string; inputTokens: number; outputTokens: number }
+    usage?: { actualMicroUsd: string; inputTokens: number; outputTokens: number },
+    releaseRequestCount = false
   ): Promise<void> {
     if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
     const client = await this.pool.connect();
@@ -1858,6 +1868,7 @@ export class PostgresTenantRepository implements TenantRepository {
       const actualMicroUsd = finalStatus === "completed" && usage !== undefined
         ? usage.actualMicroUsd
         : event.reserved_micro_usd;
+      const requestCountDelta = releaseRequestCount ? 1 : 0;
       if (finalStatus === "completed" && usage !== undefined) {
         await client.query(
           `UPDATE ai_usage_events
@@ -1876,16 +1887,18 @@ export class PostgresTenantRepository implements TenantRepository {
       await client.query(
         `UPDATE ai_usage_global_months
          SET reserved_micro_usd = reserved_micro_usd - $2::bigint,
-             spent_micro_usd = spent_micro_usd + $3::bigint
+             spent_micro_usd = spent_micro_usd + $3::bigint,
+             request_count = request_count - $4::integer
          WHERE period_start = $1::date`,
-        [event.period_start, event.reserved_micro_usd, actualMicroUsd]
+        [event.period_start, event.reserved_micro_usd, actualMicroUsd, requestCountDelta]
       );
       await client.query(
         `UPDATE ai_usage_workspace_months
          SET reserved_micro_usd = reserved_micro_usd - $3::bigint,
-             spent_micro_usd = spent_micro_usd + $4::bigint
+             spent_micro_usd = spent_micro_usd + $4::bigint,
+             request_count = request_count - $5::integer
          WHERE workspace_id = $1 AND period_start = $2::date`,
-        [event.workspace_id, event.period_start, event.reserved_micro_usd, actualMicroUsd]
+        [event.workspace_id, event.period_start, event.reserved_micro_usd, actualMicroUsd, requestCountDelta]
       );
       await client.query("COMMIT");
     } catch (error) {

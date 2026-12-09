@@ -1242,6 +1242,20 @@ export class MemoryTenantRepository implements TenantRepository {
     event.status = "completed";
   }
 
+  async cancelAiUsageReservation(requestId: string, _finalizedAt: string): Promise<void> {
+    const event = this.state.aiUsageEvents.get(requestId);
+    if (event === undefined) throw new Error("AI usage reservation is missing");
+    if (event.status !== "reserved") return;
+    const global = this.state.aiUsageGlobalMonths.get(event.periodStart);
+    const workspace = this.state.aiUsageWorkspaceMonths.get(`${event.workspaceId}\n${event.periodStart}`);
+    if (global === undefined || workspace === undefined) throw new Error("AI usage counters are missing");
+    global.reservedMicroUsd = (BigInt(global.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    global.requestCount -= 1;
+    workspace.reservedMicroUsd = (BigInt(workspace.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    workspace.requestCount -= 1;
+    event.status = "completed";
+  }
+
   async markAiUsageUncertain(requestId: string, _finalizedAt: string): Promise<void> {
     const event = this.state.aiUsageEvents.get(requestId);
     if (event === undefined) throw new Error("AI usage reservation is missing");

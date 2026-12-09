@@ -7,6 +7,7 @@ import type {
 export interface FakeAiUsageBudgetController extends AiUsageBudgetController {
   reservations: AiUsageCall[];
   completed: Array<{ requestId: string; inputTokens: number; outputTokens: number }>;
+  cancelled: string[];
   uncertain: string[];
 }
 
@@ -14,6 +15,7 @@ export function syntheticAiUsageController(): FakeAiUsageBudgetController {
   const controller: FakeAiUsageBudgetController = {
     reservations: [],
     completed: [],
+    cancelled: [],
     uncertain: [],
     configuredFor: () => true,
     reserve: async (call) => {
@@ -34,6 +36,9 @@ export function syntheticAiUsageController(): FakeAiUsageBudgetController {
     },
     complete: async (reservation, usage) => {
       controller.completed.push({ requestId: reservation.requestId, ...usage });
+    },
+    cancel: async (reservation) => {
+      controller.cancelled.push(reservation.requestId);
     },
     markUncertain: async (reservation) => {
       controller.uncertain.push(reservation.requestId);

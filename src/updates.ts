@@ -19,6 +19,7 @@ export type UpdateOutcome =
         connectionId: string;
         chatHash: string;
         suggestionId: string;
+        sourceMessageId: number;
         provider: BusinessChatAiProvider;
         messageText: string;
       };
@@ -182,6 +183,7 @@ export async function processTelegramUpdate(
                     connectionId: details.connectionId,
                     chatHash,
                     suggestionId,
+                    sourceMessageId: chatEvent.messageId,
                     provider: consent.provider,
                     messageText: chatEvent.text
                   }

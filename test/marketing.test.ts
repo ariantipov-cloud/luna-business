@@ -487,6 +487,42 @@ test("xAI request rejection keeps its possible policy fee reserved as uncertain"
   assert.equal(usageBudgetGuard.completed.length, 0);
 });
 
+test("business-chat extraction rechecks consent after reserving spend and skips a revoked request", async () => {
+  const usageBudgetGuard = syntheticAiUsageController();
+  const reserve = usageBudgetGuard.reserve.bind(usageBudgetGuard);
+  let providerCalls = 0;
+  let consentActive = true;
+  usageBudgetGuard.reserve = async (call, now) => {
+    const reservation = await reserve(call, now);
+    consentActive = false;
+    return reservation;
+  };
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard,
+    fetcher: async () => {
+      providerCalls += 1;
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  await assert.rejects(generator.extractBusinessChatFacts("openai", {
+    task: "extract_booking_facts_from_one_new_message",
+    messageText: "Synthetic opted-in client message"
+  }, {
+    ...syntheticAiCallContext("business_chat_extraction", "consent-revoked-before-send-001"),
+    beforeProviderRequest: async () => consentActive
+  }), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "consent_revoked");
+
+  assert.equal(providerCalls, 0);
+  assert.equal(usageBudgetGuard.reservations.length, 1);
+  assert.deepEqual(usageBudgetGuard.cancelled, ["synthetic-1"]);
+  assert.deepEqual(usageBudgetGuard.completed, []);
+  assert.deepEqual(usageBudgetGuard.uncertain, []);
+});
+
 test("live generation is blocked without explicit enablement or a provider key", async () => {
   let calls = 0;
   const disabled = new MarketingCampaignGenerator({

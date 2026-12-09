@@ -160,6 +160,8 @@ function marketingProviderFailure(error: MarketingProviderError): { statusCode: 
     case "idempotency_key_required": return { statusCode: 400, errorCode: "ai_request_id_required" };
     case "usage_unavailable": return { statusCode: 503, errorCode: "ai_usage_accounting_unavailable" };
     case "provider_failed": return { statusCode: 502, errorCode: "ai_provider_failed" };
+    case "consent_revoked": return { statusCode: 409, errorCode: "ai_consent_revoked" };
+    case "consent_unavailable": return { statusCode: 503, errorCode: "ai_consent_unavailable" };
   }
 }
 
@@ -2134,20 +2136,29 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         if (outcome.status === "accepted" && outcome.aiMessage !== undefined) {
-          const { connectionId, chatHash, suggestionId, provider, messageText } = outcome.aiMessage;
+          const { connectionId, chatHash, suggestionId, sourceMessageId, provider, messageText } = outcome.aiMessage;
           try {
             const currentConsent = await repository.activeBusinessChatAiConsent(
               outcome.tenantId, connectionId, chatHash, nowSeconds()
             );
             const input = createBusinessChatAiProviderInput(messageText);
-            if (currentConsent?.provider !== provider || input === undefined ||
+            if (currentConsent?.provider !== provider || currentConsent === undefined ||
+                sourceMessageId <= currentConsent.grantedMessageId || input === undefined ||
                 !businessChatAiStatus().providers[provider].enabled) {
               await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
             } else {
               const result = await marketingGenerator.extractBusinessChatFacts(provider, input, {
                 workspaceId: outcome.tenantId,
                 idempotencyKey: `telegram:${outcome.updateId}`,
-                feature: "business_chat_extraction"
+                feature: "business_chat_extraction",
+                beforeProviderRequest: async () => {
+                  const latestConsent = await repository.activeBusinessChatAiConsent(
+                    outcome.tenantId, connectionId, chatHash, nowSeconds()
+                  );
+                  return latestConsent?.provider === provider &&
+                    sourceMessageId > latestConsent.grantedMessageId &&
+                    businessChatAiStatus().providers[provider].enabled;
+                }
               });
               await repository.completeBusinessChatAiSuggestion(
                 outcome.tenantId, suggestionId, nowSeconds(), result

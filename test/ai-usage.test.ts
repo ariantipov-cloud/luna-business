@@ -100,6 +100,35 @@ test("AI usage accounting enforces the global limit and isolates monthly totals"
   }
 });
 
+test("a provider request cancelled by a failed pre-send consent check releases its reservation", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_cancel");
+    const guard = new AiUsageBudgetGuard(repository, LIMITS, MODELS);
+    const reservation = await guard.reserve(request("tenant_ai_cancel", "consent-cancel-reservation-001"), FIXED_TIME);
+    assert.ok(reservation.reservedMicroUsd > 0n);
+
+    await guard.cancel(reservation, FIXED_TIME);
+
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_cancel", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "0.010000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.000000",
+      requestCount: 0
+    });
+    await assert.rejects(
+      guard.reserve(request("tenant_ai_cancel", "consent-cancel-reservation-001"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
 test("xAI policy violation fees are reserved before calls and released for successful token usage", async () => {
   const { pool } = createPostgresHarness();
   try {

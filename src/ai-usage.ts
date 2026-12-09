@@ -70,6 +70,7 @@ export interface AiUsageRepository {
     outputTokens: number;
     finalizedAt: string;
   }): Promise<void>;
+  cancelAiUsageReservation(requestId: string, finalizedAt: string): Promise<void>;
   markAiUsageUncertain(requestId: string, finalizedAt: string): Promise<void>;
   workspaceAiUsageForPeriod(workspaceId: string, periodStart: string): Promise<AiUsageWorkspacePeriod>;
 }
@@ -99,6 +100,7 @@ export interface AiUsageBudgetController {
     usage: { inputTokens: number; outputTokens: number },
     now?: Date
   ): Promise<void>;
+  cancel(reservation: AiUsageReservation, now?: Date): Promise<void>;
   markUncertain(reservation: AiUsageReservation, now?: Date): Promise<void>;
   workspaceSummary(workspaceId: string, now?: Date): Promise<AiUsageWorkspaceSummary>;
 }
@@ -322,6 +324,15 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
       await this.repository.markAiUsageUncertain(reservation.requestId, now.toISOString());
     } catch {
       // Leaving the durable reservation open still blocks later spending.
+      throw new AiUsageError("usage_unavailable");
+    }
+  }
+
+  async cancel(reservation: AiUsageReservation, now = new Date()): Promise<void> {
+    try {
+      await this.repository.cancelAiUsageReservation(reservation.requestId, now.toISOString());
+    } catch {
+      // If cancellation cannot be recorded, the durable reservation remains counted.
       throw new AiUsageError("usage_unavailable");
     }
   }
