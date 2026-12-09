@@ -30,9 +30,13 @@ date are recorded in [DEVELOPMENT.md](DEVELOPMENT.md#ai-provider-pricing-baselin
 - Full suite: 122 passed, 0 failed.
 - Lint, typecheck, browser syntax checks, secret scan, and `git diff --check`:
   passed.
+- GitHub Actions CI run #86 for commit `8efcc1a`: success.
+- Railway Development deployment `24b40762-23c1-4d20-838d-c343e144713c`
+  for commit `8efcc1a`: success. API and PostgreSQL were online with no
+  failures or pending work; `/health` and `/owner` both returned HTTP 200,
+  and the owner setup content was present.
 - No paid AI request was made. Provider account balances and invoices were not
   checked.
-- CI and Railway Development deployment status: pending push and automation.
 
 ## Limits and rollback
 
