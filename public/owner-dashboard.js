@@ -21,6 +21,7 @@ import {
 } from "./api-errors.js";
 import { confirmProviderReview } from "./ai-provider-review.js";
 import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
+import { formatTelegramRefreshResult } from "./telegram-status.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -40,6 +41,7 @@ const businessChatAiStatusLabel = document.getElementById("business-chat-ai-stat
 const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
 const telegramBusinessMappingStatusLabel = document.getElementById("telegram-business-mapping-status");
 const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
+const telegramStatusRefreshResult = document.getElementById("telegram-status-refresh-result");
 const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
 const telegramWebhookDisconnectButton = document.getElementById("telegram-webhook-disconnect");
 const businessChatAiProviderSelect = document.getElementById("business-chat-ai-provider");
@@ -97,6 +99,7 @@ let appointments = [];
 let followUpContacts = [];
 let businessChatAiStatus = null;
 let telegramWebhookStatus = null;
+let telegramStatusRefreshInProgress = false;
 let telegramWebhookFailureCode = null;
 let businessChatAiSuggestions = [];
 let marketingStatus = null;
@@ -1575,10 +1578,14 @@ async function loadBusinessChatAiStatus() {
   try {
     businessChatAiStatus = await requestJson("/api/owner/business-chat-ai/status");
     renderBusinessChatAiStatus();
+    return true;
   } catch (error) {
+    businessChatAiStatus = null;
     businessChatAiStatusLabel.textContent = "Could not verify AI chat settings. Chat analysis remains unavailable.";
+    telegramBusinessMappingStatusLabel.textContent = "Could not verify the Telegram Business account link. No changes were made.";
     businessChatAiPrepareConsentButton.disabled = true;
     showApiFailure("Checking AI chat settings", error);
+    return false;
   }
 }
 
@@ -1612,17 +1619,47 @@ function renderTelegramWebhookStatus() {
 }
 
 async function loadTelegramWebhookStatus() {
-  telegramWebhookCheckButton.disabled = true;
   try {
     telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook");
     telegramWebhookFailureCode = null;
+    return true;
   } catch (error) {
     telegramWebhookStatus = null;
     telegramWebhookFailureCode = error instanceof ApiError ? error.code ?? null : null;
     showApiFailure("Checking Telegram connection", error);
+    return false;
   } finally {
     renderTelegramWebhookStatus();
+  }
+}
+
+async function refreshTelegramStatus() {
+  if (telegramStatusRefreshInProgress) return;
+  telegramStatusRefreshInProgress = true;
+  telegramWebhookCheckButton.disabled = true;
+  telegramWebhookCheckButton.textContent = "Checking…";
+  telegramStatusRefreshResult.textContent = "Checking Telegram connection and account link…";
+  telegramWebhookStatusLabel.textContent = "Checking Telegram connection…";
+  telegramBusinessMappingStatusLabel.textContent = "Checking Telegram Business account link…";
+  try {
+    const [webhookChecked, businessAccountChecked, suggestionsRefreshed] = await Promise.all([
+      loadTelegramWebhookStatus(),
+      loadBusinessChatAiStatus(),
+      loadBusinessChatAiSuggestions()
+    ]);
+    telegramStatusRefreshResult.textContent = formatTelegramRefreshResult({
+      webhookChecked,
+      businessAccountChecked,
+      suggestionsRefreshed,
+      webhookStatus: telegramWebhookStatus,
+      businessChatAiStatus
+    });
+  } catch {
+    telegramStatusRefreshResult.textContent = "The check could not be completed. No settings were changed. Try again.";
+  } finally {
     telegramWebhookCheckButton.disabled = false;
+    telegramWebhookCheckButton.textContent = "Refresh status";
+    telegramStatusRefreshInProgress = false;
   }
 }
 
@@ -1702,9 +1739,11 @@ async function loadBusinessChatAiSuggestions() {
     const result = await requestJson("/api/owner/business-chat-ai/suggestions");
     businessChatAiSuggestions = result.suggestions;
     renderBusinessChatAiSuggestions();
+    return true;
   } catch (error) {
     renderLoadError(businessChatAiSuggestionsList, "Could not load AI suggestions.", loadBusinessChatAiSuggestions);
     showApiFailure("Loading AI chat suggestions", error);
+    return false;
   }
 }
 
@@ -1923,6 +1962,7 @@ async function loadDashboard() {
     loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
     loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
+  telegramWebhookCheckButton.disabled = false;
 }
 
 async function createService(event) {
@@ -2076,13 +2116,7 @@ async function initialize() {
   });
   businessChatAiPrepareConsentButton.addEventListener("click", () => { void prepareBusinessChatAiConsent(); });
   businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
-  telegramWebhookCheckButton.addEventListener("click", () => {
-    void Promise.all([
-      loadTelegramWebhookStatus(),
-      loadBusinessChatAiStatus(),
-      loadBusinessChatAiSuggestions()
-    ]);
-  });
+  telegramWebhookCheckButton.addEventListener("click", () => { void refreshTelegramStatus(); });
   telegramWebhookConnectButton.addEventListener("click", () => { void connectTelegramWebhook(); });
   telegramWebhookDisconnectButton.addEventListener("click", () => { void disconnectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);

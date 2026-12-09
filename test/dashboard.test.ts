@@ -74,10 +74,12 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /Only Selected Chats/);
     assert.match(htmlText, /leave Reply to Messages and all other permissions off/);
     assert.match(htmlText, /press “Refresh status” to check whether Telegram sent its Business account link to LUNA/);
+    assert.match(htmlText, /id="telegram-status-refresh-result"[^>]*role="status"[^>]*aria-live="polite"/);
     assert.match(htmlText, /First open this LUNA workspace in Telegram with the account that owns the Business chats, and wait for the owner dashboard to load/);
     assert.match(htmlText, /connect this bot from that same account/);
     assert.match(htmlText, /If the link is still missing, disconnect and reconnect only this test chat/);
     assert.match(htmlText, /id="telegram-webhook-check"[^>]*>Refresh status/);
+    assert.match(htmlText, /id="telegram-webhook-check"[^>]*disabled/);
     assert.match(htmlText, /does not enable AI or send replies/);
     assert.match(htmlText, /id="assistant-message-review"/);
     assert.match(htmlText, /id="assistant-message-review-confirm"/);
@@ -112,6 +114,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.equal(script.status, 200);
     assert.match(script.headers.get("content-type") ?? "", /^text\/javascript/);
     assert.equal(script.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const telegramStatusModule = await fetch(`${origin}/telegram-status.js`);
+    assert.equal(telegramStatusModule.status, 200);
+    assert.match(telegramStatusModule.headers.get("content-type") ?? "", /^text\/javascript/);
     const scriptText = await script.text();
     assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
     assert.doesNotMatch(scriptText, /\.innerHTML\b/);
@@ -353,4 +358,6 @@ test("browser dashboard script is a local static asset", async () => {
   assert.match(script, /window\.confirm\("Cancel this appointment\?/);
   assert.match(script, /disconnect and reconnect LUNA Business from the same Telegram account used to open this LUNA workspace, for only this selected test chat/);
   assert.match(script, /loadBusinessChatAiStatus\(\),\s*loadBusinessChatAiSuggestions\(\)/);
+  assert.match(script, /async function refreshTelegramStatus\(\)/);
+  assert.match(script, /telegramWebhookCheckButton\.disabled = true/);
 });

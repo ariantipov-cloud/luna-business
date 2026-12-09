@@ -13,7 +13,7 @@
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts up",
     "db:rollback": "node --experimental-strip-types scripts/migrate.ts down",
     "check:secrets": "node --experimental-strip-types scripts/check-secrets.ts",
-    "check:browser": "node --check public/owner-dashboard.js && node --check public/ai-provider-review.js && node --check public/ai-provider-selection.js && node --check public/ai-idempotency.js && node --check public/api-errors.js && node --check public/ledger-dashboard.js && node --check public/marketing-visuals.js && node --check public/marketing-sharing.js && node --check public/assistant-dashboard.js && node --check public/booking.js && node --check public/booking-revoke.js && node --check public/booking-follow-up-opt-out.js",
+    "check:browser": "node --check public/owner-dashboard.js && node --check public/telegram-status.js && node --check public/ai-provider-review.js && node --check public/ai-provider-selection.js && node --check public/ai-idempotency.js && node --check public/api-errors.js && node --check public/ledger-dashboard.js && node --check public/marketing-visuals.js && node --check public/marketing-sharing.js && node --check public/assistant-dashboard.js && node --check public/booking.js && node --check public/booking-revoke.js && node --check public/booking-follow-up-opt-out.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test --test-isolation=none"

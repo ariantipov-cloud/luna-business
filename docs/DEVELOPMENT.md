@@ -157,3 +157,11 @@ also clears the selected service and preferred time on pending requests; an
 appointment already confirmed can remain as non-identifying calendar metadata.
 See [Mission 004](MISSION-004.md), [Mission 005](MISSION-005.md), and
 [Mission 026](MISSION-026.md) for the detailed retention behavior.
+
+## Mission 062 — Telegram status refresh feedback
+
+[Mission 062](MISSION-062.md) makes the owner-facing Telegram status check show
+when all read-only status and suggestions requests finish. The accessible
+result distinguishes webhook delivery from the workspace's Business account
+link and reports failed checks without reusing stale state. It does not alter
+Telegram settings or send AI/customer requests.
