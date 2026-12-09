@@ -85,20 +85,23 @@ confirm the complete schema. `TELEGRAM_BOT_TOKEN` is present in protected
 Railway Development variables, but an owner login from Telegram has not yet
 been verified.
 
-Both Railway AI live-request flags are explicitly `false`. Railway
-`development` has an owner-approved global monthly cap and a per-workspace
-monthly cap configured across OpenAI and xAI together. Exact budget amounts
-are kept out of this public repository. The request guard remains fail-closed
-while owner login is unverified, and no paid provider call or client-data
-transfer has occurred.
+The owner-facing AI live-request flag is `true` in Railway `development`;
+`AI_CHAT_LIVE_REQUESTS_ENABLED` remains `false`, so Telegram business-chat
+analysis stays disabled. Owner-approved global and per-workspace monthly caps
+apply across OpenAI and xAI together. Exact budget amounts are kept out of this
+public repository. No owner login or paid provider call has yet been verified,
+and no client-data transfer has occurred.
 Provider key values were not read or changed. The Postgres volume has 50 GB
 capacity and currently uses about 845 MB; Railway pricing bills used volume
 storage. A manual database
 resource-limit override triggered Railway's warning that such edits may move
 the managed database outside its support scope. Keep this service in
 development and verify the effective limits/support state before production.
-Keep live calls disabled until owner authentication is configured and a
-bounded development validation can run under the approved monthly cap.
+Owner-facing live calls are available only after owner authentication and are
+bounded by the configured monthly caps. Complete a bounded development
+validation after the owner launches the Mini App from Telegram. Keep business-
+chat analysis disabled until its per-chat consent flow receives a separate
+live validation.
 
 ## Verification and rollback
 
