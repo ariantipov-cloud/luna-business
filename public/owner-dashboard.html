@@ -489,6 +489,15 @@
             </div>
             <p id="business-chat-ai-status" class="field-hint" role="status" aria-live="polite">Checking AI setup…</p>
             <p class="field-hint">After a client opts in for one chat, new text messages may go to only the selected AI provider. LUNA does not store original messages, reply to clients, or change bookings. Review every suggestion yourself. Consent expires within 12 months and can be revoked by the client at any time.</p>
+            <section class="assistant-action" aria-labelledby="telegram-webhook-title">
+              <h3 id="telegram-webhook-title" class="subsection-title">Telegram Business connection</h3>
+              <p class="field-hint">Connect only when this bot is dedicated to LUNA and you are ready to test with synthetic messages. Connecting changes where Telegram sends new updates. It does not enable AI analysis or automatic replies.</p>
+              <p id="telegram-webhook-status" class="field-hint" role="status" aria-live="polite">Checking Telegram connection…</p>
+              <div class="button-row">
+                <button id="telegram-webhook-check" class="button button-quiet" type="button">Check connection</button>
+                <button id="telegram-webhook-connect" class="button button-primary" type="button" disabled>Connect for test</button>
+              </div>
+            </section>
             <div class="field-row">
               <label>Selected AI provider
                 <select id="business-chat-ai-provider">

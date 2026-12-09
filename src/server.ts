@@ -9,6 +9,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 }
 
 const botToken = process.env.TELEGRAM_BOT_TOKEN;
+const railwayPublicDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
+const publicBaseUrl = process.env.PUBLIC_BASE_URL ??
+  (railwayPublicDomain !== undefined && /^[A-Za-z0-9.-]+$/u.test(railwayPublicDomain)
+    ? `https://${railwayPublicDomain}` : undefined);
 const databaseUrl = databaseUrlFromEnvironment();
 const pool = databaseUrl === undefined ? undefined : createSqlPool(databaseUrl);
 const repository = pool === undefined ? undefined : createPostgresTenantRepository(pool);
@@ -30,6 +34,7 @@ if (repository !== undefined) {
 const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
+  ...(publicBaseUrl === undefined ? {} : { publicBaseUrl }),
   marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(process.env, undefined, repository),
   businessChatAiLiveRequestsEnabled: process.env.AI_CHAT_LIVE_REQUESTS_ENABLED === "true",
   ...(repository === undefined ? {} : { repository }),

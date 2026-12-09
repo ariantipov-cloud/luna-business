@@ -30,6 +30,9 @@ const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
 const followUpContactList = document.getElementById("follow-up-contact-list");
 const businessChatAiStatusLabel = document.getElementById("business-chat-ai-status");
+const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
+const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
+const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
 const businessChatAiProviderSelect = document.getElementById("business-chat-ai-provider");
 const businessChatAiLanguageSelect = document.getElementById("business-chat-ai-language");
 const businessChatAiPrepareConsentButton = document.getElementById("business-chat-ai-prepare-consent");
@@ -82,6 +85,7 @@ let availabilityWindows = [];
 let appointments = [];
 let followUpContacts = [];
 let businessChatAiStatus = null;
+let telegramWebhookStatus = null;
 let businessChatAiSuggestions = [];
 let marketingStatus = null;
 let marketingProfile = null;
@@ -1457,6 +1461,65 @@ async function loadBusinessChatAiStatus() {
   }
 }
 
+function renderTelegramWebhookStatus() {
+  if (telegramWebhookStatus === null) {
+    telegramWebhookStatusLabel.textContent = "Telegram connection could not be checked. No changes were made.";
+    telegramWebhookConnectButton.disabled = true;
+    return;
+  }
+  if (!telegramWebhookStatus.botTokenConfigured || !telegramWebhookStatus.urlConfigured) {
+    telegramWebhookStatusLabel.textContent = "Telegram bot connection is not fully configured on the server.";
+  } else if (telegramWebhookStatus.conflict) {
+    telegramWebhookStatusLabel.textContent = "This bot already sends updates to another address. LUNA left that connection unchanged.";
+  } else if (!telegramWebhookStatus.secretConfigured) {
+    telegramWebhookStatusLabel.textContent = "The protected webhook setting is missing on the server. Connection is not ready.";
+  } else if (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled) {
+    telegramWebhookStatusLabel.textContent = "Telegram Business updates are connected to LUNA.";
+  } else if (telegramWebhookStatus.registered) {
+    telegramWebhookStatusLabel.textContent = "LUNA is connected, but Telegram Business update types need to be enabled.";
+  } else {
+    telegramWebhookStatusLabel.textContent = "Telegram is not connected to LUNA yet.";
+  }
+  telegramWebhookConnectButton.disabled = !telegramWebhookStatus.configured ||
+    telegramWebhookStatus.conflict ||
+    (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled);
+  telegramWebhookConnectButton.textContent = telegramWebhookStatus.registered
+    ? "Update LUNA connection" : "Connect for test";
+}
+
+async function loadTelegramWebhookStatus() {
+  telegramWebhookCheckButton.disabled = true;
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook");
+  } catch (error) {
+    telegramWebhookStatus = null;
+    showApiFailure("Checking Telegram connection", error);
+  } finally {
+    renderTelegramWebhookStatus();
+    telegramWebhookCheckButton.disabled = false;
+  }
+}
+
+async function connectTelegramWebhook() {
+  if (!requireActiveSession() || telegramWebhookStatus === null ||
+      !telegramWebhookStatus.configured || telegramWebhookStatus.conflict) return;
+  const confirmed = window.confirm(
+    "Telegram will send new Business updates to this LUNA server. Continue only if this bot is dedicated to LUNA and you are ready to test with synthetic messages. AI analysis stays off and LUNA will not send replies."
+  );
+  if (!confirmed) return;
+
+  telegramWebhookConnectButton.disabled = true;
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook/register", { method: "POST" });
+    setNotice("Telegram Business connection updated.", "success");
+  } catch (error) {
+    showApiFailure("Connecting Telegram", error);
+    await loadTelegramWebhookStatus();
+  } finally {
+    renderTelegramWebhookStatus();
+  }
+}
+
 function renderBusinessChatAiSuggestions() {
   businessChatAiSuggestionsList.replaceChildren();
   if (businessChatAiSuggestions.length === 0) {
@@ -1712,7 +1775,7 @@ async function loadDashboard() {
   await Promise.all([
     loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
     loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
-    loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions()
+    loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
 }
 
@@ -1859,6 +1922,8 @@ async function initialize() {
   });
   businessChatAiPrepareConsentButton.addEventListener("click", () => { void prepareBusinessChatAiConsent(); });
   businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
+  telegramWebhookCheckButton.addEventListener("click", () => { void loadTelegramWebhookStatus(); });
+  telegramWebhookConnectButton.addEventListener("click", () => { void connectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
   window.addEventListener("beforeunload", (event) => {

@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import { createAppServer } from "../src/app.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import {
+  createTelegramWebhookController,
+  TelegramWebhookConflictError,
+  TELEGRAM_BUSINESS_WEBHOOK_UPDATES
+} from "../src/telegram/webhook-control.ts";
+
+const OWNER_ID = "7001001";
+const WORKSPACE_ID = "synthetic-telegram-workspace";
+const SESSION_TOKEN = "w".repeat(43);
+const BOT_TOKEN = "synthetic-bot-token";
+const WEBHOOK_SECRET = "synthetic_webhook_secret-1234567890";
+const WEBHOOK_URL = "https://luna-development.example/telegram/webhook";
+
+function telegramResponse(result: unknown): Response {
+  return new Response(JSON.stringify({ ok: true, result }), {
+    status: 200,
+    headers: { "content-type": "application/json" }
+  });
+}
+
+test("webhook controller registers only a free LUNA endpoint and preserves queued updates", async () => {
+  let currentUrl = "";
+  let currentAllowedUpdates: string[] = [];
+  let setWebhookCalls = 0;
+  let setWebhookBody: Record<string, unknown> | undefined;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/getWebhookInfo")) {
+      return telegramResponse({
+        url: currentUrl,
+        pending_update_count: 3,
+        allowed_updates: currentAllowedUpdates
+      });
+    }
+    if (url.endsWith("/setWebhook")) {
+      setWebhookCalls += 1;
+      setWebhookBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      currentUrl = String(setWebhookBody.url);
+      currentAllowedUpdates = setWebhookBody.allowed_updates as string[];
+      return telegramResponse(true);
+    }
+    throw new Error("Unexpected synthetic Telegram API endpoint");
+  };
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    webhookSecret: WEBHOOK_SECRET,
+    webhookUrl: WEBHOOK_URL,
+    fetcher
+  });
+
+  const status = await controller.register();
+
+  assert.equal(setWebhookCalls, 1);
+  assert.equal(status.registered, true);
+  assert.equal(status.businessUpdatesEnabled, true);
+  assert.deepEqual(setWebhookBody?.allowed_updates, TELEGRAM_BUSINESS_WEBHOOK_UPDATES);
+  assert.equal(setWebhookBody?.secret_token, WEBHOOK_SECRET);
+  assert.equal(setWebhookBody?.drop_pending_updates, false);
+});
+
+test("webhook controller refuses to overwrite a different registered destination", async () => {
+  let setWebhookCalls = 0;
+  const fetcher: typeof fetch = async (input) => {
+    if (String(input).endsWith("/getWebhookInfo")) {
+      return telegramResponse({ url: "https://another-service.example/webhook", pending_update_count: 0 });
+    }
+    setWebhookCalls += 1;
+    return telegramResponse(true);
+  };
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    webhookSecret: WEBHOOK_SECRET,
+    webhookUrl: WEBHOOK_URL,
+    fetcher
+  });
+
+  await assert.rejects(controller.register(), TelegramWebhookConflictError);
+  assert.equal(setWebhookCalls, 0);
+});
+
+test("webhook status can inspect Telegram without a secret, but registration requires one", async () => {
+  const fetcher: typeof fetch = async () => telegramResponse({ url: "", pending_update_count: 0 });
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    webhookUrl: WEBHOOK_URL,
+    fetcher
+  });
+
+  const status = await controller.status();
+  assert.equal(status.botTokenConfigured, true);
+  assert.equal(status.urlConfigured, true);
+  assert.equal(status.secretConfigured, false);
+  assert.equal(status.configured, false);
+  await assert.rejects(controller.register());
+});
+
+async function createOwnerServer(fetcher: typeof fetch, initialSecret = WEBHOOK_SECRET) {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(WORKSPACE_ID), true);
+  assert.equal(await repository.bindOwner(OWNER_ID, WORKSPACE_ID), true);
+  assert.equal(await repository.issueSession(
+    createHash("sha256").update(SESSION_TOKEN).digest("hex"),
+    OWNER_ID,
+    WORKSPACE_ID,
+    Math.floor(Date.now() / 1_000) + 60_000
+  ), true);
+
+  const server = createAppServer({
+    webhookSecret: initialSecret,
+    botToken: BOT_TOKEN,
+    botUsername: "synthetic_luna_bot",
+    publicBaseUrl: "https://luna-development.example",
+    telegramApiFetch: fetcher,
+    repository
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected local test server address");
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    ownerHeaders: { cookie: `luna_session=${SESSION_TOKEN}` },
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close((error) => error === undefined ? resolve() : reject(error));
+    })
+  };
+}
+
+test("owner webhook controls authenticate and enforce same-origin confirmation", async (t) => {
+  await t.test("status reveals no token or secret and reports missing secret", async () => {
+    const fetcher: typeof fetch = async () => telegramResponse({ url: "", pending_update_count: 0 });
+    const app = await createOwnerServer(fetcher, "");
+    try {
+      const unauthenticated = await fetch(`${app.origin}/api/owner/telegram/webhook`);
+      assert.equal(unauthenticated.status, 401);
+
+      const response = await fetch(`${app.origin}/api/owner/telegram/webhook`, { headers: app.ownerHeaders });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        configured: false,
+        botTokenConfigured: true,
+        secretConfigured: false,
+        urlConfigured: true,
+        registered: false,
+        conflict: false,
+        pendingUpdateCount: 0,
+        hasDeliveryError: false,
+        businessUpdatesEnabled: false
+      });
+
+      const badOrigin = await fetch(`${app.origin}/api/owner/telegram/webhook/register`, {
+        method: "POST",
+        headers: app.ownerHeaders
+      });
+      assert.equal(badOrigin.status, 403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("registration requires an owner session and an explicit same-origin POST", async () => {
+    let currentUrl = "";
+    let currentAllowedUpdates: string[] = [];
+    let setWebhookCalls = 0;
+    const fetcher: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/getWebhookInfo")) {
+        return telegramResponse({ url: currentUrl, pending_update_count: 0, allowed_updates: currentAllowedUpdates });
+      }
+      if (String(input).endsWith("/setWebhook")) {
+        setWebhookCalls += 1;
+        const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        currentUrl = String(payload.url);
+        currentAllowedUpdates = payload.allowed_updates as string[];
+        return telegramResponse(true);
+      }
+      throw new Error("Unexpected synthetic Telegram API endpoint");
+    };
+    const app = await createOwnerServer(fetcher);
+    try {
+      const unauthorized = await fetch(`${app.origin}/api/owner/telegram/webhook/register`, {
+        method: "POST",
+        headers: { origin: "https://luna-development.example" }
+      });
+      assert.equal(unauthorized.status, 401);
+      assert.equal(setWebhookCalls, 0);
+
+      const crossOrigin = await fetch(`${app.origin}/api/owner/telegram/webhook/register`, {
+        method: "POST",
+        headers: { ...app.ownerHeaders, origin: "https://attacker.example" }
+      });
+      assert.equal(crossOrigin.status, 403);
+      assert.equal(setWebhookCalls, 0);
+
+      const response = await fetch(`${app.origin}/api/owner/telegram/webhook/register`, {
+        method: "POST",
+        headers: { ...app.ownerHeaders, origin: "https://luna-development.example" }
+      });
+      assert.equal(response.status, 200);
+      assert.equal(setWebhookCalls, 1);
+      assert.deepEqual(await response.json(), {
+        configured: true,
+        botTokenConfigured: true,
+        secretConfigured: true,
+        urlConfigured: true,
+        registered: true,
+        conflict: false,
+        pendingUpdateCount: 0,
+        hasDeliveryError: false,
+        businessUpdatesEnabled: true
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("server-side registration refuses a destination conflict", async () => {
+    let setWebhookCalls = 0;
+    const fetcher: typeof fetch = async (input) => {
+      if (String(input).endsWith("/getWebhookInfo")) {
+        return telegramResponse({ url: "https://existing.example/hook", pending_update_count: 0 });
+      }
+      setWebhookCalls += 1;
+      return telegramResponse(true);
+    };
+    const app = await createOwnerServer(fetcher);
+    try {
+      const response = await fetch(`${app.origin}/api/owner/telegram/webhook/register`, {
+        method: "POST",
+        headers: { ...app.ownerHeaders, origin: "https://luna-development.example" }
+      });
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { error: "telegram_webhook_conflict" });
+      assert.equal(setWebhookCalls, 0);
+    } finally {
+      await app.close();
+    }
+  });
+});

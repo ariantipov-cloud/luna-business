@@ -65,6 +65,11 @@ import { businessChatAiConsentNotice, type BusinessChatAiProvider } from "./busi
 import { calculateOpenMarketingWindows, type MarketingOpenWindowFact } from "./marketing-availability.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
+import {
+  createTelegramWebhookController,
+  TelegramWebhookConfigurationError,
+  TelegramWebhookConflictError
+} from "./telegram/webhook-control.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
 import type { OwnerSession, TenantRepository } from "./repository.ts";
 import { processTelegramUpdate } from "./updates.ts";
@@ -115,6 +120,8 @@ export interface AppOptions {
   webhookSecret: string;
   botToken?: string;
   botUsername: string;
+  publicBaseUrl?: string;
+  telegramApiFetch?: typeof fetch;
   repository?: TenantRepository;
   marketingGenerator?: MarketingCampaignGenerator;
   businessChatAiLiveRequestsEnabled?: boolean;
@@ -269,6 +276,20 @@ async function createOwnerSession(
 export function createAppServer(options: AppOptions): Server {
   const repository = options.repository ?? new MemoryTenantRepository();
   const marketingGenerator = options.marketingGenerator ?? new MarketingCampaignGenerator({ liveRequestsEnabled: false });
+  let webhookUrl: string | undefined;
+  try {
+    if (options.publicBaseUrl !== undefined) {
+      webhookUrl = new URL("/telegram/webhook", options.publicBaseUrl).toString();
+    }
+  } catch {
+    webhookUrl = undefined;
+  }
+  const telegramWebhook = createTelegramWebhookController({
+    ...(options.botToken === undefined ? {} : { botToken: options.botToken }),
+    webhookSecret: options.webhookSecret,
+    ...(webhookUrl === undefined ? {} : { webhookUrl }),
+    ...(options.telegramApiFetch === undefined ? {} : { fetcher: options.telegramApiFetch })
+  });
   const businessChatAiStatus = () => {
     const providerStatus = marketingGenerator.status();
     const enabled = options.businessChatAiLiveRequestsEnabled === true &&
@@ -306,6 +327,27 @@ export function createAppServer(options: AppOptions): Server {
       return session === undefined ? { status: "unauthorized" } : { status: "ok", session };
     } catch {
       return { status: "unavailable" };
+    }
+  }
+
+  function isSameOriginOwnerRequest(request: IncomingMessage): boolean {
+    const originHeader = request.headers.origin;
+    if (typeof originHeader !== "string") return false;
+    try {
+      const origin = new URL(originHeader);
+      let expectedOrigin: string;
+      if (options.publicBaseUrl !== undefined) {
+        expectedOrigin = new URL(options.publicBaseUrl).origin;
+      } else {
+        const host = request.headers.host;
+        if (typeof host !== "string") return false;
+        const forwardedProto = request.headers["x-forwarded-proto"];
+        const protocol = forwardedProto === "https" ? "https:" : "http:";
+        expectedOrigin = new URL(`${protocol}//${host}`).origin;
+      }
+      return origin.origin === expectedOrigin;
+    } catch {
+      return false;
     }
   }
 
@@ -926,6 +968,56 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, 200, { removed: true });
       } catch {
         sendJson(response, 503, { error: "marketing_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/telegram/webhook") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        sendJson(response, 200, await telegramWebhook.status());
+      } catch {
+        sendJson(response, 502, { error: "telegram_webhook_check_failed" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/telegram/webhook/register") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      if (!isSameOriginOwnerRequest(request)) {
+        sendJson(response, 403, { error: "same_origin_required" });
+        return;
+      }
+      try {
+        sendJson(response, 200, await telegramWebhook.register());
+      } catch (error) {
+        if (error instanceof TelegramWebhookConflictError) {
+          sendJson(response, 409, { error: "telegram_webhook_conflict" });
+        } else if (error instanceof TelegramWebhookConfigurationError) {
+          sendJson(response, 503, { error: "telegram_webhook_not_configured" });
+        } else {
+          sendJson(response, 502, { error: "telegram_webhook_registration_failed" });
+        }
       }
       return;
     }
