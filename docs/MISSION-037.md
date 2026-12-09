@@ -21,12 +21,22 @@ separate disabled gate and per-chat consent.
   preview when a selected provider becomes unavailable.
 - Browser JavaScript syntax check includes the shared provider-selection
   module.
+- Full repository suite: 105 passed, 0 failed. Typecheck, lint,
+  `check:browser`, and `git diff --check` passed.
+- Railway Development deployed commit `86e7af4` successfully. `/health`,
+  `/owner-dashboard.js`, `/assistant-dashboard.js`, and
+  `/ai-provider-selection.js` each returned HTTP 200; both dashboards import
+  the provider module and the deployed module contains the guarded OpenAI
+  default.
 - No AI provider request or Telegram message is sent by this mission.
 - The Development owner dashboard's read-only Telegram status check reports
   that the bot is not connected to LUNA; no webhook change was made.
 
 ## Remaining gate
 
-The browser's owner dashboard must load a fresh Development bundle to verify
-the default against its live status. Actual Telegram Business validation still
-requires a synthetic Business chat; it is not enabled by this mission.
+The live provider default was not visually confirmed in an authenticated owner
+session: the open Telegram mini-app had lost its owner session, and desktop
+window capture failed. The deployed assets and server-side route are verified;
+reopening the mini-app from Telegram is still needed for visual confirmation.
+Actual Telegram Business validation still requires an isolated synthetic
+Business chat; it remains disabled.
