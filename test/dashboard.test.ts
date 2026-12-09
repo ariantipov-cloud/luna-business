@@ -175,6 +175,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const assistantScriptText = await assistantScript.text();
     assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
     assert.match(assistantScriptText, /approvedFactsHash/);
+    assert.match(assistantScriptText, /approvedUsageQuoteHash/);
+    assert.match(assistantScriptText, /Maximum LUNA reservation estimate/);
     assert.match(assistantScriptText, /\/api\/owner\/assistant\/message-draft/);
     assert.match(assistantScriptText, /navigator\.clipboard\.writeText/);
     assert.match(assistantScriptText, /openReturnVisitDraft\(serviceId\)/);

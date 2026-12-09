@@ -6,6 +6,7 @@ const AI_FAILURE_MESSAGES = new Map([
   ["ai_request_too_large", "This AI request is too large for LUNA's safe pricing limits. Shorten the selected data or use local preview."],
   ["ai_request_already_processed", "This AI attempt was already received. Check the result before starting another attempt; another attempt may use more credits."],
   ["ai_usage_accounting_unavailable", "LUNA cannot verify AI usage right now, so paid requests are blocked. Try again later."],
+  ["ai_cost_estimate_changed", "The request cost changed after review. No provider request was sent. Review the updated information and estimate before trying again."],
   ["ai_provider_failed", "The AI provider failed or timed out. The request may have used credits; check usage before retrying."],
   ["ai_campaign_numeric_claim_rejected", "LUNA rejected this draft because it includes numbers not found in the selected business facts. The AI request may still have used credits; check usage before retrying."],
   ["ai_request_id_required", "LUNA could not protect this AI request from duplicate billing. Refresh and try again."]

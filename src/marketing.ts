@@ -568,6 +568,25 @@ export class MarketingCampaignGenerator {
     return this.estimateLiveRequest(provider, STRATEGY_PROMPT, { business: facts }, 700);
   }
 
+  estimateOwnerAssistantRequest(provider: "openai" | "xai", input: OwnerAssistantProviderInput): MarketingUsageQuote {
+    return this.estimateLiveRequest(provider, OWNER_ASSISTANT_PROMPT, input, 700);
+  }
+
+  estimateOwnerAvailabilityRequest(provider: "openai" | "xai", input: OwnerAvailabilityProviderInput): MarketingUsageQuote {
+    return this.estimateLiveRequest(provider, OWNER_AVAILABILITY_PROMPT, input, 400);
+  }
+
+  estimateOwnerLedgerEntryRequest(provider: "openai" | "xai", input: OwnerLedgerEntryProviderInput): MarketingUsageQuote {
+    return this.estimateLiveRequest(provider, OWNER_LEDGER_ENTRY_PROMPT, input, 400);
+  }
+
+  estimateOwnerCustomerMessageRequest(
+    provider: "openai" | "xai",
+    input: OwnerCustomerMessageProviderInput
+  ): MarketingUsageQuote {
+    return this.estimateLiveRequest(provider, OWNER_CUSTOMER_MESSAGE_PROMPT, input, 450);
+  }
+
   async generate(
     provider: MarketingProvider,
     brief: MarketingBrief,

@@ -4,6 +4,19 @@ import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
 
+function validUsageQuote(quote, provider) {
+  return quote?.provider === provider && typeof quote.model === "string" && quote.model.length > 0 &&
+    quote.model.length <= 100 && typeof quote.maximumReservationUsd === "string" &&
+    /^(0|[1-9][0-9]{0,8})\.[0-9]{6}$/.test(quote.maximumReservationUsd) &&
+    typeof quote.quoteHash === "string" && /^[a-f0-9]{64}$/.test(quote.quoteHash);
+}
+
+function usageEstimateText(quote) {
+  return `Maximum LUNA reservation estimate for ${quote.model}: $${quote.maximumReservationUsd}. ` +
+    "LUNA reserves up to this amount from its shared monthly AI budget before sending; final usage may be lower. " +
+    "Provider invoices may differ.";
+}
+
 function localIsoDate(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -441,7 +454,10 @@ export function createAssistantDashboard({
 
   function showCustomerMessageFailure(error) {
     const aiMessage = aiFailureMessage(error?.code);
-    if (aiMessage !== undefined) {
+    if (error?.code === "ai_cost_estimate_changed") {
+      clearCustomerMessageDrafts();
+      messageStatus.textContent = aiMessage ?? "The request cost changed. Review again before sending; nothing was sent.";
+    } else if (aiMessage !== undefined) {
       messageStatus.textContent = aiMessage;
     } else if (error?.status === 400) {
       messageStatus.textContent = "Choose an active service and review its business details before continuing.";
@@ -482,10 +498,14 @@ export function createAssistantDashboard({
         messageStatus.textContent = "The service facts changed. Review the current selection again.";
         return;
       }
-      pendingMessageReview = { body, factsHash: data.factsHash };
+      if (body.provider !== "mock" && !validUsageQuote(data.usageQuote, body.provider)) {
+        messageStatus.textContent = "The request cost could not be estimated. No provider request was sent.";
+        return;
+      }
+      pendingMessageReview = { body, factsHash: data.factsHash, usageQuote: data.usageQuote };
       messageReviewSummary.textContent = body.provider === "mock"
         ? "Review the exact service facts below. After you approve, LUNA will prepare a local draft without calling an AI provider."
-        : `Review the exact service facts below. After you approve, they will be sent to ${PROVIDER_NAMES[body.provider]} to prepare one draft. LUNA will not send it to a customer.`;
+        : `Review the exact service facts below. After you approve, they will be sent to ${PROVIDER_NAMES[body.provider]} to prepare one draft. LUNA will not send it to a customer. ${usageEstimateText(data.usageQuote)}`;
       renderCustomerMessageFacts(data.providerInput);
       messageReview.hidden = false;
       messageStatus.textContent = "Nothing has been prepared or sent yet.";
@@ -506,7 +526,11 @@ export function createAssistantDashboard({
       return;
     }
     const generation = messageGeneration;
-    const body = { ...pendingMessageReview.body, approvedFactsHash: pendingMessageReview.factsHash };
+    const body = {
+      ...pendingMessageReview.body,
+      approvedFactsHash: pendingMessageReview.factsHash,
+      ...(pendingMessageReview.usageQuote ? { approvedUsageQuoteHash: pendingMessageReview.usageQuote.quoteHash } : {})
+    };
     setCustomerMessageBusy(true);
     try {
       const data = await requestJson("/api/owner/assistant/message-draft", {
@@ -583,7 +607,10 @@ export function createAssistantDashboard({
 
   function showAvailabilityFailure(error) {
     const aiMessage = aiFailureMessage(error?.code);
-    if (aiMessage !== undefined) {
+    if (error?.code === "ai_cost_estimate_changed") {
+      clearAvailabilityDrafts();
+      availabilityFormStatus.textContent = aiMessage ?? "The request cost changed. Review again before sending; nothing was sent.";
+    } else if (aiMessage !== undefined) {
       availabilityFormStatus.textContent = aiMessage;
     } else if (error?.status === 400) {
       availabilityFormStatus.textContent = "Use an explicit, valid date, start time, end time, and UTC offset. Client or contact details are not accepted.";
@@ -649,8 +676,12 @@ export function createAssistantDashboard({
       });
       if (data.previewOnly === true && data.providerInput?.command === body.command &&
           typeof data.commandHash === "string" && /^[a-f0-9]{64}$/.test(data.commandHash)) {
-        pendingAvailabilityProviderReview = { ...body, commandHash: data.commandHash };
-        availabilityProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet.`;
+        if (!validUsageQuote(data.usageQuote, body.provider)) {
+          availabilityFormStatus.textContent = "The request cost could not be estimated. No provider request was sent.";
+          return;
+        }
+        pendingAvailabilityProviderReview = { ...body, commandHash: data.commandHash, usageQuote: data.usageQuote };
+        availabilityProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet. ${usageEstimateText(data.usageQuote)}`;
         availabilityProviderCommand.textContent = data.providerInput.command;
         availabilityProviderReview.hidden = false;
         availabilityFormStatus.textContent = "Review the exact command. The provider is not called until you approve it.";
@@ -682,7 +713,8 @@ export function createAssistantDashboard({
         body: JSON.stringify({
           command: pendingAvailabilityProviderReview.command,
           provider: pendingAvailabilityProviderReview.provider,
-          approvedCommandHash: pendingAvailabilityProviderReview.commandHash
+          approvedCommandHash: pendingAvailabilityProviderReview.commandHash,
+          approvedUsageQuoteHash: pendingAvailabilityProviderReview.usageQuote.quoteHash
         })
       });
       pendingAvailabilityProviderReview = null;
@@ -751,7 +783,10 @@ export function createAssistantDashboard({
 
   function showLedgerEntryFailure(error) {
     const aiMessage = aiFailureMessage(error?.code);
-    if (aiMessage !== undefined) {
+    if (error?.code === "ai_cost_estimate_changed") {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = aiMessage ?? "The request cost changed. Review again before sending; nothing was sent.";
+    } else if (aiMessage !== undefined) {
       ledgerEntryFormStatus.textContent = aiMessage;
     } else if (error?.status === 400) {
       ledgerEntryFormStatus.textContent = "Check that the command has an exact amount, currency, kind, category, and calendar date. Customer details are not accepted.";
@@ -822,8 +857,12 @@ export function createAssistantDashboard({
       });
       if (data.previewOnly === true && data.providerInput?.command === body.command &&
           typeof data.commandHash === "string" && /^[a-f0-9]{64}$/.test(data.commandHash)) {
-        pendingLedgerProviderReview = { ...body, commandHash: data.commandHash };
-        ledgerEntryProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet.`;
+        if (!validUsageQuote(data.usageQuote, body.provider)) {
+          ledgerEntryFormStatus.textContent = "The request cost could not be estimated. No provider request was sent.";
+          return;
+        }
+        pendingLedgerProviderReview = { ...body, commandHash: data.commandHash, usageQuote: data.usageQuote };
+        ledgerEntryProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet. ${usageEstimateText(data.usageQuote)}`;
         ledgerEntryProviderCommand.textContent = data.providerInput.command;
         ledgerEntryProviderReview.hidden = false;
         ledgerEntryFormStatus.textContent = "Review the exact command. The provider is not called until you approve it.";
@@ -852,7 +891,8 @@ export function createAssistantDashboard({
         body: JSON.stringify({
           command: pendingLedgerProviderReview.command,
           provider: pendingLedgerProviderReview.provider,
-          approvedCommandHash: pendingLedgerProviderReview.commandHash
+          approvedCommandHash: pendingLedgerProviderReview.commandHash,
+          approvedUsageQuoteHash: pendingLedgerProviderReview.usageQuote.quoteHash
         })
       });
       pendingLedgerProviderReview = null;
@@ -943,13 +983,17 @@ export function createAssistantDashboard({
         body: JSON.stringify(body)
       });
       if (data.previewOnly === true) {
-        pendingReview = { body, factsHash: data.factsHash };
+        if (!validUsageQuote(data.usageQuote, body.provider)) {
+          status.textContent = "The request cost could not be estimated. No provider request was sent.";
+          return;
+        }
+        pendingReview = { body, factsHash: data.factsHash, usageQuote: data.usageQuote };
         const factsLabel = data.providerInput.task === "describe_services"
           ? "service catalog fields"
           : data.providerInput.task === "summarize_ledger"
             ? "aggregated ledger totals"
             : "aggregated appointment counts by saved local date and status";
-        reviewSummary.textContent = `This will send the displayed ${factsLabel} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed or dictated question, client names, contact details, chat messages, and individual booking details are not included. Review the exact facts below before approving.`;
+        reviewSummary.textContent = `This will send the displayed ${factsLabel} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed or dictated question, client names, contact details, chat messages, and individual booking details are not included. Review the exact facts below before approving. ${usageEstimateText(data.usageQuote)}`;
         renderFacts(reviewFacts, data.providerInput.facts);
         review.hidden = false;
         status.textContent = "Review the exact business facts below. Nothing has been sent yet.";
@@ -973,7 +1017,11 @@ export function createAssistantDashboard({
       status.textContent = "The question or selected period changed. Preview it again before sending.";
       return;
     }
-    const body = { ...pendingReview.body, approvedFactsHash: pendingReview.factsHash };
+    const body = {
+      ...pendingReview.body,
+      approvedFactsHash: pendingReview.factsHash,
+      approvedUsageQuoteHash: pendingReview.usageQuote.quoteHash
+    };
     setBusy(true);
     try {
       const data = await requestJson("/api/owner/assistant/query", {

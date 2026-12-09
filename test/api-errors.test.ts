@@ -34,6 +34,7 @@ test("AI failures explain paid-request and duplicate-attempt outcomes", () => {
   assert.match(aiFailureMessage("ai_campaign_numeric_claim_rejected") ?? "", /numbers not found in the selected business facts/);
   assert.match(aiFailureMessage("ai_campaign_numeric_claim_rejected") ?? "", /may still have used credits/);
   assert.match(aiFailureMessage("ai_usage_accounting_unavailable") ?? "", /paid requests are blocked/);
+  assert.match(aiFailureMessage("ai_cost_estimate_changed") ?? "", /No provider request was sent/);
   assert.equal(aiFailureMessage("unknown_error"), undefined);
 });
 

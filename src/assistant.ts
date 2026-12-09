@@ -25,6 +25,7 @@ export interface OwnerAssistantRequest {
   language: OwnerAssistantLanguage;
   period?: AppointmentCalendarPeriod;
   approvedFactsHash?: string;
+  approvedUsageQuoteHash?: string;
 }
 
 export interface OwnerAssistantFacts {
@@ -60,19 +61,19 @@ export interface OwnerAssistantProviderInput {
   facts: OwnerAssistantFacts;
 }
 
-const REQUEST_FIELDS = new Set(["provider", "question", "fromDate", "toDate", "approvedFactsHash"]);
+const REQUEST_FIELDS = new Set(["provider", "question", "fromDate", "toDate", "approvedFactsHash", "approvedUsageQuoteHash"]);
 const MAX_QUESTION_LENGTH = 500;
 const MAX_LEDGER_PERIOD_DAYS = 366;
 const MAX_INCLUDED_SERVICES = 20;
 const MAX_SERVICE_DESCRIPTION_LENGTH = 300;
-const OWNER_AVAILABILITY_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
+const OWNER_AVAILABILITY_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash", "approvedUsageQuoteHash"]);
 const OWNER_AVAILABILITY_CONFIRM_FIELDS = new Set(["window", "approvedWindowHash"]);
 const MAX_OWNER_AVAILABILITY_COMMAND_LENGTH = 500;
-const OWNER_LEDGER_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
+const OWNER_LEDGER_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash", "approvedUsageQuoteHash"]);
 const OWNER_LEDGER_CONFIRM_FIELDS = new Set(["entry", "approvedEntryHash"]);
 const MAX_OWNER_LEDGER_COMMAND_LENGTH = 500;
 const OWNER_CUSTOMER_MESSAGE_FIELDS = new Set([
-  "provider", "purpose", "tone", "language", "serviceId", "approvedFactsHash"
+  "provider", "purpose", "tone", "language", "serviceId", "approvedFactsHash", "approvedUsageQuoteHash"
 ]);
 const OWNER_CUSTOMER_MESSAGE_PURPOSES = new Set([
   "service_reply", "booking_invitation", "thank_you", "return_visit"
@@ -85,6 +86,7 @@ export interface OwnerAvailabilityCommandRequest {
   command: string;
   language: OwnerAssistantLanguage;
   approvedCommandHash?: string;
+  approvedUsageQuoteHash?: string;
 }
 
 export interface OwnerAvailabilityProviderInput {
@@ -108,6 +110,7 @@ export interface OwnerLedgerEntryCommandRequest {
   command: string;
   language: OwnerAssistantLanguage;
   approvedCommandHash?: string;
+  approvedUsageQuoteHash?: string;
 }
 
 export interface OwnerLedgerEntryProviderInput {
@@ -131,6 +134,7 @@ export interface OwnerCustomerMessageRequest {
   language: OwnerAssistantLanguage;
   serviceId: string;
   approvedFactsHash?: string;
+  approvedUsageQuoteHash?: string;
 }
 
 export interface OwnerCustomerMessageProviderInput {
@@ -206,10 +210,13 @@ export function parseOwnerAssistantRequest(value: unknown): OwnerAssistantReques
   }
   if ((intent === "ledger_summary" || intent === "calendar_summary") && period === undefined) return undefined;
 
+  const approvedFactsHash = value.approvedFactsHash;
+  const approvedUsageQuoteHash = value.approvedUsageQuoteHash;
   if (value.provider === "mock") {
-    if (value.approvedFactsHash !== undefined) return undefined;
-  } else if (value.approvedFactsHash !== undefined &&
-      (typeof value.approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedFactsHash))) {
+    if (approvedFactsHash !== undefined || approvedUsageQuoteHash !== undefined) return undefined;
+  } else if ((approvedFactsHash === undefined) !== (approvedUsageQuoteHash === undefined) ||
+      (approvedFactsHash !== undefined && (typeof approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedFactsHash))) ||
+      (approvedUsageQuoteHash !== undefined && (typeof approvedUsageQuoteHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedUsageQuoteHash)))) {
     return undefined;
   }
 
@@ -219,7 +226,8 @@ export function parseOwnerAssistantRequest(value: unknown): OwnerAssistantReques
     intent,
     language: /[\u0400-\u04FF]/u.test(question) ? "ru" : "en",
     ...(period === undefined ? {} : { period }),
-    ...(typeof value.approvedFactsHash === "string" ? { approvedFactsHash: value.approvedFactsHash } : {})
+    ...(typeof approvedFactsHash === "string" ? { approvedFactsHash } : {}),
+    ...(typeof approvedUsageQuoteHash === "string" ? { approvedUsageQuoteHash } : {})
   };
 }
 
@@ -334,17 +342,21 @@ export function parseOwnerLedgerEntryCommandRequest(value: unknown): OwnerLedger
   const command = value.command.trim();
   if (command.length === 0 || command.length > MAX_OWNER_LEDGER_COMMAND_LENGTH ||
       containsClientOrContactData(command)) return undefined;
+  const approvedCommandHash = value.approvedCommandHash;
+  const approvedUsageQuoteHash = value.approvedUsageQuoteHash;
   if (value.provider === "mock") {
-    if (value.approvedCommandHash !== undefined) return undefined;
-  } else if (value.approvedCommandHash !== undefined &&
-      (typeof value.approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedCommandHash))) {
+    if (approvedCommandHash !== undefined || approvedUsageQuoteHash !== undefined) return undefined;
+  } else if ((approvedCommandHash === undefined) !== (approvedUsageQuoteHash === undefined) ||
+      (approvedCommandHash !== undefined && (typeof approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedCommandHash))) ||
+      (approvedUsageQuoteHash !== undefined && (typeof approvedUsageQuoteHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedUsageQuoteHash)))) {
     return undefined;
   }
   return {
     provider: value.provider,
     command,
     language: /[\u0400-\u04FF]/u.test(command) ? "ru" : "en",
-    ...(typeof value.approvedCommandHash === "string" ? { approvedCommandHash: value.approvedCommandHash } : {})
+    ...(typeof approvedCommandHash === "string" ? { approvedCommandHash } : {}),
+    ...(typeof approvedUsageQuoteHash === "string" ? { approvedUsageQuoteHash } : {})
   };
 }
 
@@ -443,8 +455,15 @@ export function parseOwnerCustomerMessageRequest(value: unknown): OwnerCustomerM
       typeof value.tone !== "string" || !OWNER_CUSTOMER_MESSAGE_TONES.has(value.tone) ||
       (value.language !== "ru" && value.language !== "en") ||
       typeof value.serviceId !== "string" || !/^[1-9][0-9]{0,18}$/.test(value.serviceId)) return undefined;
-  if (value.approvedFactsHash !== undefined &&
-      (typeof value.approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedFactsHash))) {
+  const approvedFactsHash = value.approvedFactsHash;
+  const approvedUsageQuoteHash = value.approvedUsageQuoteHash;
+  if (value.provider === "mock") {
+    if (approvedUsageQuoteHash !== undefined ||
+        (approvedFactsHash !== undefined &&
+          (typeof approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedFactsHash)))) return undefined;
+  } else if ((approvedFactsHash === undefined) !== (approvedUsageQuoteHash === undefined) ||
+      (approvedFactsHash !== undefined && (typeof approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedFactsHash))) ||
+      (approvedUsageQuoteHash !== undefined && (typeof approvedUsageQuoteHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedUsageQuoteHash)))) {
     return undefined;
   }
   return {
@@ -453,7 +472,8 @@ export function parseOwnerCustomerMessageRequest(value: unknown): OwnerCustomerM
     tone: value.tone as OwnerCustomerMessageTone,
     language: value.language,
     serviceId: value.serviceId,
-    ...(typeof value.approvedFactsHash === "string" ? { approvedFactsHash: value.approvedFactsHash } : {})
+    ...(typeof approvedFactsHash === "string" ? { approvedFactsHash } : {}),
+    ...(typeof approvedUsageQuoteHash === "string" ? { approvedUsageQuoteHash } : {})
   };
 }
 
@@ -577,10 +597,13 @@ export function parseOwnerAvailabilityCommandRequest(value: unknown): OwnerAvail
   const command = value.command.trim();
   if (command.length === 0 || command.length > MAX_OWNER_AVAILABILITY_COMMAND_LENGTH ||
       containsClientOrContactData(command)) return undefined;
+  const approvedCommandHash = value.approvedCommandHash;
+  const approvedUsageQuoteHash = value.approvedUsageQuoteHash;
   if (value.provider === "mock") {
-    if (value.approvedCommandHash !== undefined) return undefined;
-  } else if (value.approvedCommandHash !== undefined &&
-      (typeof value.approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedCommandHash))) {
+    if (approvedCommandHash !== undefined || approvedUsageQuoteHash !== undefined) return undefined;
+  } else if ((approvedCommandHash === undefined) !== (approvedUsageQuoteHash === undefined) ||
+      (approvedCommandHash !== undefined && (typeof approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedCommandHash))) ||
+      (approvedUsageQuoteHash !== undefined && (typeof approvedUsageQuoteHash !== "string" || !/^[a-f0-9]{64}$/.test(approvedUsageQuoteHash)))) {
     return undefined;
   }
 
@@ -588,7 +611,8 @@ export function parseOwnerAvailabilityCommandRequest(value: unknown): OwnerAvail
     provider: value.provider,
     command,
     language: /[\u0400-\u04FF]/u.test(command) ? "ru" : "en",
-    ...(typeof value.approvedCommandHash === "string" ? { approvedCommandHash: value.approvedCommandHash } : {})
+    ...(typeof approvedCommandHash === "string" ? { approvedCommandHash } : {}),
+    ...(typeof approvedUsageQuoteHash === "string" ? { approvedUsageQuoteHash } : {})
   };
 }
 

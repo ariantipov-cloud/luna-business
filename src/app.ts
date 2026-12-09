@@ -477,7 +477,8 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         if (input.approvedFactsHash === undefined) {
-          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, factsHash });
+          const usageQuote = marketingGenerator.estimateOwnerAssistantRequest(input.provider, providerInput);
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, factsHash, usageQuote });
           return;
         }
         if (input.approvedFactsHash !== factsHash) {
@@ -486,7 +487,7 @@ export function createAppServer(options: AppOptions): Server {
         }
         const answer = await marketingGenerator.answerOwnerAssistant(
           input.provider, providerInput,
-          aiCallContext(request, access.session.workspaceId, "owner_assistant")
+          aiCallContext(request, access.session.workspaceId, "owner_assistant", input.approvedUsageQuoteHash)
         );
         sendJson(response, 200, { provider: input.provider, answer, facts, factsHash });
       } catch (error) {
@@ -536,7 +537,12 @@ export function createAppServer(options: AppOptions): Server {
           providerInput
         );
         if (input.approvedFactsHash === undefined) {
-          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, factsHash });
+          const usageQuote = input.provider === "mock" ? undefined
+            : marketingGenerator.estimateOwnerCustomerMessageRequest(input.provider, providerInput);
+          sendJson(response, 200, {
+            previewOnly: true, provider: input.provider, providerInput, factsHash,
+            ...(usageQuote === undefined ? {} : { usageQuote })
+          });
           return;
         }
         if (input.approvedFactsHash !== factsHash) {
@@ -545,7 +551,7 @@ export function createAppServer(options: AppOptions): Server {
         }
         const draft = await marketingGenerator.draftOwnerCustomerMessage(
           input.provider, providerInput,
-          aiCallContext(request, access.session.workspaceId, "customer_message_draft")
+          aiCallContext(request, access.session.workspaceId, "customer_message_draft", input.approvedUsageQuoteHash)
         );
         sendJson(response, 200, { provider: input.provider, draft, factsHash });
       } catch (error) {
@@ -600,7 +606,8 @@ export function createAppServer(options: AppOptions): Server {
         const providerInput = createOwnerAvailabilityProviderInput(input.language, input.command);
         const commandHash = hashOwnerAvailabilityProviderInput(input.provider, providerInput);
         if (input.approvedCommandHash === undefined) {
-          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash });
+          const usageQuote = marketingGenerator.estimateOwnerAvailabilityRequest(input.provider, providerInput);
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash, usageQuote });
           return;
         }
         if (input.approvedCommandHash !== commandHash) {
@@ -611,7 +618,7 @@ export function createAppServer(options: AppOptions): Server {
         const result = parseOwnerAvailabilityWindowDraft(
           await marketingGenerator.proposeOwnerAvailabilityWindow(
             input.provider, providerInput,
-            aiCallContext(request, access.session.workspaceId, "owner_availability")
+            aiCallContext(request, access.session.workspaceId, "owner_availability", input.approvedUsageQuoteHash)
           )
         );
         if (result === undefined) throw new MarketingProviderError("provider_failed");
@@ -717,7 +724,8 @@ export function createAppServer(options: AppOptions): Server {
         const providerInput = createOwnerLedgerEntryProviderInput(input.language, input.command);
         const commandHash = hashOwnerLedgerEntryProviderInput(input.provider, providerInput);
         if (input.approvedCommandHash === undefined) {
-          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash });
+          const usageQuote = marketingGenerator.estimateOwnerLedgerEntryRequest(input.provider, providerInput);
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash, usageQuote });
           return;
         }
         if (input.approvedCommandHash !== commandHash) {
@@ -727,7 +735,7 @@ export function createAppServer(options: AppOptions): Server {
         const result = parseOwnerLedgerEntryDraft(
           await marketingGenerator.proposeOwnerLedgerEntry(
             input.provider, providerInput,
-            aiCallContext(request, access.session.workspaceId, "owner_ledger_entry")
+            aiCallContext(request, access.session.workspaceId, "owner_ledger_entry", input.approvedUsageQuoteHash)
           )
         );
         if (result === undefined) throw new MarketingProviderError("provider_failed");

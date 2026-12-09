@@ -75,6 +75,14 @@ test("customer message assistant accepts only fixed purpose, tone, language and 
     { provider: "mock", purpose: "thank_you", tone: "warm", language: "en", serviceId: "017" },
     { provider: "mock", purpose: "thank_you", tone: "warm", language: "en", serviceId: "17", workspaceId: OTHER_WORKSPACE }
   ]) assert.equal(parseOwnerCustomerMessageRequest(value), undefined);
+  assert.equal(parseOwnerCustomerMessageRequest({
+    provider: "openai",
+    purpose: "booking_invitation",
+    tone: "warm",
+    language: "en",
+    serviceId: "17",
+    approvedFactsHash: "a".repeat(64)
+  }), undefined, "live approval must include the reviewed reservation estimate");
 
   const service = {
     serviceId: "17",
@@ -120,6 +128,11 @@ test("availability assistant accepts only bounded commands and strict explicit w
     provider: "openai",
     command: "Add availability tomorrow morning"
   }), "a live model may report that details are missing, but the local mock will not guess");
+  assert.equal(parseOwnerAvailabilityCommandRequest({
+    provider: "openai",
+    command: "Add availability tomorrow morning",
+    approvedCommandHash: "a".repeat(64)
+  }), undefined, "live approval must include the reviewed reservation estimate");
   assert.equal(parseMockOwnerAvailabilityWindow("Add availability tomorrow morning"), undefined);
   for (const command of [
     "2027-02-18 10:00 to 12:00 UTC+08:00 for client Alice",
@@ -313,16 +326,21 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
       previewOnly: boolean;
       providerInput: { command: string };
       commandHash: string;
+      usageQuote: { provider: string; model: string; maximumReservationUsd: string; quoteHash: string };
     };
     assert.equal(openAiPreview.previewOnly, true);
     assert.equal(openAiPreview.providerInput.command, command);
+    assert.equal(openAiPreview.usageQuote.provider, "openai");
+    assert.match(openAiPreview.usageQuote.maximumReservationUsd, /^(0|[1-9][0-9]*)\.[0-9]{6}$/u);
+    assert.match(openAiPreview.usageQuote.quoteHash, /^[a-f0-9]{64}$/u);
     assert.doesNotMatch(JSON.stringify(openAiPreview), /workspaceId|client|appointment|booking/i);
     assert.equal(calls.length, 0, "provider review must not call the provider");
 
     const wrongProvider = await fetch(`${origin}/api/owner/assistant/availability`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: openAiPreview.commandHash })
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: openAiPreview.commandHash,
+        approvedUsageQuoteHash: openAiPreview.usageQuote.quoteHash })
     });
     assert.equal(wrongProvider.status, 409);
     assert.equal(calls.length, 0);
@@ -333,7 +351,8 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
       body: JSON.stringify({
         provider: "openai",
         command: `${command} extra`,
-        approvedCommandHash: openAiPreview.commandHash
+        approvedCommandHash: openAiPreview.commandHash,
+        approvedUsageQuoteHash: openAiPreview.usageQuote.quoteHash
       })
     });
     assert.equal(changedCommand.status, 409);
@@ -342,7 +361,8 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
     const preparedResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "availability-openai-owner-001" },
-      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: openAiPreview.commandHash })
+      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: openAiPreview.commandHash,
+        approvedUsageQuoteHash: openAiPreview.usageQuote.quoteHash })
     });
     assert.equal(preparedResponse.status, 200);
     const prepared = await preparedResponse.json() as {
@@ -378,11 +398,15 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
       headers: { cookie: ownerCookie, "content-type": "application/json" },
       body: JSON.stringify({ provider: "xai", command })
     });
-    const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
+    const xaiPreview = await xaiPreviewResponse.json() as {
+      commandHash: string;
+      usageQuote: { provider: string; quoteHash: string };
+    };
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/availability`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "availability-xai-owner-001" },
-      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash,
+        approvedUsageQuoteHash: xaiPreview.usageQuote.quoteHash })
     });
     assert.equal(xaiPrepared.status, 200);
     assert.equal(calls.length, 2, "each selected provider request is sent only once");
@@ -403,6 +427,11 @@ test("ledger assistant prepares strict manual entries without guessing or passin
     command: "income 125.50 USD on 2027-02-18 category:Consultation description:Synthetic service",
     language: "en"
   });
+  assert.equal(parseOwnerLedgerEntryCommandRequest({
+    provider: "openai",
+    command: "income 125.50 USD on 2027-02-18 category:Consultation",
+    approvedCommandHash: "a".repeat(64)
+  }), undefined, "live approval must include the reviewed reservation estimate");
   for (const command of [
     "income 125.50 USD on 2027-02-18 category:Consultation description:customer Alice paid",
     "income 125.50 USD on 2027-02-18 category:Consultation alice@example.test",
@@ -634,16 +663,21 @@ test("ledger assistant requires exact provider review and separate owner confirm
       previewOnly: boolean;
       providerInput: { command: string };
       commandHash: string;
+      usageQuote: { provider: string; model: string; maximumReservationUsd: string; quoteHash: string };
     };
     assert.equal(preview.previewOnly, true);
     assert.equal(preview.providerInput.command, command);
+    assert.equal(preview.usageQuote.provider, "openai");
+    assert.match(preview.usageQuote.maximumReservationUsd, /^(0|[1-9][0-9]*)\.[0-9]{6}$/u);
+    assert.match(preview.usageQuote.quoteHash, /^[a-f0-9]{64}$/u);
     assert.doesNotMatch(JSON.stringify(preview), /workspaceId|client|appointment|booking/i);
     assert.equal(calls.length, 0, "the provider must not receive the command before owner review");
 
     const wrongProvider = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: preview.commandHash })
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: preview.commandHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(wrongProvider.status, 409);
     assert.equal(calls.length, 0);
@@ -651,7 +685,8 @@ test("ledger assistant requires exact provider review and separate owner confirm
     const preparedResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "ledger-openai-owner-001" },
-      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: preview.commandHash })
+      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: preview.commandHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(preparedResponse.status, 200);
     const prepared = await preparedResponse.json() as {
@@ -690,11 +725,15 @@ test("ledger assistant requires exact provider review and separate owner confirm
       headers: { cookie: ownerCookie, "content-type": "application/json" },
       body: JSON.stringify({ provider: "xai", command })
     });
-    const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
+    const xaiPreview = await xaiPreviewResponse.json() as {
+      commandHash: string;
+      usageQuote: { provider: string; quoteHash: string };
+    };
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "ledger-xai-owner-001" },
-      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash,
+        approvedUsageQuoteHash: xaiPreview.usageQuote.quoteHash })
     });
     assert.equal(xaiPrepared.status, 200);
     assert.equal(calls.length, 2);
@@ -715,7 +754,8 @@ test("owner assistant request parser allows only supported read-only questions a
     question: "Summarize my income and expenses",
     fromDate: "2026-01-01",
     toDate: "2026-12-31",
-    approvedFactsHash: "a".repeat(64)
+    approvedFactsHash: "a".repeat(64),
+    approvedUsageQuoteHash: "b".repeat(64)
   })?.period, { fromDate: "2026-01-01", toDate: "2026-12-31" });
   const calendar = parseOwnerAssistantRequest({
     provider: "mock",
@@ -734,7 +774,8 @@ test("owner assistant request parser allows only supported read-only questions a
     { provider: "mock", question: "Show my services", workspaceId: OTHER_WORKSPACE },
     { provider: "openai", question: "Summarize my income", fromDate: "2026-01-01", toDate: "2027-01-02" },
     { provider: "openai", question: "Summarize my income", fromDate: "2026-02-30", toDate: "2026-03-01" },
-    { provider: "mock", question: "Show my services", approvedFactsHash: "a".repeat(64) }
+    { provider: "mock", question: "Show my services", approvedFactsHash: "a".repeat(64) },
+    { provider: "openai", question: "Show my services", approvedFactsHash: "a".repeat(64) }
   ]) assert.equal(parseOwnerAssistantRequest(request), undefined);
 });
 
@@ -891,11 +932,12 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
   let providerCalls = 0;
   let providerUrl = "";
   let providerPayload: { input?: Array<{ content?: string }>; store?: boolean; max_output_tokens?: number } | undefined;
+  const usageBudget = syntheticAiUsageController();
   const generator = new MarketingCampaignGenerator({
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
-    usageBudgetGuard: syntheticAiUsageController(),
+    usageBudgetGuard: usageBudget,
     fetcher: async (input, init) => {
       providerCalls += 1;
       providerUrl = String(input);
@@ -954,9 +996,14 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
       provider: string;
       providerInput: { task: string; facts: { services: Array<{ title: string; price: string }> } };
       factsHash: string;
+      usageQuote: { provider: string; model: string; maximumReservationUsd: string; quoteHash: string };
     };
     assert.equal(preview.previewOnly, true);
     assert.equal(preview.provider, "xai");
+    assert.equal(preview.usageQuote.provider, "xai");
+    assert.match(preview.usageQuote.maximumReservationUsd, /^(0|[1-9][0-9]*)\.[0-9]{6}$/u);
+    assert.match(preview.usageQuote.quoteHash, /^[a-f0-9]{64}$/u);
+    assert.equal(usageBudget.reservations.length, 0, "cost preview must not reserve budget");
     assert.deepEqual(preview.providerInput.facts.services, [{
       title: "Synthetic owner consultation",
       description: "Fictional owner service description",
@@ -970,10 +1017,27 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const wrongProvider = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "openai", question, approvedFactsHash: preview.factsHash })
+      body: JSON.stringify({ provider: "openai", question, approvedFactsHash: preview.factsHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(wrongProvider.status, 409, "review approval must be bound to the provider");
     assert.equal(providerCalls, 0);
+    assert.equal(usageBudget.reservations.length, 0);
+
+    const changedQuote = await fetch(`${origin}/api/owner/assistant/query`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-stale-quote-001" },
+      body: JSON.stringify({
+        provider: "xai",
+        question,
+        approvedFactsHash: preview.factsHash,
+        approvedUsageQuoteHash: "f".repeat(64)
+      })
+    });
+    assert.equal(changedQuote.status, 409);
+    assert.deepEqual(await changedQuote.json(), { error: "ai_cost_estimate_changed" });
+    assert.equal(providerCalls, 0, "a stale estimate must not call a provider");
+    assert.equal(usageBudget.reservations.length, 0, "a stale estimate must fail before reservation");
 
     await repository.updateService(SYNTHETIC_TENANT_ID, ownerService.serviceId, {
       title: "Updated synthetic owner consultation"
@@ -982,7 +1046,8 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const stale = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "xai", question, approvedFactsHash: preview.factsHash })
+      body: JSON.stringify({ provider: "xai", question, approvedFactsHash: preview.factsHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(stale.status, 409);
     assert.deepEqual(await stale.json(), { error: "owner_assistant_facts_changed" });
@@ -997,9 +1062,11 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const answerResponse = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-openai-owner-001" },
-      body: JSON.stringify({ provider: "xai", question, approvedFactsHash: refreshedPreview.factsHash })
+      body: JSON.stringify({ provider: "xai", question, approvedFactsHash: refreshedPreview.factsHash,
+        approvedUsageQuoteHash: refreshedPreview.usageQuote.quoteHash })
     });
     assert.equal(answerResponse.status, 200);
+    assert.equal(usageBudget.reservations.length, 1, "only the reviewed request may reserve budget");
     const answer = await answerResponse.json() as { answer: string; provider: string };
     assert.equal(answer.provider, "xai");
     assert.equal(answer.answer, "Verified fictional service facts are ready.");
@@ -1072,7 +1139,8 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const openAiAnswer = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-openai-owner-002" },
-      body: JSON.stringify({ provider: "openai", question, approvedFactsHash: openAiPreview.factsHash })
+      body: JSON.stringify({ provider: "openai", question, approvedFactsHash: openAiPreview.factsHash,
+        approvedUsageQuoteHash: openAiPreview.usageQuote.quoteHash })
     });
     assert.equal(openAiAnswer.status, 200);
     assert.equal(providerCalls, 2);
@@ -1093,6 +1161,7 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const calendarPreview = await calendarPreviewResponse.json() as {
       providerInput: { task: string; facts: unknown };
       factsHash: string;
+      usageQuote: { provider: string; quoteHash: string };
     };
     assert.equal(calendarPreview.providerInput.task, "summarize_calendar");
     assert.doesNotMatch(JSON.stringify(calendarPreview.providerInput), /Synthetic Client Alice|appointmentId|clientName|contactValue/);
@@ -1104,7 +1173,8 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
         question: calendarQuestion,
         fromDate: "2026-04-01",
         toDate: "2026-04-30",
-        approvedFactsHash: calendarPreview.factsHash
+        approvedFactsHash: calendarPreview.factsHash,
+        approvedUsageQuoteHash: calendarPreview.usageQuote.quoteHash
       })
     });
     assert.equal(calendarAnswerResponse.status, 200);
@@ -1264,9 +1334,13 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
       provider: string;
       providerInput: { task: string; service: { title: string; description: string }; purpose: string };
       factsHash: string;
+      usageQuote: { provider: string; model: string; maximumReservationUsd: string; quoteHash: string };
     };
     assert.equal(preview.previewOnly, true);
     assert.equal(preview.provider, "openai");
+    assert.equal(preview.usageQuote.provider, "openai");
+    assert.match(preview.usageQuote.maximumReservationUsd, /^(0|[1-9][0-9]*)\.[0-9]{6}$/u);
+    assert.match(preview.usageQuote.quoteHash, /^[a-f0-9]{64}$/u);
     assert.equal(preview.providerInput.task, "draft_customer_message");
     assert.equal(preview.providerInput.service.title, "Synthetic Consultation");
     assert.equal(preview.providerInput.service.description, "A fictional service description for the owner workspace.");
@@ -1277,7 +1351,8 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const wrongProvider = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json" },
-      body: JSON.stringify({ ...baseRequest, provider: "xai", approvedFactsHash: preview.factsHash })
+      body: JSON.stringify({ ...baseRequest, provider: "xai", approvedFactsHash: preview.factsHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(wrongProvider.status, 409);
     const crossWorkspaceService = await fetch(`${origin}/api/owner/assistant/message-draft`, {
@@ -1292,7 +1367,8 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const staleReview = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json" },
-      body: JSON.stringify({ ...baseRequest, approvedFactsHash: preview.factsHash })
+      body: JSON.stringify({ ...baseRequest, approvedFactsHash: preview.factsHash,
+        approvedUsageQuoteHash: preview.usageQuote.quoteHash })
     });
     assert.equal(staleReview.status, 409);
     assert.equal(calls.length, 0, "changed service facts must not reach a provider");
@@ -1306,7 +1382,8 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const prepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "message-openai-owner-001" },
-      body: JSON.stringify({ ...baseRequest, approvedFactsHash: refreshedPreview.factsHash })
+      body: JSON.stringify({ ...baseRequest, approvedFactsHash: refreshedPreview.factsHash,
+        approvedUsageQuoteHash: refreshedPreview.usageQuote.quoteHash })
     });
     assert.equal(prepared.status, 200);
     const result = await prepared.json() as { provider: string; draft: string };
@@ -1344,7 +1421,8 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
       headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "message-xai-owner-001" },
-      body: JSON.stringify({ ...xaiRequest, approvedFactsHash: xaiPreview.factsHash })
+      body: JSON.stringify({ ...xaiRequest, approvedFactsHash: xaiPreview.factsHash,
+        approvedUsageQuoteHash: xaiPreview.usageQuote.quoteHash })
     });
     assert.equal(xaiPrepared.status, 200);
     assert.equal(calls.length, 2);
