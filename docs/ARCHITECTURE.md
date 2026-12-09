@@ -9,9 +9,8 @@ private `DATABASE_URL` reference on the API, and a mounted persistent volume.
 The pre-deploy migration command applied migrations `0001`–`0011` to the newly
 created empty database. Railway reports 11 migration records and zero business
 rows; both the API and database are online with one replica each. The current
-deployed health response is HTTP 200, but still carries a hard-coded
-`synthetic-foundation` label. The local follow-up removes that misleading label
-and keeps `/health` as a liveness check; deployment verification is pending.
+deployed health response is HTTP 200 with `{"status":"ok"}`; `/health` is a
+liveness check, not a database-readiness probe.
 `TELEGRAM_BOT_TOKEN` is not configured, so real owner login is not yet usable.
 Both live-AI switches are explicitly false, no monthly budget is configured,
 and no provider request has been made. Automated repository tests use

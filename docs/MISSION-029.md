@@ -70,10 +70,11 @@ printed. The new database was empty before setup. Its pre-deploy command
 `pnpm db:migrate` applied migrations `0001`–`0011`; database diagnostics show
 11 rows in `schema_migrations` and zero rows in all workspace-owned business
 tables. The API and database each report one running replica and no active
-Railway warnings. The current live `/health` route returns HTTP 200, but the
-deployed source still labels it `synthetic-foundation`; the local follow-up
-removes that stale label and its rollout is pending. `TELEGRAM_BOT_TOKEN` is
-not configured, so owner login is not yet verified.
+Railway warnings. The current deployment returns HTTP 200 from `/health` with
+`{"status":"ok"}`; this is a liveness check, not a database-readiness probe.
+The API has the database reference configured, and migration diagnostics
+confirm the complete schema. `TELEGRAM_BOT_TOKEN` is not configured, so owner
+login is not yet verified.
 
 Both Railway AI live-request flags are explicitly `false`; no monthly budget
 variables are configured. The request guard remains fail-closed, and no paid
