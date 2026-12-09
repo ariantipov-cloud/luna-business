@@ -36,6 +36,9 @@ const server = createAppServer({
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
   ...(publicBaseUrl === undefined ? {} : { publicBaseUrl }),
   marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(process.env, undefined, repository),
+  onTelegramBusinessConnectionDiagnostic: ({ result }) => {
+    process.stdout.write(`${JSON.stringify({ event: "telegram_business_connection", result })}\n`);
+  },
   businessChatAiLiveRequestsEnabled: process.env.AI_CHAT_LIVE_REQUESTS_ENABLED === "true",
   ...(repository === undefined ? {} : { repository }),
   ...(botToken === undefined ? {} : { botToken }),

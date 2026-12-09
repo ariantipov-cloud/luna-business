@@ -65,7 +65,10 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     const crossTenantAttempt = structuredClone(syntheticConnectionUpdate);
     crossTenantAttempt.update_id = 100_040;
     crossTenantAttempt.business_connection.user.id = 700_000_002;
-    assert.deepEqual(await processTelegramUpdate(crossTenantAttempt, repository), { status: "ignored" });
+    assert.deepEqual(await processTelegramUpdate(crossTenantAttempt, repository), {
+      status: "ignored",
+      connectionDiagnostic: { result: "unmapped" }
+    });
     assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
     await assert.rejects(pool.query(
       `INSERT INTO business_connections (connection_id, telegram_user_id, workspace_id, is_enabled)
@@ -128,7 +131,10 @@ test("PostgreSQL ignores stale Business connection changes and accepts Telegram 
 
     assert.equal((await processAt(disabled, nowSeconds)).status, "accepted");
     assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
-    assert.deepEqual(await processAt(staleEnable, nowSeconds + 1), { status: "ignored" });
+    assert.deepEqual(await processAt(staleEnable, nowSeconds + 1), {
+      status: "ignored",
+      connectionDiagnostic: { result: "stale" }
+    });
     assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
 
     await pool.query(

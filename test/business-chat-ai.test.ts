@@ -21,6 +21,7 @@ import {
   SYNTHETIC_OWNER_ID,
   SYNTHETIC_TENANT_ID,
   SYNTHETIC_WEBHOOK_SECRET,
+  syntheticBusinessMessageUpdate,
   syntheticConnectionUpdate
 } from "../synthetic-fixtures.ts";
 
@@ -64,6 +65,64 @@ test("business-chat consent is explicit, provider-specific, hashed by tenant and
   );
   const expiry = businessChatAiConsentExpiry(NOW_SECONDS);
   assert.equal(Date.parse(expiry ?? "") - NOW_SECONDS * 1_000, 365 * 24 * 60 * 60 * 1_000);
+});
+
+test("Telegram Business connection diagnostics expose only a fixed result category", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  const diagnostics: Array<{ result: string }> = [];
+  const server = createAppServer({
+    webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
+    botUsername: "synthetic_connection_diagnostics_bot",
+    repository,
+    onTelegramBusinessConnectionDiagnostic: (diagnostic) => diagnostics.push(diagnostic)
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  try {
+    const origin = `http://127.0.0.1:${address.port}/telegram/webhook`;
+    const headers = {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": SYNTHETIC_WEBHOOK_SECRET
+    };
+    const deliver = (update: unknown) => fetch(origin, { method: "POST", headers, body: JSON.stringify(update) });
+
+    assert.equal((await deliver(syntheticConnectionUpdate)).status, 200);
+    const disabledConnectionUpdate = structuredClone(syntheticConnectionUpdate);
+    disabledConnectionUpdate.update_id += 1;
+    disabledConnectionUpdate.business_connection.is_enabled = false;
+    assert.equal((await deliver(disabledConnectionUpdate)).status, 200);
+
+    const staleConnectionUpdate = structuredClone(syntheticConnectionUpdate);
+    staleConnectionUpdate.update_id -= 1;
+    staleConnectionUpdate.business_connection.is_enabled = false;
+    assert.equal((await deliver(staleConnectionUpdate)).status, 200);
+
+    const unboundConnectionUpdate = structuredClone(syntheticConnectionUpdate);
+    unboundConnectionUpdate.update_id += 2;
+    unboundConnectionUpdate.business_connection.id = "synthetic_unbound_connection";
+    unboundConnectionUpdate.business_connection.user.id += 1;
+    assert.equal((await deliver(unboundConnectionUpdate)).status, 200);
+
+    const businessMessage = structuredClone(syntheticBusinessMessageUpdate);
+    businessMessage.update_id += 10;
+    assert.equal((await deliver(businessMessage)).status, 200);
+
+    assert.deepEqual(diagnostics, [
+      { result: "enabled" },
+      { result: "disabled" },
+      { result: "stale" },
+      { result: "unmapped" }
+    ]);
+    assert.equal(JSON.stringify(diagnostics).includes(SYNTHETIC_CONNECTION_ID), false);
+    assert.equal(JSON.stringify(diagnostics).includes(SYNTHETIC_OWNER_ID), false);
+    assert.equal(JSON.stringify(diagnostics).includes("SYNTHETIC FIXTURE ONLY"), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("business-chat AI stays disabled unless its dedicated flag is enabled", async () => {

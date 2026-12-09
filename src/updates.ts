@@ -15,6 +15,7 @@ export type UpdateOutcome =
       eventType: string;
       tenantId: string;
       updateId: number;
+      connectionDiagnostic?: TelegramBusinessConnectionDiagnostic;
       aiMessage?: {
         connectionId: string;
         chatHash: string;
@@ -25,8 +26,12 @@ export type UpdateOutcome =
       };
     }
   | { status: "duplicate"; updateId: number }
-  | { status: "ignored" }
+  | { status: "ignored"; connectionDiagnostic?: TelegramBusinessConnectionDiagnostic }
   | { status: "invalid" };
+
+export type TelegramBusinessConnectionDiagnostic = {
+  result: "enabled" | "disabled" | "unmapped" | "stale";
+};
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -113,6 +118,7 @@ export async function processTelegramUpdate(
     }
 
     let tenantId: string | undefined;
+    let connectionDiagnostic: TelegramBusinessConnectionDiagnostic | undefined;
     if (details.connectionUpdate !== undefined) {
       const connectionUpdate = await transaction.applyBusinessConnectionUpdate(
         details.connectionId,
@@ -121,15 +127,22 @@ export async function processTelegramUpdate(
         updateId,
         options.nowSeconds
       );
-      if (connectionUpdate !== undefined && !connectionUpdate.applied) return { status: "ignored" };
+      if (connectionUpdate !== undefined && !connectionUpdate.applied) {
+        return { status: "ignored", connectionDiagnostic: { result: "stale" } };
+      }
       tenantId = connectionUpdate?.workspaceId;
+      connectionDiagnostic = connectionUpdate === undefined
+        ? { result: "unmapped" }
+        : { result: details.connectionUpdate.enabled ? "enabled" : "disabled" };
     } else {
       tenantId = await transaction.tenantForEnabledConnection(details.connectionId);
     }
 
     if (tenantId === undefined) {
       await transaction.forgetProcessedUpdate(updateId);
-      return { status: "ignored" };
+      return connectionDiagnostic === undefined
+        ? { status: "ignored" }
+        : { status: "ignored", connectionDiagnostic };
     }
 
     if (chatEvent !== undefined && chatEvent.connectionId === details.connectionId) {
@@ -209,6 +222,12 @@ export async function processTelegramUpdate(
       }
     }
 
-    return { status: "accepted", eventType: details.eventType, tenantId, updateId };
+    return {
+      status: "accepted",
+      eventType: details.eventType,
+      tenantId,
+      updateId,
+      ...(connectionDiagnostic === undefined ? {} : { connectionDiagnostic })
+    };
   });
 }

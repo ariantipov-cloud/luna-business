@@ -73,7 +73,7 @@ import {
 } from "./telegram/webhook-control.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
 import type { OwnerSession, TenantRepository } from "./repository.ts";
-import { processTelegramUpdate } from "./updates.ts";
+import { processTelegramUpdate, type TelegramBusinessConnectionDiagnostic } from "./updates.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_COOKIE_NAME = "luna_session";
@@ -126,6 +126,7 @@ export interface AppOptions {
   telegramApiFetch?: typeof fetch;
   repository?: TenantRepository;
   marketingGenerator?: MarketingCampaignGenerator;
+  onTelegramBusinessConnectionDiagnostic?: (diagnostic: TelegramBusinessConnectionDiagnostic) => void;
   businessChatAiLiveRequestsEnabled?: boolean;
   nowSeconds?: () => number;
   secureCookies?: boolean;
@@ -2145,6 +2146,13 @@ export function createAppServer(options: AppOptions): Server {
           chatHashSecret: options.webhookSecret,
           aiReadyProviders
         });
+        if ("connectionDiagnostic" in outcome && outcome.connectionDiagnostic !== undefined) {
+          try {
+            options.onTelegramBusinessConnectionDiagnostic?.(outcome.connectionDiagnostic);
+          } catch {
+            // Diagnostic logging must not change Telegram update acknowledgement.
+          }
+        }
         if (outcome.status === "invalid") {
           sendJson(response, 400, { error: "invalid_update" });
           return;

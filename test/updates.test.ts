@@ -24,7 +24,8 @@ test("routes only metadata to the workspace bound to the Telegram owner", async 
     status: "accepted",
     eventType: "business_connection",
     tenantId: SYNTHETIC_TENANT_ID,
-    updateId: 100_001
+    updateId: 100_001,
+    connectionDiagnostic: { result: "enabled" }
   });
   const message = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository);
   assert.deepEqual(message, {
@@ -41,7 +42,10 @@ test("does not retain update IDs for unmapped events and deduplicates accepted r
   const retry = structuredClone(syntheticConnectionUpdate);
   retry.update_id = 100_030;
 
-  assert.deepEqual(await processTelegramUpdate(retry, repository), { status: "ignored" });
+  assert.deepEqual(await processTelegramUpdate(retry, repository), {
+    status: "ignored",
+    connectionDiagnostic: { result: "unmapped" }
+  });
   await repository.createWorkspace(SYNTHETIC_TENANT_ID);
   await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
   assert.equal((await processTelegramUpdate(retry, repository)).status, "accepted");
@@ -57,7 +61,10 @@ test("a connection cannot be reassigned across workspaces", async () => {
   const attemptedReassignment = structuredClone(syntheticConnectionUpdate);
   attemptedReassignment.update_id = 100_031;
   attemptedReassignment.business_connection.user.id = 700_000_002;
-  assert.deepEqual(await processTelegramUpdate(attemptedReassignment, repository), { status: "ignored" });
+  assert.deepEqual(await processTelegramUpdate(attemptedReassignment, repository), {
+    status: "ignored",
+    connectionDiagnostic: { result: "unmapped" }
+  });
   assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
 });
 
@@ -69,7 +76,13 @@ test("disabled connections stop routing messages", async () => {
     update_id: 100_020,
     business_connection: { ...syntheticConnectionUpdate.business_connection, is_enabled: false }
   };
-  assert.equal((await processTelegramUpdate(disabled, repository)).status, "accepted");
+  assert.deepEqual(await processTelegramUpdate(disabled, repository), {
+    status: "accepted",
+    eventType: "business_connection",
+    tenantId: SYNTHETIC_TENANT_ID,
+    updateId: 100_020,
+    connectionDiagnostic: { result: "disabled" }
+  });
   assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
   assert.equal((await processTelegramUpdate({ ...syntheticBusinessMessageUpdate, update_id: 100_021 }, repository)).status, "ignored");
 });
@@ -84,7 +97,10 @@ test("a stale enable cannot undo a newer disable, including when disable arrives
   staleEnable.update_id = 100_010;
 
   assert.equal((await processTelegramUpdate(disabled, repository)).status, "accepted");
-  assert.deepEqual(await processTelegramUpdate(staleEnable, repository), { status: "ignored" });
+  assert.deepEqual(await processTelegramUpdate(staleEnable, repository), {
+    status: "ignored",
+    connectionDiagnostic: { result: "stale" }
+  });
   assert.deepEqual(await processTelegramUpdate(staleEnable, repository), { status: "duplicate", updateId: 100_010 });
   assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
 
@@ -119,7 +135,10 @@ test("a stale disable does not revoke consent after a newer connection update", 
   const staleDisable = structuredClone(enabled);
   staleDisable.update_id = 100_010;
   staleDisable.business_connection.is_enabled = false;
-  assert.deepEqual(await processAt(staleDisable), { status: "ignored" });
+  assert.deepEqual(await processAt(staleDisable), {
+    status: "ignored",
+    connectionDiagnostic: { result: "stale" }
+  });
   assert.notEqual(await repository.activeBusinessChatAiConsent(
     SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, "a".repeat(64), nowSeconds
   ), undefined);
