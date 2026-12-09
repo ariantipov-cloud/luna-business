@@ -59,6 +59,9 @@ history.
 
 ## Remaining gate
 
-The source branch still needs final full-suite review and the authorized
-Development release. A live Telegram Business test must use a synthetic
-business owner/client chat and verify the actual webhook destination first.
+The Development release succeeded, and its deployment log confirms migration
+`0012_business_chat_update_order` was applied. A live Telegram Business test
+still requires a synthetic business owner/client chat and owner-authenticated
+inspection of the webhook destination; its current Telegram-side state is
+unknown. No live Telegram Bot API request or paid AI provider request was made
+for this mission.

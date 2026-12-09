@@ -9,11 +9,12 @@ availability, and ledger flows returned results using synthetic data; this
 does not reconcile provider invoices. The environment now has one PostgreSQL
 service in `iad`, a private `DATABASE_URL` reference on the API, and a mounted
 persistent volume.
-The pre-deploy migration command applied migrations `0001`–`0011` to the newly
-created empty database. Railway reports 11 migration records and zero business
-rows; both the API and database are online with one replica each. The current
-deployed health response is HTTP 200 with `{"status":"ok"}`; `/health` is a
-liveness check, not a database-readiness probe.
+The initial pre-deploy migration command applied migrations `0001`–`0011` to
+the newly created empty database. The Mission 036 Development deployment log
+confirms migration `0012_business_chat_update_order` was applied. The API and
+database are online with one replica each. The post-deployment health response
+was HTTP 200 with `{"status":"ok"}`; `/health` is a liveness check, not a
+database-readiness probe.
 `TELEGRAM_BOT_TOKEN` is present in protected Railway Development variables.
 Owner login through the Telegram Mini App has been verified.
 The owner-facing AI live switch is enabled in Railway Development, while
