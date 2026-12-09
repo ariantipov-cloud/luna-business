@@ -198,6 +198,32 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
 .button-danger:hover { background: var(--red-pale); }
 .button-small { min-height: 34px; padding: 7px 10px; font-size: .76rem; }
 
+.provider-review-dialog {
+  width: min(760px, calc(100vw - 24px));
+  height: min(820px, calc(100vh - 24px));
+  height: min(820px, calc(100dvh - 24px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 28%);
+}
+.provider-review-dialog::backdrop { background: rgb(20 26 21 / 58%); }
+.provider-review-shell { display: grid; height: 100%; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+.provider-review-header { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+.provider-review-header h2 { margin: 0 0 7px; font-size: 1.18rem; }
+.provider-review-intro { margin: 0; color: var(--ink-soft); font-size: .83rem; line-height: 1.5; }
+.provider-review-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 15px 20px 20px; -webkit-overflow-scrolling: touch; }
+.provider-review-section + .provider-review-section { margin-top: 16px; }
+.provider-review-section h3 { margin: 0 0 7px; color: var(--green-deep); font-size: .86rem; }
+.provider-review-copy { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff; font: inherit; font-size: .82rem; line-height: 1.5; }
+.provider-review-actions { display: flex; justify-content: flex-end; gap: 9px; padding: 12px 18px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
+
 .notice { margin-bottom: 17px; padding: 12px 15px; border: 1px solid #c9ddc8; border-radius: 12px; color: #294735; background: #eff6ed; font-size: .88rem; line-height: 1.5; }
 .notice[data-kind="error"] { border-color: #efd1cb; color: #7b2e28; background: var(--red-pale); }
 .notice[data-kind="success"] { border-color: #c9ddc8; color: #294735; background: #eff6ed; }
@@ -219,6 +245,11 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
   .ledger-summaries .stack-list { grid-template-columns: 1fr; }
   .panel { padding: 16px; }
   .topbar { padding-right: 13px; padding-left: 13px; }
+  .provider-review-dialog { width: calc(100vw - 16px); height: calc(100vh - 16px); height: calc(100dvh - 16px); border-radius: 14px; }
+  .provider-review-header { padding: 15px 15px 11px; }
+  .provider-review-content { padding: 12px 15px 16px; }
+  .provider-review-actions { flex-direction: column-reverse; padding-right: 15px; padding-left: 15px; }
+  .provider-review-actions .button { width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

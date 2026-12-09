@@ -13,6 +13,7 @@ import {
   isAiRequestPath
 } from "./ai-idempotency.js";
 import { ApiError, aiFailureMessage, apiErrorFromResponse } from "./api-errors.js";
+import { confirmProviderReview } from "./ai-provider-review.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -1009,10 +1010,13 @@ async function suggestMarketingIdeas() {
       const serviceDetails = preview.facts.services
         .map((service) => `${JSON.stringify(service.title)}${service.description ? ` — ${JSON.stringify(service.description)}` : ""}`)
         .join("\n");
-      const providerName = provider === "openai" ? "OpenAI" : "Grok";
-      if (!window.confirm(
-        `This sends the saved business profile and selected service names and descriptions to ${providerName} and uses paid API credits. It does not send prices, calendar data, client details, or chat messages.\n\n${profileDetails}\n\nSelected services:\n${serviceDetails}\n\nContinue?`
-      )) {
+      if (!await confirmProviderReview({
+        provider,
+        sections: [
+          { title: "Business profile", content: profileDetails || "(none provided)" },
+          { title: "Selected services", content: serviceDetails || "(none selected)" }
+        ]
+      })) {
         marketingIdeasStatus.textContent = "No provider request was sent.";
         return;
       }
@@ -1075,7 +1079,6 @@ async function createMarketingDraft(event) {
         method: "POST",
         body: JSON.stringify({ ...requestBody, provider: "mock", campaignExampleIds: [] })
       });
-      const providerName = provider === "openai" ? "OpenAI" : "Grok";
       if (typeof preview.briefHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.briefHash)) {
         throw new Error("Campaign preview could not be confirmed.");
       }
@@ -1117,14 +1120,19 @@ async function createMarketingDraft(event) {
           const excerpt = campaign.draft.length > 3_000 ? "first 3,000 characters" : "full draft";
           return `Example ${index + 1} (${excerpt}, tone and structure only):\n${JSON.stringify(exampleText)}`;
         }).join("\n\n");
-      if (!window.confirm([
-        `This sends the exact data below to ${providerName} and uses paid API credits. Review all sections before continuing. No client names, contacts, booking records, appointment details, or chat messages are loaded for this request.`,
-        `Business profile sent:\n${profileDetails}`,
-        `Campaign brief sent:\n${campaignDetails}`,
-        `Selected active services sent:\n${serviceDetails}`,
-        `Selected free calendar periods sent (availability may change):\n${openingDetails}`,
-        `Selected campaign examples sent:\n${exampleDetails}`
-      ].join("\n\n"))) return;
+      if (!await confirmProviderReview({
+        provider,
+        sections: [
+          { title: "Business profile sent", content: profileDetails },
+          { title: "Campaign brief sent", content: campaignDetails },
+          { title: "Selected active services sent", content: serviceDetails },
+          { title: "Selected free calendar periods sent (availability may change)", content: openingDetails },
+          { title: "Selected campaign examples sent", content: exampleDetails }
+        ]
+      })) {
+        setNotice("No provider request was sent.", "info");
+        return;
+      }
       selectedMarketingExampleIds.clear();
       renderMarketingCampaigns();
     }
