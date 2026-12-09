@@ -3,6 +3,7 @@ import {
   createMockOwnerCustomerMessageDraft,
   parseOwnerCustomerMessageDraft,
   type OwnerAvailabilityProviderInput,
+  type OwnerAssistantProviderInput,
   type OwnerCustomerMessageProviderInput,
   type OwnerLedgerEntryProviderInput
 } from "./assistant.ts";
@@ -475,7 +476,7 @@ export class MarketingCampaignGenerator {
     return ideas;
   }
 
-  async answerOwnerAssistant(provider: "openai" | "xai", input: unknown): Promise<string> {
+  async answerOwnerAssistant(provider: "openai" | "xai", input: OwnerAssistantProviderInput): Promise<string> {
     const payload = await this.requestLive(provider, OWNER_ASSISTANT_PROMPT, input, 700);
     const answer = responseText(payload);
     if (answer === undefined || answer.length > 1_500 || /[0-9$€£¥₹₽%]/u.test(answer)) {

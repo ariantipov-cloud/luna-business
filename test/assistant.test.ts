@@ -5,6 +5,7 @@ import {
   createMockOwnerCustomerMessageDraft,
   createOwnerCustomerMessageProviderInput,
   createOwnerAssistantFacts,
+  createOwnerAssistantProviderInput,
   hashOwnerCustomerMessageProviderInput,
   hashOwnerAvailabilityWindow,
   parseMockOwnerAvailabilityWindow,
@@ -957,8 +958,9 @@ test("owner assistant live requests stay behind the shared disabled flag", async
       throw new Error("Disabled assistant call must not reach the provider");
     }
   });
+  const providerInput = createOwnerAssistantProviderInput("en", createOwnerAssistantFacts("services", []));
   await assert.rejects(
-    () => generator.answerOwnerAssistant("openai", { task: "describe_services", language: "en", facts: {} }),
+    () => generator.answerOwnerAssistant("openai", providerInput),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "live_disabled"
   );
   assert.equal(calls, 0);
@@ -973,8 +975,9 @@ test("owner assistant rejects AI commentary containing unverified numeric claims
       headers: { "content-type": "application/json" }
     })
   });
+  const providerInput = createOwnerAssistantProviderInput("en", createOwnerAssistantFacts("services", []));
   await assert.rejects(
-    () => generator.answerOwnerAssistant("openai", { task: "summarize_ledger", language: "en", facts: {} }),
+    () => generator.answerOwnerAssistant("openai", providerInput),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "provider_failed"
   );
 });
