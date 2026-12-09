@@ -133,12 +133,13 @@
               <div class="button-row">
                 <button id="marketing-save" class="button button-primary" type="button" disabled>Save to history</button>
                 <button id="marketing-copy" class="button button-quiet" type="button">Copy draft</button>
+                <button id="marketing-share" class="button button-quiet" type="button">Share draft</button>
                 <button id="marketing-visual-open" class="button button-quiet" type="button">Create image card</button>
               </div>
             </section>
             <section id="marketing-visual-panel" class="marketing-visual-panel" aria-labelledby="marketing-visual-title" hidden>
               <h4 id="marketing-visual-title">Campaign image card</h4>
-              <p class="field-hint">This image is created in your browser from the selected service facts. No image or customer information is sent anywhere.</p>
+              <p class="field-hint">This image is created locally from the selected service facts. Nothing is uploaded when you preview or download it. If you tap Share, the selected image and campaign text are passed to the app you choose.</p>
               <div class="marketing-visual-controls">
                 <label>Service<select id="marketing-visual-service"></select></label>
                 <label>Style<select id="marketing-visual-palette"><option value="warm">Warm</option><option value="minimal">Minimal</option><option value="bold">Bold</option></select></label>
@@ -146,6 +147,7 @@
               <canvas id="marketing-visual-canvas" width="1080" height="1080" role="img" aria-label="Campaign card preview"></canvas>
               <p id="marketing-visual-summary" class="field-hint" role="status" aria-live="polite"></p>
               <button id="marketing-visual-download" class="button button-primary" type="button" disabled>Download PNG</button>
+              <button id="marketing-visual-share" class="button button-quiet" type="button" disabled>Share image</button>
             </section>
             <section class="marketing-history" aria-labelledby="marketing-history-title">
               <h3 id="marketing-history-title" class="subsection-title">Saved campaign history</h3>

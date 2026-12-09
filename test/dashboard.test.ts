@@ -57,9 +57,11 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /Suggest three campaign ideas/);
     assert.match(htmlText, /id="marketing-ideas-panel"/);
     assert.match(htmlText, /id="marketing-save"/);
+    assert.match(htmlText, /id="marketing-share"/);
     assert.match(htmlText, /id="marketing-visual-panel"/);
     assert.match(htmlText, /id="marketing-visual-canvas"/);
-    assert.match(htmlText, /No image or customer information is sent anywhere/);
+    assert.match(htmlText, /id="marketing-visual-share"/);
+    assert.match(htmlText, /passed to the app you choose/);
     assert.match(htmlText, /id="marketing-campaign-list"/);
     assert.match(htmlText, /id="marketing-example-status"/);
     assert.match(htmlText, /id="assistant-form"/);
@@ -219,6 +221,12 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(marketingVisualsScript.headers.get("content-type") ?? "", /^text\/javascript/);
     assert.equal(marketingVisualsScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
     assert.match(await marketingVisualsScript.text(), /export function drawMarketingCard/);
+
+    const marketingSharingScript = await fetch(`${origin}/marketing-sharing.js`);
+    assert.equal(marketingSharingScript.status, 200);
+    assert.match(marketingSharingScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(marketingSharingScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    assert.match(await marketingSharingScript.text(), /export async function shareMarketingContent/);
 
     const ledgerScript = await fetch(`${origin}/ledger-dashboard.js`);
     assert.equal(ledgerScript.status, 200);

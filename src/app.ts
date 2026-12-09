@@ -113,6 +113,7 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/api-errors.js", { file: new URL("../public/api-errors.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/marketing-visuals.js", { file: new URL("../public/marketing-visuals.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/marketing-sharing.js", { file: new URL("../public/marketing-sharing.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ledger-dashboard.js", { file: new URL("../public/ledger-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }]
 ]);
 

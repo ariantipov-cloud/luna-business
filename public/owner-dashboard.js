@@ -6,6 +6,7 @@ import {
   minorUnitsToDecimalText
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
+import { shareMarketingContent } from "./marketing-sharing.js";
 import { createAssistantDashboard } from "./assistant-dashboard.js";
 import {
   createAiIdempotencyManager,
@@ -74,6 +75,7 @@ const marketingResult = document.getElementById("marketing-result");
 const marketingDraft = document.getElementById("marketing-draft");
 const marketingSaveButton = document.getElementById("marketing-save");
 const marketingCopyButton = document.getElementById("marketing-copy");
+const marketingShareButton = document.getElementById("marketing-share");
 const marketingVisualOpenButton = document.getElementById("marketing-visual-open");
 const marketingVisualPanel = document.getElementById("marketing-visual-panel");
 const marketingVisualService = document.getElementById("marketing-visual-service");
@@ -81,6 +83,7 @@ const marketingVisualPalette = document.getElementById("marketing-visual-palette
 const marketingVisualCanvas = document.getElementById("marketing-visual-canvas");
 const marketingVisualSummary = document.getElementById("marketing-visual-summary");
 const marketingVisualDownloadButton = document.getElementById("marketing-visual-download");
+const marketingVisualShareButton = document.getElementById("marketing-visual-share");
 const marketingCampaignList = document.getElementById("marketing-campaign-list");
 const marketingHistoryMoreButton = document.getElementById("marketing-history-more");
 const marketingExampleStatus = document.getElementById("marketing-example-status");
@@ -102,6 +105,7 @@ let marketingCampaigns = [];
 let marketingCampaignsHaveMore = false;
 let currentMarketingCampaign = null;
 let currentMarketingVisualBrief = null;
+let currentMarketingVisualCaption = "";
 const selectedMarketingExampleIds = new Set();
 const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
@@ -779,9 +783,10 @@ function marketingCampaignCard(campaign) {
     () => { void saveMarketingCampaignFeedback(campaign, "needs_changes", note.value); }
   );
   const copy = makeButton("Copy", "button button-quiet button-small", () => { void copySavedMarketingCampaign(campaign); });
-  const createCard = makeButton("Create image card", "button button-quiet button-small", () => openMarketingVisuals(campaign.brief));
+  const share = makeButton("Share", "button button-quiet button-small", () => { void shareMarketingDraft(campaign.draft); });
+  const createCard = makeButton("Create image card", "button button-quiet button-small", () => openMarketingVisuals(campaign.brief, campaign.draft));
   const remove = makeButton("Delete", "button button-danger button-small", () => { void deleteMarketingCampaign(campaign); });
-  actions.append(useful, needsChanges, copy, createCard, remove);
+  actions.append(useful, needsChanges, copy, share, createCard, remove);
   card.append(actions);
   updateMarketingExampleSelection();
   return card;
@@ -797,6 +802,7 @@ function renderMarketingVisualCard() {
   if (!model || !context || !drawMarketingCard(context, model)) {
     marketingVisualSummary.textContent = "Select a service with a name and price to create the card.";
     marketingVisualDownloadButton.disabled = true;
+    marketingVisualShareButton.disabled = true;
     return;
   }
   marketingVisualSummary.textContent = model.discountPercent && model.discountedPrice
@@ -804,14 +810,16 @@ function renderMarketingVisualCard() {
     : `${model.businessName} · ${model.serviceTitle} · ${model.price}`;
   marketingVisualCanvas.setAttribute("aria-label", `Campaign image preview: ${marketingVisualSummary.textContent}`);
   marketingVisualDownloadButton.disabled = false;
+  marketingVisualShareButton.disabled = false;
 }
 
-function openMarketingVisuals(brief) {
+function openMarketingVisuals(brief, caption = "") {
   if (!brief || !Array.isArray(brief.services) || brief.services.length === 0) {
     setNotice("This campaign has no service facts for an image card.", "error");
     return;
   }
   currentMarketingVisualBrief = brief;
+  currentMarketingVisualCaption = caption;
   marketingVisualService.replaceChildren();
   brief.services.forEach((service, index) => {
     const option = document.createElement("option");
@@ -850,6 +858,66 @@ function downloadMarketingVisualCard() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setNotice("Campaign image downloaded as a PNG.", "success");
   }, "image/png");
+}
+
+async function shareMarketingDraft(text) {
+  const result = await shareMarketingContent(navigator, {
+    title: "LUNA campaign draft",
+    text
+  });
+  showMarketingShareResult(result, "Campaign draft");
+}
+
+function showMarketingShareResult(result, sharedItem) {
+  if (result === "cancelled") return;
+  if (result === "unavailable") {
+    setNotice("Sharing is not available here. Use Copy draft or Download PNG instead.", "error");
+  } else if (result === "failed") {
+    setNotice("The share sheet could not be opened. Copy the draft or download the image instead.", "error");
+  } else if (result === "shared_file") {
+    setNotice(`${sharedItem} image and text shared.`, "success");
+  } else if (result === "shared_text") {
+    setNotice(sharedItem === "Campaign image"
+      ? "This device cannot share images here. Campaign text was shared; download the PNG to attach it manually."
+      : "Campaign draft shared.", "success");
+  }
+}
+
+function marketingVisualPngFile(model) {
+  if (typeof File !== "function") return undefined;
+  try {
+    const dataUrl = marketingVisualCanvas.toDataURL("image/png");
+    if (!dataUrl.startsWith("data:image/png;base64,")) return undefined;
+    const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const slug = `${model.businessName}-${model.serviceTitle}`
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/gi, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 72)
+      .toLowerCase() || "luna-campaign";
+    return new File([bytes], `${slug}-campaign.png`, { type: "image/png" });
+  } catch {
+    return undefined;
+  }
+}
+
+async function shareMarketingVisualCard() {
+  const model = createMarketingCardModel(
+    currentMarketingVisualBrief,
+    Number(marketingVisualService.value),
+    marketingVisualPalette.value
+  );
+  if (!model || marketingVisualShareButton.disabled) return;
+  const file = marketingVisualPngFile(model);
+  const result = await shareMarketingContent(navigator, {
+    title: "LUNA campaign image",
+    text: currentMarketingVisualCaption || marketingVisualSummary.textContent,
+    ...(file ? { files: [file] } : {})
+  });
+  showMarketingShareResult(result, "Campaign image");
 }
 
 function updateMarketingExampleSelection() {
@@ -1168,7 +1236,9 @@ async function createMarketingDraft(event) {
     marketingDraft.dataset.provider = result.provider;
     currentMarketingCampaign = { provider: result.provider, brief: result.brief, draft: result.draft };
     currentMarketingVisualBrief = null;
+    currentMarketingVisualCaption = "";
     marketingVisualPanel.hidden = true;
+    marketingVisualShareButton.disabled = true;
     marketingSaveButton.disabled = false;
     marketingSaveButton.textContent = "Save to history";
     setNotice(result.provider === "mock"
@@ -1912,11 +1982,13 @@ async function logout() {
     clearMarketingIdeas();
     currentMarketingCampaign = null;
     currentMarketingVisualBrief = null;
+    currentMarketingVisualCaption = "";
     marketingVisualPanel.hidden = true;
     marketingVisualCanvas.getContext("2d")?.clearRect(0, 0, marketingVisualCanvas.width, marketingVisualCanvas.height);
     marketingVisualService.replaceChildren();
     marketingVisualSummary.textContent = "";
     marketingVisualDownloadButton.disabled = true;
+    marketingVisualShareButton.disabled = true;
     marketingDraft.textContent = "";
     marketingResult.hidden = true;
     marketingSaveButton.disabled = true;
@@ -1961,10 +2033,12 @@ async function initialize() {
   marketingProfileForm.addEventListener("submit", (event) => { void saveMarketingProfile(event); });
   marketingSaveButton.addEventListener("click", () => { void saveMarketingCampaign(); });
   marketingCopyButton.addEventListener("click", () => { void copyMarketingDraft(); });
-  marketingVisualOpenButton.addEventListener("click", () => openMarketingVisuals(currentMarketingCampaign?.brief));
+  marketingShareButton.addEventListener("click", () => { void shareMarketingDraft(currentMarketingCampaign?.draft || marketingDraft.textContent); });
+  marketingVisualOpenButton.addEventListener("click", () => openMarketingVisuals(currentMarketingCampaign?.brief, currentMarketingCampaign?.draft));
   marketingVisualService.addEventListener("change", renderMarketingVisualCard);
   marketingVisualPalette.addEventListener("change", renderMarketingVisualCard);
   marketingVisualDownloadButton.addEventListener("click", downloadMarketingVisualCard);
+  marketingVisualShareButton.addEventListener("click", () => { void shareMarketingVisualCard(); });
   marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
   businessChatAiProviderSelect.addEventListener("change", () => {
     businessChatAiConsentPreview.hidden = true;
