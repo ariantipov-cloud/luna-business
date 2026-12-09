@@ -62,10 +62,16 @@ an aggregate Super Admin cost view are future commercial-administration work.
 Changing any budget or price within an active month blocks calls under the
 previous policy until the next month, preventing mixed-rate accounting.
 
-No production migration, Railway configuration change, live API request, or
-paid smoke test is part of this mission. Do not enable paid calls until the
-owner has supplied a spend limit through protected configuration and accepted
-the rate basis.
+No production migration, Railway configuration change, live provider API
+request, or paid smoke test was performed. Commit `96318a4` was deployed to
+Railway `development`; `/health` returned HTTP 200 with
+`mode: synthetic-foundation`. That environment has no `DATABASE_URL` or
+PostgreSQL service, and has no model prices or monthly budget settings. The
+request guard therefore blocks live AI before contacting either provider.
+Persistent usage reservations and owner sessions are not active in that
+environment. Do not enable paid calls until the database is provisioned and
+migrated and the owner has supplied a spend limit through protected
+configuration and accepted the rate basis.
 
 ## Verification and rollback
 
