@@ -21,6 +21,11 @@ configuration are unchanged.
 - The provider and booking endpoints used a local server, a fake HTTP 503, and
   synthetic fixtures only. No paid AI or Telegram API call was made; no
   customer data was used.
+- GitHub Actions CI run #96 passed for commit
+  `9591ff583fb6259db5707c3c960b7fd9f4ad5c29`.
+- Railway Development deployment `da9ab060-f3e3-4b6e-8522-9d67fa22f687`
+  for that commit succeeded. The API and PostgreSQL were online, there were no
+  pending Railway changes, and `/health` returned HTTP 200.
 
 ## Limits and rollback
 

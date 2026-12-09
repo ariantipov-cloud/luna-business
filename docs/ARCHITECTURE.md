@@ -15,7 +15,9 @@ paid AI request was made.
 Mission 054 extends the synthetic provider-outage regression: after a mocked
 HTTP 503, an owner can still read services, a public booking request can be
 submitted, and the owner can review it without another provider call. The full
-local suite passed 128/128; no paid provider or Telegram request was made.
+local suite passed 128/128; CI run #96 passed and Development deployment
+`da9ab060-f3e3-4b6e-8522-9d67fa22f687` succeeded with `/health` returning HTTP
+200. No paid provider or Telegram request was made.
 The Mission 050 AI input-cost guard and request-idempotency handling are
 deployed to Railway `development`. Mission 051 adds a provider-response size
 guard. Its local checks passed, GitHub Actions CI run #90 succeeded, and
