@@ -21,6 +21,7 @@ const publicBookingLinkStatus = document.getElementById("public-booking-link-sta
 const requestList = document.getElementById("request-list");
 const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
+const followUpContactList = document.getElementById("follow-up-contact-list");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
 const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
@@ -63,6 +64,7 @@ let services = [];
 let requests = [];
 let availabilityWindows = [];
 let appointments = [];
+let followUpContacts = [];
 let marketingStatus = null;
 let marketingProfile = null;
 let marketingCampaigns = [];
@@ -1125,6 +1127,8 @@ function requestCard(request) {
   card.append(textElement("p", request.serviceTitle));
   card.append(textElement("p", `${request.contactMethod === "phone" ? "Phone" : "Email"}: ${request.contactValue}`));
   card.append(textElement("p", `Requested time: ${formatAtOffset(request.preferredAt, request.timezoneOffsetMinutes)}`));
+  card.append(textElement("p", request.followUpConsentStatus === "active"
+    ? "Optional follow-up consent: given" : "Optional follow-up consent: not given", "field-hint"));
 
   const form = document.createElement("form");
   form.className = "form-stack confirm-form";
@@ -1255,8 +1259,10 @@ function appointmentCard(appointment) {
   const card = document.createElement("article");
   card.className = "item-card";
   const title = textElement("h4", appointment.serviceTitle);
-  const status = textElement("span", appointment.status === "confirmed" ? "Confirmed" : "Cancelled",
-    appointment.status === "confirmed" ? "pill" : "pill pill-cancelled");
+  const statusLabel = appointment.status === "completed" ? "Completed"
+    : appointment.status === "cancelled" ? "Cancelled" : "Confirmed";
+  const status = textElement("span", statusLabel,
+    appointment.status === "cancelled" ? "pill pill-cancelled" : "pill");
   card.append(title, status);
   if (appointment.clientName) card.append(textElement("p", `Client: ${appointment.clientName}`));
   card.append(textElement("p", `${formatAtOffset(appointment.startAt, appointment.utcOffsetMinutes)} — ${formatAtOffset(appointment.endAt, appointment.utcOffsetMinutes)}`));
@@ -1265,6 +1271,12 @@ function appointmentCard(appointment) {
       if (!window.confirm("Cancel this appointment? The appointment will remain in the calendar as cancelled.")) return;
       void cancelAppointment(appointment, card, status);
     }));
+    if (Date.parse(appointment.endAt) <= Date.now()) {
+      card.append(makeButton("Mark visit complete", "button button-primary button-small", () => {
+        if (!window.confirm("Mark this visit complete? Contact details will be kept only if the client opted in.")) return;
+        void completeAppointment(appointment);
+      }));
+    }
   }
   return card;
 }
@@ -1305,9 +1317,56 @@ async function loadAppointments() {
     appointments = result.appointments;
     renderAppointments();
     renderMarketingAvailability();
+    await loadFollowUpContacts();
   } catch (error) {
     renderLoadError(appointmentList, "Could not load appointments.", loadAppointments);
     showApiFailure("Loading appointments", error);
+  }
+}
+
+function renderFollowUpContacts() {
+  followUpContactList.replaceChildren();
+  if (followUpContacts.length === 0) {
+    followUpContactList.append(emptyState("No completed visits with active follow-up consent."));
+    return;
+  }
+  for (const contact of followUpContacts) {
+    const card = document.createElement("article");
+    card.className = "item-card";
+    card.append(textElement("h3", contact.clientName));
+    card.append(textElement("p", contact.serviceTitle));
+    card.append(textElement("p", `${contact.contactMethod === "phone" ? "Phone" : "Email"}: ${contact.contactValue}`));
+    card.append(textElement("p", `Visit completed: ${formatUtc(contact.completedAt)}`));
+    card.append(textElement("p", `Contact details are removed after: ${formatUtc(contact.expiresAt)}`, "field-hint"));
+    card.append(makeButton("Prepare AI return-visit draft", "button button-quiet", () => {
+      ownerAssistant.openReturnVisitDraft(contact.serviceId);
+    }));
+    followUpContactList.append(card);
+  }
+}
+
+async function loadFollowUpContacts() {
+  try {
+    const result = await requestJson("/api/owner/follow-up-contacts");
+    followUpContacts = result.contacts;
+    renderFollowUpContacts();
+  } catch (error) {
+    renderLoadError(followUpContactList, "Could not load follow-up contacts.", loadFollowUpContacts);
+    showApiFailure("Loading follow-up contacts", error);
+  }
+}
+
+async function completeAppointment(appointment) {
+  if (!requireActiveSession()) return;
+  try {
+    const result = await api(`/api/owner/appointments/${encodeURIComponent(appointment.appointmentId)}/complete`, { method: "POST" });
+    appointments = appointments.map((item) => item.appointmentId === appointment.appointmentId
+      ? result.appointment : item);
+    renderAppointments();
+    await loadFollowUpContacts();
+    setNotice("Visit marked complete.", "success");
+  } catch (error) {
+    showApiFailure("Marking the visit complete", error);
   }
 }
 

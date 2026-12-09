@@ -1,8 +1,9 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
-import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import type { BookingRequestInput, BookingRequestOwnerRecord, FollowUpContactRecord } from "./booking-requests.ts";
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  AppointmentCompletionResult,
   ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
@@ -48,8 +49,10 @@ export interface ServiceCatalogRepository {
 export interface BookingRequestRepository {
   createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean>;
   listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]>;
+  listFollowUpContacts(workspaceId: string, nowSeconds: number): Promise<FollowUpContactRecord[]>;
   removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean>;
   revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
+  revokeBookingFollowUpConsent(tokenHash: string, revokedAtSeconds: number): Promise<boolean>;
 }
 
 export interface AvailabilityRepository {
@@ -141,4 +144,10 @@ export interface TenantRepository extends TenantRepositorySession {
     input: AppointmentStartInput
   ): Promise<AppointmentConfirmationResult>;
   cancelAppointment(workspaceId: string, appointmentId: string, cancelledAt: string): Promise<boolean>;
+  completeAppointment(
+    workspaceId: string,
+    appointmentId: string,
+    completedAt: string
+  ): Promise<AppointmentCompletionResult>;
+  expireFollowUpContactData(nowSeconds: number): Promise<number>;
 }

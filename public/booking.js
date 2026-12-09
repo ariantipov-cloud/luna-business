@@ -14,12 +14,17 @@ const contactValue = document.getElementById("booking-contact-value");
 const consentPurpose = document.getElementById("booking-consent-purpose");
 const consentFields = document.getElementById("booking-consent-fields");
 const consentRevocation = document.getElementById("booking-consent-revocation");
+const followUpPurpose = document.getElementById("booking-follow-up-purpose");
+const followUpRetention = document.getElementById("booking-follow-up-retention");
+const followUpRevocation = document.getElementById("booking-follow-up-revocation");
+const followUpConsent = document.getElementById("booking-follow-up-consent");
 const successPanel = document.getElementById("booking-success");
 const tokenOutput = document.getElementById("booking-revocation-token");
 const submitButton = document.getElementById("booking-submit");
 const copyTokenButton = document.getElementById("copy-booking-token");
 let services = [];
 let consentNotice = null;
+let followUpConsentNotice = null;
 
 function setStatus(message, kind = "info") {
   status.textContent = message;
@@ -77,6 +82,9 @@ function renderConsent() {
     consentFields.append(item);
   }
   consentRevocation.textContent = consentNotice.howToRevoke;
+  followUpPurpose.textContent = followUpConsentNotice.purpose;
+  followUpRetention.textContent = followUpConsentNotice.retention;
+  followUpRevocation.textContent = followUpConsentNotice.howToRevoke;
 }
 
 async function loadBookingForm() {
@@ -85,14 +93,16 @@ async function loadBookingForm() {
     return;
   }
   try {
-    const [serviceData, noticeData] = await Promise.all([
+    const [serviceData, noticeData, followUpNoticeData] = await Promise.all([
       getJson(`/api/public/workspaces/${encodeURIComponent(workspaceSlug)}/services`),
-      getJson("/api/public/booking-consent")
+      getJson("/api/public/booking-consent"),
+      getJson("/api/public/booking-follow-up-consent")
     ]);
     services = Array.isArray(serviceData.services)
       ? serviceData.services.filter((service) => PUBLIC_SERVICE_ID_PATTERN.test(service.publicServiceId))
       : [];
     consentNotice = noticeData;
+    followUpConsentNotice = followUpNoticeData;
     if (services.length === 0) {
       setStatus("This business has no services available for online requests.", "error");
       return;
@@ -152,7 +162,11 @@ form.addEventListener("submit", async (event) => {
         contactMethod: contactMethod.value,
         contactValue: contactValue.value,
         consent: true,
-        consentVersion: consentNotice.version
+        consentVersion: consentNotice.version,
+        ...(followUpConsent.checked ? {
+          followUpConsent: true,
+          followUpConsentVersion: followUpConsentNotice.version
+        } : {})
       })
     });
     const data = await response.json().catch(() => ({}));

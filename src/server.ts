@@ -11,17 +11,35 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 const botToken = process.env.TELEGRAM_BOT_TOKEN;
 const databaseUrl = databaseUrlFromEnvironment();
 const pool = databaseUrl === undefined ? undefined : createSqlPool(databaseUrl);
+const repository = pool === undefined ? undefined : createPostgresTenantRepository(pool);
+const cleanupFollowUpContacts = async () => {
+  if (repository === undefined) return;
+  try {
+    await repository.expireFollowUpContactData(Math.floor(Date.now() / 1_000));
+  } catch {
+    process.stderr.write("LUNA follow-up privacy cleanup failed\n");
+  }
+};
+let followUpCleanupTimer: ReturnType<typeof setInterval> | undefined;
+if (repository !== undefined) {
+  void cleanupFollowUpContacts();
+  followUpCleanupTimer = setInterval(() => { void cleanupFollowUpContacts(); }, 60 * 60 * 1_000);
+  followUpCleanupTimer.unref();
+}
 const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
   marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(),
-  ...(pool === undefined ? {} : { repository: createPostgresTenantRepository(pool) }),
+  ...(repository === undefined ? {} : { repository }),
   ...(botToken === undefined ? {} : { botToken }),
   sessionPersistenceAvailable: pool !== undefined
 });
 
 if (pool !== undefined) {
-  server.on("close", () => { void pool.end(); });
+  server.on("close", () => {
+    if (followUpCleanupTimer !== undefined) clearInterval(followUpCleanupTimer);
+    void pool.end();
+  });
 }
 
 server.listen(port, host);

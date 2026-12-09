@@ -58,6 +58,17 @@
           <p class="field-hint">Your booking details go to the service owner for this request. This form does not send your details to OpenAI, Grok, or another AI provider.</p>
         </section>
 
+        <section class="consent-card" aria-labelledby="booking-follow-up-title">
+          <h2 id="booking-follow-up-title">Optional follow-up after a visit</h2>
+          <p id="booking-follow-up-purpose" class="field-hint"></p>
+          <p id="booking-follow-up-retention" class="field-hint"></p>
+          <p id="booking-follow-up-revocation" class="field-hint"></p>
+          <label class="checkbox-row">
+            <input id="booking-follow-up-consent" name="followUpConsent" type="checkbox" value="yes">
+            <span>I agree to this separate follow-up purpose. This is optional.</span>
+          </label>
+        </section>
+
         <p class="field-hint">The owner will contact you using the method you chose. No payment is taken here.</p>
         <button id="booking-submit" class="button button-primary" type="submit">Send booking request</button>
       </form>
@@ -65,12 +76,13 @@
       <section id="booking-success" class="booking-success" aria-labelledby="booking-success-title" tabindex="-1" hidden>
         <h2 id="booking-success-title">Request sent</h2>
         <p>The service owner will review your request. Your appointment is not confirmed yet.</p>
-        <p>Save this private code. LUNA shows it only once. You can use it to withdraw your request at any time.</p>
+        <p>Save this private code. LUNA shows it only once. You can use it to stop follow-up reminders without cancelling the booking, or withdraw the booking and remove your contact details.</p>
         <div class="token-row">
           <code id="booking-revocation-token"></code>
           <button id="copy-booking-token" class="button button-quiet" type="button">Copy code</button>
         </div>
-        <a href="/booking/revoke">Open the request withdrawal page</a>
+        <p><a href="/booking/follow-up-opt-out">Stop follow-up reminders</a></p>
+        <a href="/booking/revoke">Withdraw the booking request</a>
       </section>
     </section>
     <footer class="booking-footer">LUNA Business</footer>

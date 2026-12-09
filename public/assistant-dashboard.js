@@ -943,6 +943,22 @@ export function createAssistantDashboard({
   }
 
   return {
+    openReturnVisitDraft(serviceId) {
+      const hasActiveService = Array.from(messageServiceInput.options).some((option) =>
+        option.value === serviceId && option.value !== "");
+      if (!hasActiveService) {
+        messageStatus.textContent = "That service is no longer active. Refresh the dashboard and try again.";
+        messageForm.scrollIntoView({ block: "center", behavior: "smooth" });
+        return false;
+      }
+      clearCustomerMessageDrafts();
+      messagePurposeInput.value = "return_visit";
+      messageServiceInput.value = serviceId;
+      messageStatus.textContent = "Only the approved service title and description can be sent to the selected AI provider. This client's name and contact details stay in LUNA. Review the service facts before preparing a draft.";
+      messageForm.scrollIntoView({ block: "center", behavior: "smooth" });
+      messagePurposeInput.focus();
+      return true;
+    },
     initialize() {
       const today = new Date();
       fromInput.value = localIsoDate(new Date(today.getFullYear(), today.getMonth(), 1));

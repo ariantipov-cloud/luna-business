@@ -10,6 +10,7 @@ import {
 } from "./appointments.ts";
 import {
   BOOKING_CONSENT_NOTICE,
+  BOOKING_FOLLOW_UP_CONSENT_NOTICE,
   hashRevocationToken,
   newBookingRequestId,
   newRevocationToken,
@@ -90,9 +91,11 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/owner", { file: new URL("../public/owner-dashboard.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
   ["/booking", { file: new URL("../public/booking.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
   ["/booking/revoke", { file: new URL("../public/booking-revoke.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
+  ["/booking/follow-up-opt-out", { file: new URL("../public/booking-follow-up-opt-out.html", import.meta.url), contentType: "text/html; charset=utf-8" }],
   ["/booking.css", { file: new URL("../public/booking.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/booking.js", { file: new URL("../public/booking.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/booking-revoke.js", { file: new URL("../public/booking-revoke.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/booking-follow-up-opt-out.js", { file: new URL("../public/booking-follow-up-opt-out.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
@@ -272,7 +275,7 @@ export function createAppServer(options: AppOptions): Server {
         response.writeHead(200, {
           ...SECURITY_HEADERS,
           "content-type": staticAsset.contentType,
-          "cache-control": ["/", "/owner", "/booking", "/booking/revoke"].includes(pathname)
+          "cache-control": ["/", "/owner", "/booking", "/booking/revoke", "/booking/follow-up-opt-out"].includes(pathname)
             ? "no-cache" : "public, max-age=300"
         });
         response.end(request.method === "HEAD" ? undefined : contents);
@@ -289,6 +292,11 @@ export function createAppServer(options: AppOptions): Server {
 
     if (request.method === "GET" && pathname === "/api/public/booking-consent") {
       sendJson(response, 200, BOOKING_CONSENT_NOTICE);
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/public/booking-follow-up-consent") {
+      sendJson(response, 200, BOOKING_FOLLOW_UP_CONSENT_NOTICE);
       return;
     }
 
@@ -1120,7 +1128,8 @@ export function createAppServer(options: AppOptions): Server {
             ...input,
             requestId: newBookingRequestId(),
             consentedAtSeconds: nowSeconds(),
-            revocationTokenHash
+            revocationTokenHash,
+            ...(input.followUpConsentVersion === undefined ? {} : { followUpConsentedAtSeconds: nowSeconds() })
           }
         ));
         if (!created) {
@@ -1163,6 +1172,41 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         sendJson(response, 200, { revoked: true });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "booking_request_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/public/booking-requests/follow-up-opt-out") {
+      try {
+        const body = await readJson(request);
+        if (typeof body !== "object" || body === null || Array.isArray(body) ||
+            Object.keys(body).length !== 1 || !Object.hasOwn(body, "revocationToken")) {
+          sendJson(response, 400, { error: "invalid_opt_out_request" });
+          return;
+        }
+        const tokenValue = (body as Record<string, unknown>).revocationToken;
+        if (typeof tokenValue !== "string") {
+          sendJson(response, 400, { error: "invalid_revocation_token" });
+          return;
+        }
+        const tokenHash = hashRevocationToken(tokenValue);
+        if (tokenHash === undefined) {
+          sendJson(response, 400, { error: "invalid_revocation_token" });
+          return;
+        }
+        const revoked = await repository.transaction((transaction) =>
+          transaction.revokeBookingFollowUpConsent(tokenHash, nowSeconds()));
+        if (!revoked) {
+          sendJson(response, 404, { error: "follow_up_consent_not_found" });
+          return;
+        }
+        sendJson(response, 200, { optedOut: true });
       } catch (error) {
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
         sendJson(response, statusCode, {
@@ -1540,6 +1584,27 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "GET" && pathname === "/api/owner/follow-up-contacts") {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const contacts = await repository.listFollowUpContacts(access.session.workspaceId, nowSeconds());
+        sendJson(response, 200, { contacts });
+      } catch {
+        sendJson(response, 503, { error: "follow_up_contacts_unavailable" });
+      }
+      return;
+    }
+
     const ownerAppointmentMatch = request.method === "DELETE"
       ? /^\/api\/owner\/appointments\/(ap-[a-f0-9]{32})$/.exec(pathname)
       : null;
@@ -1568,6 +1633,44 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         sendJson(response, 200, { cancelled: true });
+      } catch {
+        sendJson(response, 503, { error: "appointments_unavailable" });
+      }
+      return;
+    }
+
+    const ownerAppointmentCompletionMatch = request.method === "POST"
+      ? /^\/api\/owner\/appointments\/(ap-[a-f0-9]{32})\/complete$/.exec(pathname)
+      : null;
+    if (ownerAppointmentCompletionMatch !== null) {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const appointmentId = ownerAppointmentCompletionMatch[1] ?? "";
+      if (!validAppointmentId(appointmentId)) {
+        sendJson(response, 400, { error: "invalid_appointment_id" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const completedAt = new Date(Math.floor(nowSeconds()) * 1_000).toISOString();
+        const result = await repository.completeAppointment(access.session.workspaceId, appointmentId, completedAt);
+        if (result.status === "not_found") {
+          sendJson(response, 404, { error: "appointment_not_found" });
+          return;
+        }
+        if (result.status === "not_ended") {
+          sendJson(response, 409, { error: "appointment_not_ended" });
+          return;
+        }
+        sendJson(response, 200, { appointment: result.appointment });
       } catch {
         sendJson(response, 503, { error: "appointments_unavailable" });
       }

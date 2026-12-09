@@ -65,6 +65,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="assistant-form"/);
     assert.match(htmlText, /id="assistant-review"/);
     assert.match(htmlText, /id="assistant-message-form"/);
+    assert.match(htmlText, /id="follow-up-contact-list"/);
     assert.match(htmlText, /id="assistant-message-review"/);
     assert.match(htmlText, /id="assistant-message-review-confirm"/);
     assert.match(htmlText, /id="assistant-message-draft"/);
@@ -137,12 +138,19 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /approvedFactsHash/);
     assert.match(assistantScriptText, /\/api\/owner\/assistant\/message-draft/);
     assert.match(assistantScriptText, /navigator\.clipboard\.writeText/);
+    assert.match(assistantScriptText, /openReturnVisitDraft\(serviceId\)/);
+    assert.match(assistantScriptText, /This client's name and contact details stay in LUNA/);
     assert.match(assistantScriptText, /LUNA will not send it/);
     assert.doesNotMatch(assistantScriptText, /\/api\/owner\/assistant\/message-draft\/send/);
     assert.match(assistantScriptText, /Your typed or dictated question and customer, chat, booking, and appointment records are not included/);
     assert.match(assistantScriptText, /processLocally = true/);
     assert.match(assistantScriptText, /Recognition\.available/);
     assert.match(assistantScriptText, /Recognition\.install/);
+    const ownerDashboardScript = await fetch(`${origin}/owner-dashboard.js`);
+    assert.equal(ownerDashboardScript.status, 200);
+    const ownerDashboardScriptText = await ownerDashboardScript.text();
+    assert.match(ownerDashboardScriptText, /Prepare AI return-visit draft/);
+    assert.match(ownerDashboardScriptText, /openReturnVisitDraft\(contact\.serviceId\)/);
     assert.match(assistantScriptText, /Dictation added to the question/);
     assert.match(assistantScriptText, /Dictation added to the schedule command/);
     assert.match(assistantScriptText, /Dictation added to the ledger command/);
@@ -196,6 +204,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(bookingScript.headers.get("content-type") ?? "", /^text\/javascript/);
     const bookingScriptText = await bookingScript.text();
     assert.match(bookingScriptText, /api\/public\/booking-consent/);
+    assert.match(bookingScriptText, /api\/public\/booking-follow-up-consent/);
     assert.match(bookingScriptText, /api\/public\/workspaces\/\$\{encodeURIComponent\(workspaceSlug\)\}\/booking-requests/);
     assert.doesNotMatch(bookingScriptText, /\.innerHTML\b/);
     assert.doesNotMatch(bookingScriptText, /\b(?:localStorage|sessionStorage)\b/);
@@ -206,6 +215,13 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const revokeScript = await fetch(`${origin}/booking-revoke.js`);
     assert.equal(revokeScript.status, 200);
     assert.match(await revokeScript.text(), /api\/public\/booking-requests\/revoke/);
+
+    const followUpOptOutPage = await fetch(`${origin}/booking/follow-up-opt-out`);
+    assert.equal(followUpOptOutPage.status, 200);
+    assert.match(await followUpOptOutPage.text(), /Stop follow-up reminders/);
+    const followUpOptOutScript = await fetch(`${origin}/booking-follow-up-opt-out.js`);
+    assert.equal(followUpOptOutScript.status, 200);
+    assert.match(await followUpOptOutScript.text(), /api\/public\/booking-requests\/follow-up-opt-out/);
 
     const bookingStylesheet = await fetch(`${origin}/booking.css`);
     assert.equal(bookingStylesheet.status, 200);

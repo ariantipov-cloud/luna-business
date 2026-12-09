@@ -14,7 +14,7 @@ export interface AppointmentCalendarRecord {
   startAt: string;
   endAt: string;
   utcOffsetMinutes: number;
-  status: "confirmed" | "cancelled";
+  status: "confirmed" | "cancelled" | "completed";
 }
 
 export interface ConfirmedAppointmentInterval {
@@ -31,6 +31,11 @@ export type AppointmentConfirmationResult =
   | { status: "confirmed"; appointment: AppointmentCalendarRecord }
   | { status: "not_found" }
   | { status: "unavailable" };
+
+export type AppointmentCompletionResult =
+  | { status: "completed"; appointment: AppointmentCalendarRecord }
+  | { status: "not_found" }
+  | { status: "not_ended" };
 
 const OFFSET_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?([+-])(\d{2}):(\d{2})$/;
 const WINDOW_FIELDS = new Set(["startsAt", "endsAt"]);

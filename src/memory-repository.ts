@@ -3,12 +3,21 @@ import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from ".
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  AppointmentCompletionResult,
   ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
 } from "./appointments.ts";
-import { BOOKING_CONSENT_NOTICE, type BookingRequestInput, type BookingRequestOwnerRecord } from "./booking-requests.ts";
+import {
+  BOOKING_CONSENT_NOTICE,
+  BOOKING_FOLLOW_UP_CONSENT_NOTICE,
+  followUpExpiryAfterVisit,
+  type BookingRequestInput,
+  type BookingRequestOwnerRecord,
+  type FollowUpContactRecord,
+  type FollowUpConsentStatus
+} from "./booking-requests.ts";
 import {
   newLedgerEntryId,
   type LedgerEntryInput,
@@ -52,6 +61,11 @@ interface StoredBookingRequest {
   contactValue: string | null;
   consentVersion: string;
   consentedAt: string;
+  followUpConsentStatus: FollowUpConsentStatus;
+  followUpConsentVersion: string | null;
+  followUpConsentedAt: string | null;
+  followUpRevokedAt: string | null;
+  followUpExpiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
   status: "pending" | "revoked" | "confirmed";
@@ -62,6 +76,7 @@ interface StoredAppointment extends AppointmentCalendarRecord {
   workspaceId: string;
   requestId: string;
   cancelledAt: string | null;
+  completedAt: string | null;
 }
 
 interface StoredLedgerEntry extends LedgerEntryRecord {
@@ -395,6 +410,10 @@ export class MemoryTenantRepository implements TenantRepository {
     if (workspaceId === undefined || service === undefined || !REQUEST_ID_PATTERN.test(input.requestId) ||
         !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !/^[a-f0-9]{64}$/.test(input.revocationTokenHash) ||
         input.consentVersion !== BOOKING_CONSENT_NOTICE.version ||
+        (input.followUpConsentVersion !== undefined &&
+          (input.followUpConsentVersion !== BOOKING_FOLLOW_UP_CONSENT_NOTICE.version ||
+            !Number.isSafeInteger(input.followUpConsentedAtSeconds))) ||
+        (input.followUpConsentVersion === undefined && input.followUpConsentedAtSeconds !== undefined) ||
         this.state.bookingRequests.has(input.requestId)) return false;
     const createdAt = new Date(input.consentedAtSeconds * 1_000).toISOString();
     this.state.bookingRequests.set(input.requestId, {
@@ -410,6 +429,12 @@ export class MemoryTenantRepository implements TenantRepository {
       contactValue: input.contactValue,
       consentVersion: input.consentVersion,
       consentedAt: createdAt,
+      followUpConsentStatus: input.followUpConsentVersion === undefined ? "not_given" : "active",
+      followUpConsentVersion: input.followUpConsentVersion ?? null,
+      followUpConsentedAt: input.followUpConsentedAtSeconds === undefined
+        ? null : new Date(input.followUpConsentedAtSeconds * 1_000).toISOString(),
+      followUpRevokedAt: null,
+      followUpExpiresAt: null,
       revokedAt: null,
       createdAt,
       status: "pending",
@@ -438,8 +463,34 @@ export class MemoryTenantRepository implements TenantRepository {
             consentVersion: request.consentVersion,
             consentedAt: request.consentedAt,
             createdAt: request.createdAt,
-            status: "pending"
+            status: "pending",
+            followUpConsentStatus: request.followUpConsentStatus
           }]);
+  }
+
+  async listFollowUpContacts(workspaceId: string, nowSeconds: number): Promise<FollowUpContactRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds)) return [];
+    const now = nowSeconds * 1_000;
+    return [...this.state.bookingRequests.values()].flatMap((request) => {
+      if (request.workspaceId !== workspaceId || request.followUpConsentStatus !== "active" ||
+          request.serviceId === null ||
+          request.clientName === null || request.contactMethod === null || request.contactValue === null ||
+          request.followUpExpiresAt === null || Date.parse(request.followUpExpiresAt) <= now) return [];
+      const appointment = [...this.state.appointments.values()].find((candidate) =>
+        candidate.requestId === request.requestId && candidate.workspaceId === workspaceId && candidate.status === "completed");
+      if (appointment?.completedAt === null || appointment === undefined || request.serviceTitle === null) return [];
+      return [{
+        requestId: request.requestId,
+        appointmentId: appointment.appointmentId,
+        serviceId: request.serviceId,
+        clientName: request.clientName,
+        contactMethod: request.contactMethod,
+        contactValue: request.contactValue,
+        serviceTitle: request.serviceTitle,
+        completedAt: appointment.completedAt,
+        expiresAt: request.followUpExpiresAt
+      }];
+    }).sort((left, right) => left.expiresAt.localeCompare(right.expiresAt) || left.requestId.localeCompare(right.requestId));
   }
 
   async removePendingBookingRequest(workspaceId: string, requestId: string): Promise<boolean> {
@@ -482,10 +533,22 @@ export class MemoryTenantRepository implements TenantRepository {
     return [...this.state.appointments.values()]
       .filter((appointment) => appointment.workspaceId === workspaceId)
       .sort((left, right) => left.startAt.localeCompare(right.startAt) || left.appointmentId.localeCompare(right.appointmentId))
-      .map(({ appointmentId, serviceTitle, clientName, startAt, endAt, utcOffsetMinutes, status }) => ({
-        appointmentId, serviceTitle, ...(clientName === undefined ? {} : { clientName }),
-        startAt, endAt, utcOffsetMinutes, status
-      }));
+      .map((appointment) => {
+        const request = this.state.bookingRequests.get(appointment.requestId);
+        const canShowCompletedContact = appointment.status !== "completed" ||
+          (request?.followUpConsentStatus === "active" && request.followUpExpiresAt !== null &&
+            Date.parse(request.followUpExpiresAt) > Date.now());
+        return {
+          appointmentId: appointment.appointmentId,
+          serviceTitle: appointment.serviceTitle,
+          ...(!canShowCompletedContact || appointment.clientName === undefined
+            ? {} : { clientName: appointment.clientName }),
+          startAt: appointment.startAt,
+          endAt: appointment.endAt,
+          utcOffsetMinutes: appointment.utcOffsetMinutes,
+          status: appointment.status
+        };
+      });
   }
 
   async listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]> {
@@ -543,7 +606,8 @@ export class MemoryTenantRepository implements TenantRepository {
       endAt,
       utcOffsetMinutes: input.utcOffsetMinutes,
       status: "confirmed",
-      cancelledAt: null
+      cancelledAt: null,
+      completedAt: null
     };
     this.state.appointments.set(appointment.appointmentId, appointment);
     request.status = "confirmed";
@@ -570,8 +634,106 @@ export class MemoryTenantRepository implements TenantRepository {
       }
       appointment.status = "cancelled";
       appointment.cancelledAt = new Date(cancelledAt).toISOString();
+      delete appointment.clientName;
+      const request = this.state.bookingRequests.get(appointment.requestId);
+      if (request !== undefined) {
+        this.clearBookingIdentity(request);
+        if (request.followUpConsentStatus === "active") {
+          request.followUpConsentStatus = "revoked";
+          request.followUpRevokedAt = appointment.cancelledAt;
+          request.followUpExpiresAt = null;
+        }
+      }
       return true;
     });
+  }
+
+  async completeAppointment(
+    workspaceId: string,
+    appointmentId: string,
+    completedAt: string
+  ): Promise<AppointmentCompletionResult> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentId) || !Number.isFinite(Date.parse(completedAt))) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async () => {
+      const appointment = this.state.appointments.get(appointmentId);
+      if (appointment === undefined || appointment.workspaceId !== workspaceId || appointment.status !== "confirmed") {
+        return { status: "not_found" };
+      }
+      const completedAtIso = new Date(completedAt).toISOString();
+      if (Date.parse(appointment.endAt) > Date.parse(completedAtIso)) return { status: "not_ended" };
+      appointment.status = "completed";
+      appointment.completedAt = completedAtIso;
+      const request = this.state.bookingRequests.get(appointment.requestId);
+      if (request !== undefined && request.followUpConsentStatus === "active" &&
+          request.clientName !== null && request.contactValue !== null) {
+        const expiresAt = followUpExpiryAfterVisit(appointment.endAt);
+        if (expiresAt === undefined || Date.parse(expiresAt) <= Date.parse(completedAtIso)) {
+          request.followUpConsentStatus = "expired";
+          request.followUpExpiresAt = expiresAt ?? completedAtIso;
+          this.clearBookingIdentity(request);
+          delete appointment.clientName;
+        } else {
+          request.followUpExpiresAt = expiresAt;
+        }
+      } else if (request !== undefined) {
+        this.clearBookingIdentity(request);
+        delete appointment.clientName;
+      }
+      return {
+        status: "completed",
+        appointment: {
+          appointmentId: appointment.appointmentId,
+          serviceTitle: appointment.serviceTitle,
+          ...(appointment.clientName === undefined ? {} : { clientName: appointment.clientName }),
+          startAt: appointment.startAt,
+          endAt: appointment.endAt,
+          utcOffsetMinutes: appointment.utcOffsetMinutes,
+          status: appointment.status
+        }
+      };
+    });
+  }
+
+  async revokeBookingFollowUpConsent(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
+    const request = [...this.state.bookingRequests.values()].find((candidate) =>
+      candidate.revocationTokenHash === tokenHash &&
+      (candidate.status === "pending" || candidate.status === "confirmed"));
+    if (request === undefined || request.followUpConsentStatus !== "active") return false;
+    request.followUpConsentStatus = "revoked";
+    request.followUpRevokedAt = new Date(revokedAtSeconds * 1_000).toISOString();
+    request.followUpExpiresAt = null;
+    const appointment = [...this.state.appointments.values()].find((candidate) => candidate.requestId === request.requestId);
+    if (appointment?.status === "completed") {
+      this.clearBookingIdentity(request);
+      delete appointment.clientName;
+    }
+    return true;
+  }
+
+  async expireFollowUpContactData(nowSeconds: number): Promise<number> {
+    if (!Number.isSafeInteger(nowSeconds)) return 0;
+    const cutoff = nowSeconds * 1_000;
+    let expired = 0;
+    for (const request of this.state.bookingRequests.values()) {
+      if (request.followUpConsentStatus !== "active" || request.followUpExpiresAt === null ||
+          Date.parse(request.followUpExpiresAt) > cutoff) continue;
+      request.followUpConsentStatus = "expired";
+      this.clearBookingIdentity(request);
+      for (const appointment of this.state.appointments.values()) {
+        if (appointment.requestId === request.requestId) delete appointment.clientName;
+      }
+      expired += 1;
+    }
+    return expired;
+  }
+
+  private clearBookingIdentity(request: StoredBookingRequest): void {
+    request.clientName = null;
+    request.contactMethod = null;
+    request.contactValue = null;
   }
 
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
@@ -591,6 +753,11 @@ export class MemoryTenantRepository implements TenantRepository {
     request.revocationTokenHash = null;
     request.status = "revoked";
     request.revokedAt = new Date(revokedAtSeconds * 1_000).toISOString();
+    if (request.followUpConsentStatus === "active") {
+      request.followUpConsentStatus = "revoked";
+      request.followUpRevokedAt = request.revokedAt;
+      request.followUpExpiresAt = null;
+    }
     for (const appointment of this.state.appointments.values()) {
       if (appointment.requestId === request.requestId) delete appointment.clientName;
     }

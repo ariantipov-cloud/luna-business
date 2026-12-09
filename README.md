@@ -7,9 +7,10 @@ This repository contains a synthetic-only Telegram foundation with optional
 tenant-scoped PostgreSQL persistence, an authenticated Mini App owner session
 flow, an owner-managed service catalog, a mobile-first public booking and
 withdrawal page, consent-based pending booking requests,
-an owner-managed availability flow with atomic appointment confirmation, a
-manual tenant-scoped income and expense ledger, and a mobile-first owner
-dashboard served by the local Node server. Ledger entries are manual records,
+an owner-managed availability flow with atomic appointment confirmation, an
+opt-in follow-up contact list with automatic contact deletion, a manual
+tenant-scoped income and expense ledger, and a mobile-first owner dashboard
+served by the local Node server. Ledger entries are manual records,
 not payment processing. The repository does not store business message text,
 send messages, or connect to Telegram during tests. Live AI requests are off by
 default and require an explicit runtime flag, a configured provider key, and an
@@ -31,7 +32,10 @@ The owner dashboard is served at `http://127.0.0.1:3000/` (or `/owner`) with
 its CSS and browser script from the same server. The owner can copy a public
 booking link from the services panel. Clients use `/booking?workspace=<slug>`
 to submit a request and `/booking/revoke` to withdraw it with the private code
-shown once after submission. The server listens on
+shown once after submission. Optional follow-up consent is separate from
+booking consent, and `/booking/follow-up-opt-out` stops follow-up without
+cancelling the booking. LUNA never sends client details to an AI provider or
+follow-up messages automatically. The server listens on
 `127.0.0.1:3000` by default. `GET /health` is available
 without credentials. Telegram webhook and Mini App validation routes remain
 unavailable until their environment values are set. `.env.example` documents
@@ -100,7 +104,7 @@ See [Mission 021](docs/MISSION-021.md) for the owner-reviewed assistant flow to 
 See [Mission 022](docs/MISSION-022.md) for assistant-prepared manual ledger entries, exact currency conversion, workspace isolation, and the separate save confirmation.
 See [Mission 023](docs/MISSION-023.md) for on-device dictation of assistant questions, calendar commands, and ledger commands.
 See [Mission 024](docs/MISSION-024.md) for owner-reviewed general customer-message drafts based only on selected service facts.
-See [Mission 025](docs/MISSION-025.md) for the public booking form, current consent notice, one-time revocation code, and client withdrawal page.
+See [Mission 025](docs/MISSION-025.md) for the public booking form and booking consent. See [Mission 026](docs/MISSION-026.md) for optional follow-up consent, the owner contact list, opt-out, and 12-month contact deletion. See [Mission 027](docs/MISSION-027.md) for owner-reviewed AI return-visit drafts without sending client data to AI providers.
 
 Run the project checks with:
 

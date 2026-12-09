@@ -111,7 +111,7 @@ test("booking requests require current consent, use opaque services, isolate own
       const notice = await noticeResponse.json() as typeof BOOKING_CONSENT_NOTICE;
       assert.equal(notice.version, BOOKING_CONSENT_NOTICE.version);
       assert.match(notice.purpose, /booking request/i);
-      assert.match(notice.howToRevoke, /one-time revocation token/i);
+      assert.match(notice.howToRevoke, /private code/i);
 
       const withoutConsent = await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
         consent: false,

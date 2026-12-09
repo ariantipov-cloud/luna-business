@@ -455,13 +455,27 @@
           <section class="panel calendar-panel" aria-labelledby="calendar-title">
             <div class="section-heading">
               <div>
-                <p class="eyebrow">CONFIRMED AND CANCELLED</p>
+                <p class="eyebrow">CONFIRMED, COMPLETED AND CANCELLED</p>
                 <h2 id="calendar-title">Appointment calendar</h2>
               </div>
               <span class="section-icon" aria-hidden="true">▦</span>
             </div>
             <div id="appointment-list" class="stack-list" aria-live="polite">
               <p class="muted">Loading appointments…</p>
+            </div>
+          </section>
+
+          <section class="panel calendar-panel" aria-labelledby="follow-up-contacts-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">OPTIONAL CONSENT ONLY</p>
+                <h2 id="follow-up-contacts-title">Follow-up contacts</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">↻</span>
+            </div>
+            <p class="field-hint">These contacts asked to allow a return-visit reminder. LUNA does not send messages automatically.</p>
+            <div id="follow-up-contact-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading follow-up contacts…</p>
             </div>
           </section>
         </div>

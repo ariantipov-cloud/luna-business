@@ -1,9 +1,15 @@
 import { randomBytes } from "node:crypto";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
-import type { BookingRequestInput, BookingRequestOwnerRecord } from "./booking-requests.ts";
+import {
+  BOOKING_FOLLOW_UP_CONSENT_NOTICE,
+  type BookingRequestInput,
+  type BookingRequestOwnerRecord,
+  type FollowUpContactRecord
+} from "./booking-requests.ts";
 import type {
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
+  AppointmentCompletionResult,
   ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
@@ -599,7 +605,11 @@ export class PostgresTenantRepository implements TenantRepository {
 
   async createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean> {
     if (!/^ws-[a-f0-9]{32}$/.test(publicSlug) || !REQUEST_ID_PATTERN.test(input.requestId) ||
-        !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !TOKEN_HASH_PATTERN.test(input.revocationTokenHash)) {
+        !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !TOKEN_HASH_PATTERN.test(input.revocationTokenHash) ||
+        (input.followUpConsentVersion !== undefined &&
+          (input.followUpConsentVersion !== BOOKING_FOLLOW_UP_CONSENT_NOTICE.version ||
+            !Number.isSafeInteger(input.followUpConsentedAtSeconds))) ||
+        (input.followUpConsentVersion === undefined && input.followUpConsentedAtSeconds !== undefined)) {
       return false;
     }
     const result = await this.queryable.query<{ request_id: string }>(
@@ -612,15 +622,18 @@ export class PostgresTenantRepository implements TenantRepository {
        )
        INSERT INTO booking_requests (
          request_id, workspace_id, service_id, preferred_at, preferred_offset_minutes,
-         client_name, contact_method, contact_value, consent_version, consented_at, revocation_token_hash
+         client_name, contact_method, contact_value, consent_version, consented_at, revocation_token_hash,
+         follow_up_consent_status, follow_up_consent_version, follow_up_consented_at
        )
        SELECT $1, selected_service.workspace_id, selected_service.service_id, $4::timestamptz, $5,
-              $6, $7, $8, $9, to_timestamp($10), $11
+              $6, $7, $8, $9, to_timestamp($10), $11,
+              CASE WHEN $12::text IS NULL THEN 'not_given' ELSE 'active' END, $12, to_timestamp($13)
        FROM selected_service
        RETURNING request_id`,
       [input.requestId, publicSlug, input.publicServiceId, input.preferredAt, input.timezoneOffsetMinutes,
         input.clientName, input.contactMethod, input.contactValue, input.consentVersion,
-        input.consentedAtSeconds, input.revocationTokenHash]
+        input.consentedAtSeconds, input.revocationTokenHash, input.followUpConsentVersion ?? null,
+        input.followUpConsentedAtSeconds ?? null]
     );
     return result.rows.length === 1;
   }
@@ -638,12 +651,14 @@ export class PostgresTenantRepository implements TenantRepository {
       consent_version: string;
       consented_at: string;
       created_at: string;
+      follow_up_consent_status: BookingRequestOwnerRecord["followUpConsentStatus"];
     }>(
       `SELECT request.request_id, service.public_service_id, service.title AS service_title,
               request.preferred_at::text AS preferred_at,
               request.preferred_offset_minutes, request.client_name, request.contact_method,
               request.contact_value, request.consent_version,
-              request.consented_at::text AS consented_at, request.created_at::text AS created_at
+              request.consented_at::text AS consented_at, request.created_at::text AS created_at,
+              request.follow_up_consent_status
        FROM booking_requests AS request
        JOIN services AS service
          ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
@@ -663,7 +678,50 @@ export class PostgresTenantRepository implements TenantRepository {
       consentVersion: row.consent_version,
       consentedAt: new Date(row.consented_at).toISOString(),
       createdAt: new Date(row.created_at).toISOString(),
-      status: "pending"
+      status: "pending",
+      followUpConsentStatus: row.follow_up_consent_status
+    }));
+  }
+
+  async listFollowUpContacts(workspaceId: string, nowSeconds: number): Promise<FollowUpContactRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds)) return [];
+    const result = await this.queryable.query<{
+      request_id: string;
+      appointment_id: string;
+      service_id: string;
+      client_name: string;
+      contact_method: "email" | "phone";
+      contact_value: string;
+      service_title: string;
+      completed_at: string;
+      expires_at: string;
+    }>(
+      `SELECT request.request_id, appointment.appointment_id, request.service_id, request.client_name,
+              request.contact_method, request.contact_value, service.title AS service_title,
+              appointment.completed_at::text AS completed_at,
+              request.follow_up_expires_at::text AS expires_at
+       FROM booking_requests AS request
+       JOIN appointments AS appointment
+         ON appointment.workspace_id = request.workspace_id AND appointment.request_id = request.request_id
+       JOIN services AS service
+         ON service.workspace_id = request.workspace_id AND service.service_id = request.service_id
+       WHERE request.workspace_id = $1 AND request.follow_up_consent_status = 'active'
+         AND request.status = 'confirmed' AND request.follow_up_expires_at > to_timestamp($2)
+         AND request.client_name IS NOT NULL AND request.contact_method IS NOT NULL
+         AND request.contact_value IS NOT NULL AND appointment.status = 'completed'
+       ORDER BY request.follow_up_expires_at, request.request_id`,
+      [workspaceId, nowSeconds]
+    );
+    return result.rows.map((row) => ({
+      requestId: row.request_id,
+      appointmentId: row.appointment_id,
+      serviceId: String(row.service_id),
+      clientName: row.client_name,
+      contactMethod: row.contact_method,
+      contactValue: row.contact_value,
+      serviceTitle: row.service_title,
+      completedAt: new Date(row.completed_at).toISOString(),
+      expiresAt: new Date(row.expires_at).toISOString()
     }));
   }
 
@@ -747,10 +805,14 @@ export class PostgresTenantRepository implements TenantRepository {
       start_at: string;
       end_at: string;
       utc_offset_minutes: number;
-      status: "confirmed" | "cancelled";
+      status: "confirmed" | "cancelled" | "completed";
     }>(
       `SELECT appointment.appointment_id, service.title AS service_title,
-              request.client_name, appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
+              CASE WHEN appointment.status = 'completed'
+                     AND (request.follow_up_consent_status <> 'active'
+                       OR request.follow_up_expires_at <= CURRENT_TIMESTAMP)
+                   THEN NULL ELSE request.client_name END AS client_name,
+              appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
               appointment.utc_offset_minutes, appointment.status
        FROM appointments AS appointment
        LEFT JOIN booking_requests AS request
@@ -910,8 +972,175 @@ export class PostgresTenantRepository implements TenantRepository {
          RETURNING appointment_id`,
         [workspaceId, appointmentIdValue, cancelledAt]
       );
+      if (result.rows.length === 0) return false;
+      await transaction.queryable.query(
+        `UPDATE booking_requests AS request
+         SET client_name = NULL, contact_method = NULL, contact_value = NULL,
+             follow_up_consent_status = CASE WHEN follow_up_consent_status = 'active' THEN 'revoked'
+               ELSE follow_up_consent_status END,
+             follow_up_revoked_at = CASE WHEN follow_up_consent_status = 'active' THEN $3::timestamptz
+               ELSE follow_up_revoked_at END,
+             follow_up_expires_at = NULL
+         WHERE request.workspace_id = $1 AND request.request_id = (
+           SELECT appointment.request_id FROM appointments AS appointment
+           WHERE appointment.workspace_id = $1 AND appointment.appointment_id = $2
+         )`,
+        [workspaceId, appointmentIdValue, cancelledAt]
+      );
       return result.rows.length === 1;
     });
+  }
+
+  async completeAppointment(
+    workspaceId: string,
+    appointmentIdValue: string,
+    completedAt: string
+  ): Promise<AppointmentCompletionResult> {
+    if (!APPOINTMENT_ID_PATTERN.test(appointmentIdValue) || !Number.isFinite(Date.parse(completedAt))) {
+      return { status: "not_found" };
+    }
+    return this.transaction(async (transaction) => {
+      if (!(transaction instanceof PostgresTenantRepository)) throw new Error("Invalid PostgreSQL transaction session");
+      const workspace = await transaction.queryable.query<{ workspace_id: string }>(
+        "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+        [workspaceId]
+      );
+      if (workspace.rows.length === 0) return { status: "not_found" };
+      const selected = await transaction.queryable.query<{ end_at: string; request_id: string }>(
+        `SELECT appointment.end_at::text AS end_at, appointment.request_id
+         FROM appointments AS appointment
+         WHERE appointment.workspace_id = $1 AND appointment.appointment_id = $2
+           AND appointment.status = 'confirmed'
+         FOR UPDATE`,
+        [workspaceId, appointmentIdValue]
+      );
+      const appointment = selected.rows[0];
+      if (appointment === undefined) return { status: "not_found" };
+      const completedAtIso = new Date(completedAt).toISOString();
+      if (Date.parse(appointment.end_at) > Date.parse(completedAtIso)) return { status: "not_ended" };
+      const updated = await transaction.queryable.query<{
+        appointment_id: string;
+        service_title: string;
+        client_name: string | null;
+        start_at: string;
+        end_at: string;
+        utc_offset_minutes: number;
+        status: "completed";
+      }>(
+        `UPDATE appointments AS appointment
+         SET status = 'completed', completed_at = $3::timestamptz
+         FROM services AS service, booking_requests AS request
+         WHERE appointment.workspace_id = $1 AND appointment.appointment_id = $2
+           AND appointment.status = 'confirmed'
+           AND service.workspace_id = appointment.workspace_id AND service.service_id = appointment.service_id
+           AND request.workspace_id = appointment.workspace_id AND request.request_id = appointment.request_id
+         RETURNING appointment.appointment_id, service.title AS service_title, request.client_name,
+                   appointment.start_at::text AS start_at, appointment.end_at::text AS end_at,
+                   appointment.utc_offset_minutes, appointment.status`,
+        [workspaceId, appointmentIdValue, completedAtIso]
+      );
+      const record = updated.rows[0];
+      if (record === undefined) return { status: "not_found" };
+      await transaction.queryable.query(
+        `UPDATE booking_requests AS request
+         SET follow_up_consent_status = CASE WHEN ((appointment.end_at AT TIME ZONE 'UTC') + INTERVAL '12 months') AT TIME ZONE 'UTC' <= $3::timestamptz
+               THEN 'expired' ELSE 'active' END,
+             follow_up_expires_at = ((appointment.end_at AT TIME ZONE 'UTC') + INTERVAL '12 months') AT TIME ZONE 'UTC',
+             client_name = CASE WHEN ((appointment.end_at AT TIME ZONE 'UTC') + INTERVAL '12 months') AT TIME ZONE 'UTC' <= $3::timestamptz
+               THEN NULL ELSE request.client_name END,
+             contact_method = CASE WHEN ((appointment.end_at AT TIME ZONE 'UTC') + INTERVAL '12 months') AT TIME ZONE 'UTC' <= $3::timestamptz
+               THEN NULL ELSE request.contact_method END,
+             contact_value = CASE WHEN ((appointment.end_at AT TIME ZONE 'UTC') + INTERVAL '12 months') AT TIME ZONE 'UTC' <= $3::timestamptz
+               THEN NULL ELSE request.contact_value END
+         FROM appointments AS appointment
+         WHERE request.workspace_id = $1 AND request.request_id = $2
+           AND request.follow_up_consent_status = 'active'
+           AND request.client_name IS NOT NULL AND request.contact_value IS NOT NULL
+           AND appointment.workspace_id = request.workspace_id AND appointment.request_id = request.request_id
+           AND appointment.status = 'completed'`,
+        [workspaceId, appointment.request_id, completedAtIso]
+      );
+      const retained = await transaction.queryable.query<{ follow_up_consent_status: string }>(
+        `SELECT follow_up_consent_status FROM booking_requests
+         WHERE workspace_id = $1 AND request_id = $2`,
+        [workspaceId, appointment.request_id]
+      );
+      if (retained.rows[0]?.follow_up_consent_status !== "active") {
+        await transaction.queryable.query(
+          `UPDATE booking_requests SET client_name = NULL, contact_method = NULL,
+                 contact_value = NULL
+           WHERE workspace_id = $1 AND request_id = $2`,
+          [workspaceId, appointment.request_id]
+        );
+        record.client_name = null;
+      }
+      return {
+        status: "completed",
+        appointment: {
+          appointmentId: record.appointment_id,
+          serviceTitle: record.service_title,
+          ...(record.client_name === null ? {} : { clientName: record.client_name }),
+          startAt: new Date(record.start_at).toISOString(),
+          endAt: new Date(record.end_at).toISOString(),
+          utcOffsetMinutes: Number(record.utc_offset_minutes),
+          status: record.status
+        }
+      };
+    });
+  }
+
+  async revokeBookingFollowUpConsent(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
+    if (!TOKEN_HASH_PATTERN.test(tokenHash) || !Number.isSafeInteger(revokedAtSeconds)) return false;
+    const tokenOwner = await this.queryable.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM booking_requests
+       WHERE revocation_token_hash = $1 AND status IN ('pending', 'confirmed')`,
+      [tokenHash]
+    );
+    const workspaceId = tokenOwner.rows[0]?.workspace_id;
+    if (workspaceId === undefined) return false;
+    const workspace = await this.queryable.query<{ workspace_id: string }>(
+      "SELECT workspace_id FROM workspaces WHERE workspace_id = $1 FOR UPDATE",
+      [workspaceId]
+    );
+    if (workspace.rows.length === 0) return false;
+    const result = await this.queryable.query<{ request_id: string }>(
+      `UPDATE booking_requests AS request
+       SET follow_up_consent_status = 'revoked', follow_up_revoked_at = to_timestamp($2),
+           follow_up_expires_at = NULL,
+           client_name = CASE WHEN EXISTS (
+             SELECT 1 FROM appointments AS appointment
+             WHERE appointment.workspace_id = request.workspace_id
+               AND appointment.request_id = request.request_id AND appointment.status = 'completed'
+           ) THEN NULL ELSE request.client_name END,
+           contact_method = CASE WHEN EXISTS (
+             SELECT 1 FROM appointments AS appointment
+             WHERE appointment.workspace_id = request.workspace_id
+               AND appointment.request_id = request.request_id AND appointment.status = 'completed'
+           ) THEN NULL ELSE request.contact_method END,
+           contact_value = CASE WHEN EXISTS (
+             SELECT 1 FROM appointments AS appointment
+             WHERE appointment.workspace_id = request.workspace_id
+               AND appointment.request_id = request.request_id AND appointment.status = 'completed'
+           ) THEN NULL ELSE request.contact_value END
+       WHERE request.workspace_id = $1 AND request.revocation_token_hash = $3
+         AND request.follow_up_consent_status = 'active' AND request.status IN ('pending', 'confirmed')
+       RETURNING request.request_id`,
+      [workspaceId, revokedAtSeconds, tokenHash]
+    );
+    return result.rows.length === 1;
+  }
+
+  async expireFollowUpContactData(nowSeconds: number): Promise<number> {
+    if (!Number.isSafeInteger(nowSeconds)) return 0;
+    const result = await this.queryable.query<{ request_id: string }>(
+      `UPDATE booking_requests
+       SET follow_up_consent_status = 'expired', client_name = NULL,
+           contact_method = NULL, contact_value = NULL
+       WHERE follow_up_consent_status = 'active' AND follow_up_expires_at <= to_timestamp($1)
+       RETURNING request_id`,
+      [nowSeconds]
+    );
+    return result.rows.length;
   }
 
   async revokeBookingRequest(tokenHash: string, revokedAtSeconds: number): Promise<boolean> {
@@ -932,7 +1161,12 @@ export class PostgresTenantRepository implements TenantRepository {
       `UPDATE booking_requests
        SET service_id = NULL, preferred_at = NULL, preferred_offset_minutes = NULL,
            client_name = NULL, contact_method = NULL, contact_value = NULL,
-           revocation_token_hash = NULL, status = 'revoked', revoked_at = to_timestamp($3)
+           revocation_token_hash = NULL, status = 'revoked', revoked_at = to_timestamp($3),
+           follow_up_consent_status = CASE WHEN follow_up_consent_status = 'active' THEN 'revoked'
+             ELSE follow_up_consent_status END,
+           follow_up_revoked_at = CASE WHEN follow_up_consent_status = 'active' THEN to_timestamp($3)
+             ELSE follow_up_revoked_at END,
+           follow_up_expires_at = NULL
        WHERE workspace_id = $2 AND revocation_token_hash = $1 AND status IN ('pending', 'confirmed')
        RETURNING request_id`,
       [tokenHash, workspaceId, revokedAtSeconds]
