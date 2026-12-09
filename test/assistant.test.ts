@@ -18,6 +18,7 @@ import {
   parseOwnerLedgerEntryConfirmation,
   parseOwnerLedgerEntryDraft,
   parseOwnerAssistantRequest,
+  parseBusinessChatAiSuggestion,
   parseOwnerCustomerMessageDraft,
   parseOwnerCustomerMessageRequest
 } from "../src/assistant.ts";
@@ -34,6 +35,23 @@ import {
 
 const NOW_SECONDS = 1_800_000_000;
 const OTHER_WORKSPACE = "tenant_assistant_other";
+
+test("business-chat suggestions reject phone-like digits in service summaries", () => {
+  const suggestion = {
+    serviceRequest: "Synthetic consultation",
+    agreedPrice: "USD 80",
+    bookingStatus: "inquiry"
+  } as const;
+  assert.deepEqual(parseBusinessChatAiSuggestion(suggestion), suggestion);
+  for (const serviceRequest of [
+    "Synthetic consultation; call +1 (202) 555-0101",
+    "Synthetic consultation; call 202-555-0101",
+    "Synthetic consultation; call 2025550101",
+    "Synthetic consultation; call 555-0101"
+  ]) {
+    assert.equal(parseBusinessChatAiSuggestion({ ...suggestion, serviceRequest }), undefined, serviceRequest);
+  }
+});
 
 test("customer message assistant accepts only fixed purpose, tone, language and service choices", () => {
   const request = parseOwnerCustomerMessageRequest({

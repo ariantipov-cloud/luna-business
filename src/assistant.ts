@@ -482,6 +482,8 @@ export function createBusinessChatAiProviderInput(messageText: unknown): Busines
   return { task: "extract_booking_facts_from_one_new_message", messageText: normalized };
 }
 
+const BUSINESS_CHAT_PHONE_PATTERN = /(?<!\d)(?:\d[\s().-]*){6,14}\d(?!\d)/u;
+
 export function parseBusinessChatAiSuggestion(value: unknown): BusinessChatAiSuggestion | undefined {
   let parsed = value;
   if (typeof value === "string") {
@@ -503,7 +505,7 @@ export function parseBusinessChatAiSuggestion(value: unknown): BusinessChatAiSug
   const agreedPrice = typeof parsed.agreedPrice === "string" ? parsed.agreedPrice.trim() : null;
   if ((serviceRequest !== null && (serviceRequest.length === 0 || serviceRequest.length > 400 ||
        /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(serviceRequest) ||
-       /(?:\+|00)\s*\d{1,3}(?:[\s().-]*\d){7,14}\b/u.test(serviceRequest) ||
+       BUSINESS_CHAT_PHONE_PATTERN.test(serviceRequest) ||
        /\b(?:https?:\/\/|www\.)\S+/iu.test(serviceRequest) ||
        /@[A-Z0-9_]{5,32}\b/iu.test(serviceRequest))) ||
       (agreedPrice !== null && (agreedPrice.length === 0 || agreedPrice.length > 40 ||
