@@ -33,6 +33,9 @@ contains numbers, currency symbols, common contact patterns, or links.
   is enabled and that provider has a configured key. A live request is made
   only after approval of the exact service facts; only the selected provider
   receives it.
+- Provider requests set `store: false` to avoid persisting Responses API state
+  for later retrieval. This is not a provider-wide zero-retention guarantee;
+  see the provider retention limits in [DEVELOPMENT.md](DEVELOPMENT.md).
 - Service records are loaded only from the signed-in owner's workspace. The
   API accepts no workspace selector and returns not found for another
   workspace's service ID.

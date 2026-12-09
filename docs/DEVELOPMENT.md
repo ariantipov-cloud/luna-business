@@ -43,6 +43,26 @@ For an assistant-prepared availability window with provider review and separate 
 For assistant-prepared manual ledger entries and the two-step owner confirmation, see [Mission 022](MISSION-022.md).
 For on-device dictation of assistant questions, availability commands, and ledger commands, see [Mission 023](MISSION-023.md).
 For owner-reviewed general customer-message drafts with manual copy and no send action, see [Mission 024](MISSION-024.md).
+
+### Provider data retention
+
+LUNA's Responses API requests set `store: false`. This prevents the response
+from being persisted as API application state for later retrieval, but it does
+not establish zero retention across all provider processing. OpenAI documents
+that standard abuse-monitoring logs may include prompts and responses and are
+normally retained for up to 30 days; Zero Data Retention and Modified Abuse
+Monitoring require provider approval and account configuration. xAI documents
+30-day storage for Responses by default and describes `store` as the control
+for later retrieval; its Enterprise offering lists Zero Data Retention as a
+separate admin control. Do not describe `store: false` as a provider-wide
+zero-retention guarantee. Do not send client records, chat content, or other
+customer personal data to either provider until the consent design and the
+applicable provider retention settings have been explicitly reviewed.
+
+Sources: [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data),
+[xAI Responses API](https://docs.x.ai/developers/rest-api-reference/inference/responses),
+and [xAI API controls](https://x.ai/api).
+
 The current booking consent notice is `booking-request-v2`. A submitted
 request stores the selected service, preferred date/time and offset, client
 name, one contact method/value, consent version/time, opaque request/workspace
