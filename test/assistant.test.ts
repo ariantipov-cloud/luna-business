@@ -8,6 +8,11 @@ import {
   parseOwnerAvailabilityCommandRequest,
   parseOwnerAvailabilityConfirmation,
   parseOwnerAvailabilityWindowDraft,
+  hashOwnerLedgerEntry,
+  parseMockOwnerLedgerEntry,
+  parseOwnerLedgerEntryCommandRequest,
+  parseOwnerLedgerEntryConfirmation,
+  parseOwnerLedgerEntryDraft,
   parseOwnerAssistantRequest
 } from "../src/assistant.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
@@ -303,6 +308,316 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
     assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
     assert.equal((await repository.listAvailabilityWindows(SYNTHETIC_TENANT_ID)).length, 2,
       "even a second provider proposal does not write before confirmation");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("ledger assistant prepares strict manual entries without guessing or passing client details", () => {
+  assert.deepEqual(parseOwnerLedgerEntryCommandRequest({
+    provider: "mock",
+    command: "income 125.50 USD on 2027-02-18 category:Consultation description:Synthetic service"
+  }), {
+    provider: "mock",
+    command: "income 125.50 USD on 2027-02-18 category:Consultation description:Synthetic service",
+    language: "en"
+  });
+  for (const command of [
+    "income 125.50 USD on 2027-02-18 category:Consultation description:customer Alice paid",
+    "income 125.50 USD on 2027-02-18 category:Consultation alice@example.test",
+    "income 125.50 USD on 2027-02-18 category:Consultation +1 202 555 0123",
+    "income 125.50 USD on 2027-02-18 category:Consultation @alice_owner"
+  ]) assert.equal(parseOwnerLedgerEntryCommandRequest({ provider: "openai", command }), undefined);
+
+  assert.deepEqual(parseMockOwnerLedgerEntry(
+    "income 125.50 USD on 2027-02-18 category:Consultation description:Synthetic service"
+  ), {
+    kind: "income",
+    amountMinor: 12_550,
+    currency: "USD",
+    category: "Consultation",
+    description: "Synthetic service",
+    businessDate: "2027-02-18"
+  });
+  assert.deepEqual(parseMockOwnerLedgerEntry(
+    "расход 125 JPY за 2027-02-18 category:Supplies"
+  ), {
+    kind: "expense",
+    amountMinor: 125,
+    currency: "JPY",
+    category: "Supplies",
+    businessDate: "2027-02-18"
+  });
+  for (const command of [
+    "income 0 USD on 2027-02-18 category:Consultation",
+    "income 125.500 USD on 2027-02-18 category:Consultation",
+    "income 125.50 USD on 2027-02-30 category:Consultation",
+    "income 125.50 USD on 2027-02-18 category:Consultation description:customer Alice"
+  ]) assert.equal(parseMockOwnerLedgerEntry(command), undefined);
+
+  assert.deepEqual(parseOwnerLedgerEntryDraft(JSON.stringify({
+    status: "ready",
+    kind: "expense",
+    amount: "42.75",
+    currency: "usd",
+    category: "Supplies",
+    description: "Synthetic restock",
+    businessDate: "2027-02-20"
+  })), {
+    status: "ready",
+    entry: {
+      kind: "expense",
+      amountMinor: 4_275,
+      currency: "USD",
+      category: "Supplies",
+      description: "Synthetic restock",
+      businessDate: "2027-02-20"
+    }
+  });
+  assert.deepEqual(parseOwnerLedgerEntryDraft('{"status":"needs_details"}'), { status: "needs_details" });
+  for (const output of [
+    "JSON: {\"status\":\"needs_details\"}",
+    JSON.stringify({ status: "ready", kind: "income", amount: "12.00", currency: "USD", category: "Client Alice", businessDate: "2027-02-20" }),
+    JSON.stringify({ status: "ready", kind: "income", amount: "12.00", currency: "USD", category: "Consultation", businessDate: "2027-02-30" }),
+    JSON.stringify({ status: "ready", kind: "income", amount: "12.00", currency: "USD", category: "Consultation", businessDate: "2027-02-20", workspaceId: OTHER_WORKSPACE })
+  ]) assert.equal(parseOwnerLedgerEntryDraft(output), undefined);
+
+  const entry = {
+    kind: "income" as const,
+    amountMinor: 12_550,
+    currency: "USD",
+    category: "Consultation",
+    businessDate: "2027-02-18"
+  };
+  const hash = hashOwnerLedgerEntry(SYNTHETIC_TENANT_ID, entry);
+  assert.notEqual(hash, hashOwnerLedgerEntry(OTHER_WORKSPACE, entry));
+  assert.equal(parseOwnerLedgerEntryConfirmation({ entry, approvedEntryHash: hash })?.approvedEntryHash, hash);
+  assert.equal(parseOwnerLedgerEntryConfirmation({
+    entry,
+    approvedEntryHash: hash,
+    workspaceId: OTHER_WORKSPACE
+  }), undefined);
+});
+
+test("ledger assistant requires exact provider review and separate owner confirmation", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(OTHER_WORKSPACE), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner("700000002", OTHER_WORKSPACE), true);
+  const calls: Array<{ url: string; content: string; store?: boolean; max_output_tokens?: number }> = [];
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async (input, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        input: Array<{ content?: string }>;
+        store?: boolean;
+        max_output_tokens?: number;
+      };
+      calls.push({
+        url: String(input),
+        content: payload.input[1]?.content ?? "",
+        ...(payload.store === undefined ? {} : { store: payload.store }),
+        ...(payload.max_output_tokens === undefined ? {} : { max_output_tokens: payload.max_output_tokens })
+      });
+      return new Response(JSON.stringify({ output_text: JSON.stringify({
+        status: "ready",
+        kind: "expense",
+        amount: "42.75",
+        currency: "USD",
+        category: "Supplies",
+        description: "Synthetic restock",
+        businessDate: "2027-02-20"
+      }) }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const server = createAppServer({
+    webhookSecret: "synthetic-ledger-assistant-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_ledger_assistant_bot",
+    repository,
+    marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const ownerEntries = () => repository.listLedgerEntries(SYNTHETIC_TENANT_ID, { limit: 100, offset: 0 });
+  const otherEntries = () => repository.listLedgerEntries(OTHER_WORKSPACE, { limit: 100, offset: 0 });
+  try {
+    const ownerCookies = new Map<string, string>();
+    for (const ownerId of [700_000_001, 700_000_002]) {
+      const login = await fetch(`${origin}/api/mini-app/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS, ownerId) })
+      });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+      assert.ok(cookie);
+      ownerCookies.set(String(ownerId), cookie);
+    }
+    const ownerCookie = ownerCookies.get("700000001");
+    const otherCookie = ownerCookies.get("700000002");
+    assert.ok(ownerCookie && otherCookie);
+
+    const unauthorized = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: "income 125.50 USD on 2027-02-18 category:Consultation" })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const unsafe = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command: "income 125.50 USD on 2027-02-18 category:Consultation description:client Alice" })
+    });
+    assert.equal(unsafe.status, 400);
+    assert.equal(calls.length, 0);
+
+    const incompleteMock = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: "income 125.50 USD category:Consultation" })
+    });
+    assert.equal(incompleteMock.status, 400, "mock mode requires the exact non-AI command syntax");
+
+    const mockCommand = "income 125.50 USD on 2027-02-18 category:Consultation description:Synthetic service";
+    const mockDraftResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", command: mockCommand })
+    });
+    assert.equal(mockDraftResponse.status, 200);
+    const mockDraft = await mockDraftResponse.json() as {
+      provider: string;
+      entry: { kind: string; amountMinor: number; currency: string; category: string; description?: string; businessDate: string };
+      approvedEntryHash: string;
+    };
+    assert.equal(mockDraft.provider, "mock");
+    assert.deepEqual(mockDraft.entry, {
+      kind: "income",
+      amountMinor: 12_550,
+      currency: "USD",
+      category: "Consultation",
+      description: "Synthetic service",
+      businessDate: "2027-02-18"
+    });
+    assert.equal((await ownerEntries()).length, 0);
+    assert.equal(calls.length, 0, "mock mode must not call a provider");
+
+    const wrongTenantConfirm = await fetch(`${origin}/api/owner/assistant/ledger-entry/confirm`, {
+      method: "POST",
+      headers: { cookie: otherCookie, "content-type": "application/json" },
+      body: JSON.stringify({ entry: mockDraft.entry, approvedEntryHash: mockDraft.approvedEntryHash })
+    });
+    assert.equal(wrongTenantConfirm.status, 409);
+    assert.equal((await otherEntries()).length, 0);
+
+    const tamperedConfirm = await fetch(`${origin}/api/owner/assistant/ledger-entry/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        entry: { ...mockDraft.entry, amountMinor: 1 },
+        approvedEntryHash: mockDraft.approvedEntryHash
+      })
+    });
+    assert.equal(tamperedConfirm.status, 409);
+    assert.equal((await ownerEntries()).length, 0);
+
+    const savedMock = await fetch(`${origin}/api/owner/assistant/ledger-entry/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ entry: mockDraft.entry, approvedEntryHash: mockDraft.approvedEntryHash })
+    });
+    assert.equal(savedMock.status, 201);
+    assert.equal((await ownerEntries()).length, 1);
+    assert.equal((await otherEntries()).length, 0);
+
+    const command = "expense 42.75 USD on 2027-02-20 category:Supplies description:Synthetic restock";
+    const previewResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command })
+    });
+    assert.equal(previewResponse.status, 200);
+    const preview = await previewResponse.json() as {
+      previewOnly: boolean;
+      providerInput: { command: string };
+      commandHash: string;
+    };
+    assert.equal(preview.previewOnly, true);
+    assert.equal(preview.providerInput.command, command);
+    assert.doesNotMatch(JSON.stringify(preview), /workspaceId|client|appointment|booking/i);
+    assert.equal(calls.length, 0, "the provider must not receive the command before owner review");
+
+    const wrongProvider = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: preview.commandHash })
+    });
+    assert.equal(wrongProvider.status, 409);
+    assert.equal(calls.length, 0);
+
+    const preparedResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", command, approvedCommandHash: preview.commandHash })
+    });
+    assert.equal(preparedResponse.status, 200);
+    const prepared = await preparedResponse.json() as {
+      provider: string;
+      entry: { kind: string; amountMinor: number; currency: string; category: string; description?: string; businessDate: string };
+      approvedEntryHash: string;
+    };
+    assert.equal(prepared.provider, "openai");
+    assert.deepEqual(prepared.entry, {
+      kind: "expense",
+      amountMinor: 4_275,
+      currency: "USD",
+      category: "Supplies",
+      description: "Synthetic restock",
+      businessDate: "2027-02-20"
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.url, "https://api.openai.com/v1/responses");
+    assert.equal(calls[0]?.store, false);
+    assert.equal(calls[0]?.max_output_tokens, 400);
+    assert.match(calls[0]?.content ?? "", /expense 42\.75 USD on 2027-02-20/);
+    assert.doesNotMatch(calls[0]?.content ?? "", /workspaceId|client|appointment|booking/i);
+    assert.equal((await ownerEntries()).length, 1, "preparing an entry must not write the ledger");
+
+    const savedLive = await fetch(`${origin}/api/owner/assistant/ledger-entry/confirm`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ entry: prepared.entry, approvedEntryHash: prepared.approvedEntryHash })
+    });
+    assert.equal(savedLive.status, 201);
+    assert.equal((await ownerEntries()).length, 2);
+    assert.equal((await otherEntries()).length, 0);
+
+    const xaiPreviewResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command })
+    });
+    const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
+    const xaiPrepared = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
+    });
+    assert.equal(xaiPrepared.status, 200);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
+    assert.equal((await ownerEntries()).length, 2, "a Grok suggestion is not saved without final confirmation");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

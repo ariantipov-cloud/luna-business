@@ -1,3 +1,5 @@
+import { minorUnitsToDecimalText } from "./ledger-dashboard.js";
+
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
 
 function localIsoDate(date) {
@@ -60,7 +62,12 @@ function renderFacts(target, facts) {
   }
 }
 
-export function createAssistantDashboard({ requestJson, requireActiveSession, onAvailabilityCreated = async () => {} }) {
+export function createAssistantDashboard({
+  requestJson,
+  requireActiveSession,
+  onAvailabilityCreated = async () => {},
+  onLedgerEntryCreated = async () => {}
+}) {
   const form = document.getElementById("assistant-form");
   if (!(form instanceof HTMLFormElement)) return { initialize() {}, loadStatus: async () => {}, reset() {} };
 
@@ -92,6 +99,26 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
   const availabilitySaveConfirm = document.getElementById("assistant-action-save-confirm");
   const availabilitySaveButton = document.getElementById("assistant-action-save");
   const availabilityCancelButton = document.getElementById("assistant-action-cancel");
+  const ledgerEntryForm = document.getElementById("assistant-ledger-entry-form");
+  const ledgerEntryFormStatus = document.getElementById("assistant-ledger-entry-form-status");
+  const ledgerEntryCommandInput = ledgerEntryForm.elements.namedItem("command");
+  const ledgerEntryProviderInput = ledgerEntryForm.elements.namedItem("provider");
+  const ledgerEntryProviderReview = document.getElementById("assistant-ledger-entry-provider-review");
+  const ledgerEntryProviderSummary = document.getElementById("assistant-ledger-entry-provider-summary");
+  const ledgerEntryProviderCommand = document.getElementById("assistant-ledger-entry-provider-command");
+  const ledgerEntryProviderConfirm = document.getElementById("assistant-ledger-entry-provider-confirm");
+  const ledgerEntryProviderSend = document.getElementById("assistant-ledger-entry-provider-send");
+  const ledgerEntryProviderCancel = document.getElementById("assistant-ledger-entry-provider-cancel");
+  const ledgerEntryResult = document.getElementById("assistant-ledger-entry-result");
+  const ledgerEntryStatus = document.getElementById("assistant-ledger-entry-status");
+  const ledgerEntryKind = document.getElementById("assistant-ledger-entry-kind");
+  const ledgerEntryAmount = document.getElementById("assistant-ledger-entry-amount");
+  const ledgerEntryCategory = document.getElementById("assistant-ledger-entry-category");
+  const ledgerEntryDate = document.getElementById("assistant-ledger-entry-date");
+  const ledgerEntryDescription = document.getElementById("assistant-ledger-entry-description");
+  const ledgerEntrySaveConfirm = document.getElementById("assistant-ledger-entry-save-confirm");
+  const ledgerEntrySave = document.getElementById("assistant-ledger-entry-save");
+  const ledgerEntryCancel = document.getElementById("assistant-ledger-entry-cancel");
   const questionInput = form.elements.namedItem("question");
   const fromInput = form.elements.namedItem("fromDate");
   const toInput = form.elements.namedItem("toDate");
@@ -102,6 +129,9 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
   let pendingAvailabilityProviderReview = null;
   let pendingAvailabilityWindow = null;
   let availabilityBusy = false;
+  let pendingLedgerProviderReview = null;
+  let pendingLedgerEntry = null;
+  let ledgerEntryBusy = false;
   let activeRecognition = null;
   let voiceStarting = false;
   let voiceError = false;
@@ -430,6 +460,166 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
     }
   }
 
+  function updateLedgerEntryButtons() {
+    ledgerEntryProviderSend.disabled = ledgerEntryBusy || pendingLedgerProviderReview === null ||
+      !ledgerEntryProviderConfirm.checked;
+    ledgerEntrySave.disabled = ledgerEntryBusy || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked;
+    ledgerEntryProviderCancel.disabled = ledgerEntryBusy;
+    ledgerEntryCancel.disabled = ledgerEntryBusy;
+  }
+
+  function setLedgerEntryBusy(busy) {
+    ledgerEntryBusy = busy;
+    for (const button of ledgerEntryForm.querySelectorAll("button")) button.disabled = busy;
+    ledgerEntryCommandInput.disabled = busy;
+    ledgerEntryProviderInput.disabled = busy;
+    updateLedgerEntryButtons();
+  }
+
+  function clearLedgerEntryDrafts() {
+    pendingLedgerProviderReview = null;
+    ledgerEntryProviderReview.hidden = true;
+    ledgerEntryProviderSummary.textContent = "";
+    ledgerEntryProviderCommand.textContent = "";
+    ledgerEntryProviderConfirm.checked = false;
+    pendingLedgerEntry = null;
+    ledgerEntryResult.hidden = true;
+    ledgerEntryStatus.textContent = "";
+    ledgerEntryKind.textContent = "";
+    ledgerEntryAmount.textContent = "";
+    ledgerEntryCategory.textContent = "";
+    ledgerEntryDate.textContent = "";
+    ledgerEntryDescription.textContent = "";
+    ledgerEntrySaveConfirm.checked = false;
+    updateLedgerEntryButtons();
+  }
+
+  function showLedgerEntryFailure(error) {
+    if (error?.status === 400) {
+      ledgerEntryFormStatus.textContent = "Check that the command has an exact amount, currency, kind, category, and calendar date. Customer details are not accepted.";
+    } else if (error?.status === 409) {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "The reviewed command or entry changed, or live AI is disabled. Review again; no ledger entry was saved.";
+    } else if (error?.status === 503) {
+      ledgerEntryFormStatus.textContent = "The ledger service or selected provider is unavailable. No entry was saved.";
+    } else if (error?.status === 502) {
+      ledgerEntryFormStatus.textContent = "The selected AI provider could not prepare a valid entry. No ledger entry was saved.";
+    } else {
+      ledgerEntryFormStatus.textContent = "The ledger request failed. Check the command and try again; no entry was saved.";
+    }
+  }
+
+  function displayLedgerEntryDraft(data) {
+    if (data?.needsDetails === true) {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "The command is missing a clear amount, currency, kind, category, or exact date. Add those details and review again.";
+      return;
+    }
+    const entry = data?.entry;
+    if (!entry || !Number.isSafeInteger(entry.amountMinor) || entry.amountMinor <= 0 ||
+        !/^[A-Z]{3}$/.test(entry.currency) || (entry.kind !== "income" && entry.kind !== "expense") ||
+        typeof entry.category !== "string" || typeof entry.businessDate !== "string" ||
+        typeof data.approvedEntryHash !== "string" || !/^[a-f0-9]{64}$/.test(data.approvedEntryHash)) {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "The proposed ledger entry could not be verified. No entry was saved.";
+      return;
+    }
+    pendingLedgerEntry = { entry, approvedEntryHash: data.approvedEntryHash };
+    ledgerEntryKind.textContent = entry.kind === "income" ? "Manual income" : "Manual expense";
+    try {
+      ledgerEntryAmount.textContent = `${minorUnitsToDecimalText(entry.amountMinor, entry.currency)} ${entry.currency}`;
+    } catch {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "The proposed currency or amount could not be verified. No entry was saved.";
+      return;
+    }
+    ledgerEntryCategory.textContent = `Category: ${entry.category}`;
+    ledgerEntryDate.textContent = `Business date: ${entry.businessDate}`;
+    ledgerEntryDescription.textContent = entry.description ? `Description: ${entry.description}` : "No description";
+    ledgerEntrySaveConfirm.checked = false;
+    ledgerEntryResult.hidden = false;
+    ledgerEntryStatus.textContent = data.provider === "mock"
+      ? "Prepared locally. No AI provider was called; nothing has been saved."
+      : `Prepared by ${PROVIDER_NAMES[data.provider]}; nothing has been saved yet.`;
+    updateLedgerEntryButtons();
+  }
+
+  async function previewLedgerEntry(event) {
+    event.preventDefault();
+    if (!requireActiveSession()) return;
+    clearLedgerEntryDrafts();
+    const body = { command: ledgerEntryCommandInput.value.trim(), provider: ledgerEntryProviderInput.value };
+    ledgerEntryFormStatus.textContent = "";
+    setLedgerEntryBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/ledger-entry", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+      if (data.previewOnly === true && data.providerInput?.command === body.command &&
+          typeof data.commandHash === "string" && /^[a-f0-9]{64}$/.test(data.commandHash)) {
+        pendingLedgerProviderReview = { ...body, commandHash: data.commandHash };
+        ledgerEntryProviderSummary.textContent = `The exact command below will be sent to ${PROVIDER_NAMES[data.provider]}. No client, chat, booking, or appointment records are included. Nothing has been sent yet.`;
+        ledgerEntryProviderCommand.textContent = data.providerInput.command;
+        ledgerEntryProviderReview.hidden = false;
+        ledgerEntryFormStatus.textContent = "Review the exact command. The provider is not called until you approve it.";
+      } else {
+        displayLedgerEntryDraft(data);
+      }
+    } catch (error) {
+      showLedgerEntryFailure(error);
+    } finally {
+      setLedgerEntryBusy(false);
+    }
+  }
+
+  async function prepareReviewedLedgerEntry() {
+    if (!requireActiveSession() || pendingLedgerProviderReview === null || !ledgerEntryProviderConfirm.checked) return;
+    if (ledgerEntryCommandInput.value.trim() !== pendingLedgerProviderReview.command ||
+        ledgerEntryProviderInput.value !== pendingLedgerProviderReview.provider) {
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "The command or provider changed. Review it again before sending.";
+      return;
+    }
+    setLedgerEntryBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/ledger-entry", {
+        method: "POST",
+        body: JSON.stringify({
+          command: pendingLedgerProviderReview.command,
+          provider: pendingLedgerProviderReview.provider,
+          approvedCommandHash: pendingLedgerProviderReview.commandHash
+        })
+      });
+      pendingLedgerProviderReview = null;
+      ledgerEntryProviderReview.hidden = true;
+      displayLedgerEntryDraft(data);
+    } catch (error) {
+      showLedgerEntryFailure(error);
+    } finally {
+      setLedgerEntryBusy(false);
+    }
+  }
+
+  async function saveLedgerEntryDraft() {
+    if (!requireActiveSession() || pendingLedgerEntry === null || !ledgerEntrySaveConfirm.checked) return;
+    setLedgerEntryBusy(true);
+    try {
+      await requestJson("/api/owner/assistant/ledger-entry/confirm", {
+        method: "POST",
+        body: JSON.stringify(pendingLedgerEntry)
+      });
+      clearLedgerEntryDrafts();
+      ledgerEntryForm.reset();
+      ledgerEntryFormStatus.textContent = "Manual ledger entry saved.";
+      await onLedgerEntryCreated();
+    } catch (error) {
+      showLedgerEntryFailure(error);
+    } finally {
+      setLedgerEntryBusy(false);
+    }
+  }
+
   function displayAnswer(data) {
     clearReview();
     answer.textContent = data.answer;
@@ -567,6 +757,31 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
         clearAvailabilityDrafts();
         availabilityFormStatus.textContent = "Calendar change cancelled. Nothing was saved.";
       });
+      ledgerEntryForm.addEventListener("submit", (event) => { void previewLedgerEntry(event); });
+      for (const field of [ledgerEntryCommandInput, ledgerEntryProviderInput]) {
+        field.addEventListener("input", () => {
+          const hadDraft = pendingLedgerProviderReview !== null || pendingLedgerEntry !== null;
+          clearLedgerEntryDrafts();
+          if (hadDraft) ledgerEntryFormStatus.textContent = "The command or provider changed. Review again; nothing was sent or saved.";
+        });
+        field.addEventListener("change", () => {
+          const hadDraft = pendingLedgerProviderReview !== null || pendingLedgerEntry !== null;
+          clearLedgerEntryDrafts();
+          if (hadDraft) ledgerEntryFormStatus.textContent = "The command or provider changed. Review again; nothing was sent or saved.";
+        });
+      }
+      ledgerEntryProviderConfirm.addEventListener("change", updateLedgerEntryButtons);
+      ledgerEntrySaveConfirm.addEventListener("change", updateLedgerEntryButtons);
+      ledgerEntryProviderSend.addEventListener("click", () => { void prepareReviewedLedgerEntry(); });
+      ledgerEntryProviderCancel.addEventListener("click", () => {
+        clearLedgerEntryDrafts();
+        ledgerEntryFormStatus.textContent = "Provider review cancelled. Nothing was sent.";
+      });
+      ledgerEntrySave.addEventListener("click", () => { void saveLedgerEntryDraft(); });
+      ledgerEntryCancel.addEventListener("click", () => {
+        clearLedgerEntryDrafts();
+        ledgerEntryFormStatus.textContent = "Ledger change cancelled. Nothing was saved.";
+      });
     },
     async loadStatus() {
       try {
@@ -579,6 +794,9 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
           const availabilityOption = availabilityProviderInput.querySelector(`option[value="${provider}"]`);
           availabilityOption.disabled = !ready;
           if (!ready && availabilityProviderInput.value === provider) availabilityProviderInput.value = "mock";
+          const ledgerEntryOption = ledgerEntryProviderInput.querySelector(`option[value="${provider}"]`);
+          ledgerEntryOption.disabled = !ready;
+          if (!ready && ledgerEntryProviderInput.value === provider) ledgerEntryProviderInput.value = "mock";
         }
         if (!data.liveRequestsEnabled) {
           status.textContent = "Live AI requests are disabled. You can use the local preview without spending provider credits.";
@@ -600,6 +818,9 @@ export function createAssistantDashboard({ requestJson, requireActiveSession, on
       availabilityForm.reset();
       clearAvailabilityDrafts();
       availabilityFormStatus.textContent = "";
+      ledgerEntryForm.reset();
+      clearLedgerEntryDrafts();
+      ledgerEntryFormStatus.textContent = "";
       status.textContent = "Checking AI setup…";
     }
   };

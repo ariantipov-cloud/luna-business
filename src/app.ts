@@ -22,13 +22,20 @@ import {
   createMockOwnerAssistantAnswer,
   createOwnerAssistantFacts,
   createOwnerAssistantProviderInput,
+  createOwnerLedgerEntryProviderInput,
   hashOwnerAvailabilityProviderInput,
   hashOwnerAvailabilityWindow,
   hashOwnerAssistantProviderInput,
+  hashOwnerLedgerEntry,
+  hashOwnerLedgerEntryProviderInput,
   parseMockOwnerAvailabilityWindow,
+  parseMockOwnerLedgerEntry,
   parseOwnerAvailabilityCommandRequest,
   parseOwnerAvailabilityConfirmation,
   parseOwnerAvailabilityWindowDraft,
+  parseOwnerLedgerEntryCommandRequest,
+  parseOwnerLedgerEntryConfirmation,
+  parseOwnerLedgerEntryDraft,
   parseOwnerAssistantRequest
 } from "./assistant.ts";
 import {
@@ -476,6 +483,120 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, statusCode, {
           error: statusCode === 413 ? "payload_too_large"
             : statusCode === 503 ? "availability_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/ledger-entry") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerLedgerEntryCommandRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_owner_ledger_entry_command" });
+          return;
+        }
+        if (input.provider === "mock") {
+          const entry = parseMockOwnerLedgerEntry(input.command);
+          if (entry === undefined) {
+            sendJson(response, 400, { error: "mock_requires_explicit_ledger_entry" });
+            return;
+          }
+          sendJson(response, 200, {
+            provider: "mock",
+            entry,
+            approvedEntryHash: hashOwnerLedgerEntry(access.session.workspaceId, entry)
+          });
+          return;
+        }
+
+        const providerInput = createOwnerLedgerEntryProviderInput(input.language, input.command);
+        const commandHash = hashOwnerLedgerEntryProviderInput(input.provider, providerInput);
+        if (input.approvedCommandHash === undefined) {
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, commandHash });
+          return;
+        }
+        if (input.approvedCommandHash !== commandHash) {
+          sendJson(response, 409, { error: "owner_ledger_entry_command_changed" });
+          return;
+        }
+        const result = parseOwnerLedgerEntryDraft(
+          await marketingGenerator.proposeOwnerLedgerEntry(input.provider, providerInput)
+        );
+        if (result === undefined) throw new MarketingProviderError("provider_failed");
+        if (result.status === "needs_details") {
+          sendJson(response, 200, { provider: input.provider, needsDetails: true });
+          return;
+        }
+        sendJson(response, 200, {
+          provider: input.provider,
+          entry: result.entry,
+          approvedEntryHash: hashOwnerLedgerEntry(access.session.workspaceId, result.entry)
+        });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "owner_ledger_entry_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/ledger-entry/confirm") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerLedgerEntryConfirmation(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_ledger_entry_confirmation" });
+          return;
+        }
+        if (input.approvedEntryHash !== hashOwnerLedgerEntry(access.session.workspaceId, input.entry)) {
+          sendJson(response, 409, { error: "owner_ledger_entry_changed" });
+          return;
+        }
+        const entry = await repository.transaction((transaction) =>
+          transaction.createLedgerEntry(access.session.workspaceId, input.entry));
+        if (entry === undefined) {
+          sendJson(response, 503, { error: "ledger_entry_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { entry });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "ledger_entry_unavailable" : "invalid_request"
         });
       }
       return;

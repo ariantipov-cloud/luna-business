@@ -20,6 +20,7 @@ const appointmentList = document.getElementById("appointment-list");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
 const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
+const assistantLedgerEntryForm = document.getElementById("assistant-ledger-entry-form");
 const ledgerPeriodForm = document.getElementById("ledger-period-form");
 const ledgerEntryForm = document.getElementById("ledger-entry-form");
 const ledgerSummaryList = document.getElementById("ledger-summary-list");
@@ -72,6 +73,10 @@ const ownerAssistant = createAssistantDashboard({
   onAvailabilityCreated: async () => {
     clearDirty(assistantAvailabilityForm);
     await loadAvailability();
+  },
+  onLedgerEntryCreated: async () => {
+    clearDirty(assistantLedgerEntryForm);
+    await loadLedger();
   }
 });
 
@@ -1484,6 +1489,7 @@ async function logout() {
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
     clearDirty(assistantAvailabilityForm);
+    clearDirty(assistantLedgerEntryForm);
     clearDirty(ledgerEntryForm);
     clearDirty(marketingProfileForm);
     clearDirty(marketingForm);
@@ -1524,6 +1530,7 @@ async function initialize() {
   watchForm(serviceCreateForm);
   watchForm(availabilityForm);
   watchForm(assistantAvailabilityForm);
+  watchForm(assistantLedgerEntryForm);
   watchForm(ledgerEntryForm);
   watchForm(marketingForm);
   watchForm(marketingProfileForm);

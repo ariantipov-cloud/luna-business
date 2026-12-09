@@ -152,12 +152,12 @@
           <section class="panel assistant-panel" aria-labelledby="assistant-title">
             <div class="section-heading">
               <div>
-                <p class="eyebrow">READ-ONLY BUSINESS HELP</p>
+                <p class="eyebrow">BUSINESS ASSISTANT</p>
                 <h2 id="assistant-title">Business assistant</h2>
               </div>
               <span class="section-icon" aria-hidden="true">✦</span>
             </div>
-            <p class="field-hint">Ask about your active services or manual ledger totals. LUNA reads your question only to choose a supported workspace tool; the question itself is never sent to an AI provider. Customer, booking, appointment, and chat records are not loaded. Voice dictation is available only through on-device speech recognition in supported browsers.</p>
+            <p class="field-hint">Ask about your active services or manual ledger totals. The question is used only to choose a supported read-only tool and is never sent to an AI provider. You can also prepare a calendar window or manual ledger entry below; each change needs its own confirmation. Customer, booking, appointment, and chat records are not loaded. Voice dictation is available only through on-device speech recognition in supported browsers.</p>
             <p id="assistant-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
             <div class="field-row assistant-voice-controls">
               <label>Dictation language
@@ -242,6 +242,50 @@
                   <button id="assistant-action-cancel" class="button button-quiet" type="button">Cancel</button>
                 </div>
               </section>
+            </section>
+            <section class="assistant-action" aria-labelledby="assistant-ledger-entry-title">
+              <h3 id="assistant-ledger-entry-title" class="subsection-title">Prepare an income or expense entry</h3>
+              <p class="field-hint">Give one owner command with the amount, currency, kind, category, and exact date. Do not include customer names or contact details. Review the exact command before any live AI request; LUNA saves the entry only after a separate confirmation.</p>
+              <form id="assistant-ledger-entry-form" class="form-stack">
+                <label>Ledger command<textarea name="command" rows="2" maxlength="500" required placeholder="income 125.50 USD on 2026-12-09 category:consultation"></textarea></label>
+                <p class="field-hint">Mock mode accepts this explicit format: <code>income|expense amount CURRENCY on YYYY-MM-DD category:name</code>. Add <code>description:text</code> only when needed. Mock mode makes no provider request.</p>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Preview — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review ledger command</button>
+              </form>
+              <p id="assistant-ledger-entry-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-ledger-entry-provider-review" class="assistant-review" aria-labelledby="assistant-ledger-entry-provider-review-title" hidden>
+                <h4 id="assistant-ledger-entry-provider-review-title" class="subsection-title">Review before sending</h4>
+                <p id="assistant-ledger-entry-provider-summary" class="field-hint"></p>
+                <pre id="assistant-ledger-entry-provider-command" class="assistant-action-command"></pre>
+                <label class="checkbox-label"><input id="assistant-ledger-entry-provider-confirm" type="checkbox"><span>I reviewed this exact command, removed customer details, and approve sending it to the selected AI provider.</span></label>
+                <div class="button-row">
+                  <button id="assistant-ledger-entry-provider-send" class="button button-primary" type="button" disabled>Prepare entry</button>
+                  <button id="assistant-ledger-entry-provider-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-ledger-entry-result" class="assistant-result" aria-labelledby="assistant-ledger-entry-result-title" hidden>
+                <h4 id="assistant-ledger-entry-result-title" class="subsection-title">Confirm ledger entry</h4>
+                <p id="assistant-ledger-entry-status" class="field-hint" role="status" aria-live="polite"></p>
+                <div class="assistant-fact">
+                  <h4 id="assistant-ledger-entry-kind"></h4>
+                  <p id="assistant-ledger-entry-amount"></p>
+                  <p id="assistant-ledger-entry-category"></p>
+                  <p id="assistant-ledger-entry-date"></p>
+                  <p id="assistant-ledger-entry-description"></p>
+                </div>
+                <label class="checkbox-label"><input id="assistant-ledger-entry-save-confirm" type="checkbox"><span>I checked these exact values and approve adding this manual entry to my ledger.</span></label>
+                <div class="button-row">
+                  <button id="assistant-ledger-entry-save" class="button button-primary" type="button" disabled>Add ledger entry</button>
+                  <button id="assistant-ledger-entry-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+            </section>
           </section>
 
           <section class="panel requests-panel" aria-labelledby="requests-title">

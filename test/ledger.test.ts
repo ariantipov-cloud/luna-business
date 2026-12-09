@@ -4,6 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { createAppServer } from "../src/app.ts";
 import { createPostgresTenantRepository } from "../src/database.ts";
 import {
+  parseLedgerDecimalAmount,
   parseLedgerEntryInput,
   parseLedgerEntryListQuery,
   parseLedgerEntryPatch,
@@ -37,6 +38,14 @@ const validEntry = {
 } as const;
 
 test("ledger input and query parsers reject malformed values and enforce limits", () => {
+  assert.equal(parseLedgerDecimalAmount("125.50", "USD"), 12_550);
+  assert.equal(parseLedgerDecimalAmount("125", "JPY"), 125);
+  assert.equal(parseLedgerDecimalAmount("1.234", "KWD"), 1_234);
+  for (const [amount, currency] of [
+    ["0", "USD"], ["-1.00", "USD"], ["1,000.00", "USD"], ["1.234", "USD"],
+    ["21474836.48", "USD"], ["1.0", "JPY"], ["1.00", "ZZZ"]
+  ]) assert.equal(parseLedgerDecimalAmount(amount, currency), undefined);
+
   assert.deepEqual(parseLedgerEntryInput({ ...validEntry, currency: "usd", category: " Consultation " }), {
     ...validEntry,
     currency: "USD",

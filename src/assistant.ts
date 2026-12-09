@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { parseAvailabilityWindowInput, type AvailabilityWindowInput } from "./appointments.ts";
 import type { ServiceRecord } from "./catalog.ts";
-import { isIsoBusinessDate, type LedgerPeriod, type LedgerSummaryRecord } from "./ledger.ts";
+import {
+  isIsoBusinessDate,
+  parseLedgerDecimalAmount,
+  parseLedgerEntryInput,
+  type LedgerEntryInput,
+  type LedgerPeriod,
+  type LedgerSummaryRecord
+} from "./ledger.ts";
 import type { MarketingProvider } from "./marketing.ts";
 
 export type OwnerAssistantIntent = "services" | "ledger_summary";
@@ -51,6 +58,9 @@ const MAX_SERVICE_DESCRIPTION_LENGTH = 300;
 const OWNER_AVAILABILITY_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
 const OWNER_AVAILABILITY_CONFIRM_FIELDS = new Set(["window", "approvedWindowHash"]);
 const MAX_OWNER_AVAILABILITY_COMMAND_LENGTH = 500;
+const OWNER_LEDGER_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
+const OWNER_LEDGER_CONFIRM_FIELDS = new Set(["entry", "approvedEntryHash"]);
+const MAX_OWNER_LEDGER_COMMAND_LENGTH = 500;
 
 export interface OwnerAvailabilityCommandRequest {
   provider: MarketingProvider;
@@ -73,6 +83,24 @@ export interface OwnerAvailabilityWindowDraft {
 export interface OwnerAvailabilityConfirmationRequest {
   window: AvailabilityWindowInput;
   approvedWindowHash: string;
+}
+
+export interface OwnerLedgerEntryCommandRequest {
+  provider: MarketingProvider;
+  command: string;
+  language: OwnerAssistantLanguage;
+  approvedCommandHash?: string;
+}
+
+export interface OwnerLedgerEntryProviderInput {
+  task: "prepare_manual_ledger_entry";
+  language: OwnerAssistantLanguage;
+  command: string;
+}
+
+export interface OwnerLedgerEntryConfirmationRequest {
+  entry: LedgerEntryInput;
+  approvedEntryHash: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -208,6 +236,115 @@ function containsClientOrContactData(command: string): boolean {
     /\b\d{10,15}\b/u.test(command) ||
     /@[A-Z0-9_]{5,32}\b/iu.test(command) ||
     /\b(?:client|customer|patient|клиент(?:а|у|ом|е|ов)?|заказчик(?:а|у)?|пациент(?:а|у)?)\b/iu.test(command);
+}
+
+export function parseOwnerLedgerEntryCommandRequest(value: unknown): OwnerLedgerEntryCommandRequest | undefined {
+  if (!isRecord(value) || !hasOnlyFields(value, OWNER_LEDGER_COMMAND_FIELDS) ||
+      (value.provider !== "mock" && value.provider !== "openai" && value.provider !== "xai") ||
+      typeof value.command !== "string") return undefined;
+  const command = value.command.trim();
+  if (command.length === 0 || command.length > MAX_OWNER_LEDGER_COMMAND_LENGTH ||
+      containsClientOrContactData(command)) return undefined;
+  if (value.provider === "mock") {
+    if (value.approvedCommandHash !== undefined) return undefined;
+  } else if (value.approvedCommandHash !== undefined &&
+      (typeof value.approvedCommandHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedCommandHash))) {
+    return undefined;
+  }
+  return {
+    provider: value.provider,
+    command,
+    language: /[\u0400-\u04FF]/u.test(command) ? "ru" : "en",
+    ...(typeof value.approvedCommandHash === "string" ? { approvedCommandHash: value.approvedCommandHash } : {})
+  };
+}
+
+export function createOwnerLedgerEntryProviderInput(
+  language: OwnerAssistantLanguage,
+  command: string
+): OwnerLedgerEntryProviderInput {
+  return { task: "prepare_manual_ledger_entry", language, command };
+}
+
+export function hashOwnerLedgerEntryProviderInput(
+  provider: Exclude<MarketingProvider, "mock">,
+  input: OwnerLedgerEntryProviderInput
+): string {
+  return createHash("sha256").update(JSON.stringify({ provider, input })).digest("hex");
+}
+
+export function parseMockOwnerLedgerEntry(command: string): LedgerEntryInput | undefined {
+  const match = /^\s*(income|expense|доход|расход)\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Z]{3})\s+(?:on|за)\s+(\d{4}-\d{2}-\d{2})\s+category:([^\r\n;]{1,80}?)(?:\s+description:([\s\S]{1,500}))?\s*$/iu.exec(command);
+  if (match === null) return undefined;
+  const kind = match[1]?.toLowerCase();
+  const amountText = match[2];
+  const currency = match[3];
+  const businessDate = match[4];
+  const category = match[5]?.trim();
+  const description = match[6]?.trim();
+  if ((kind !== "income" && kind !== "expense" && kind !== "доход" && kind !== "расход") ||
+      amountText === undefined || currency === undefined || businessDate === undefined ||
+      category === undefined || containsClientOrContactData(`${category} ${description ?? ""}`)) return undefined;
+  const normalizedKind = kind === "income" || kind === "доход" ? "income" : "expense";
+  const amountMinor = parseLedgerDecimalAmount(amountText, currency);
+  if (amountMinor === undefined) return undefined;
+  return parseLedgerEntryInput({
+    amountMinor,
+    currency,
+    kind: normalizedKind,
+    category,
+    ...(description ? { description } : {}),
+    businessDate
+  });
+}
+
+export function parseOwnerLedgerEntryDraft(value: unknown):
+  { status: "ready"; entry: LedgerEntryInput } | { status: "needs_details" } | undefined {
+  if (typeof value !== "string" || value.length > 1_200) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || typeof parsed.status !== "string") return undefined;
+  if (parsed.status === "needs_details") {
+    return hasOnlyFields(parsed, new Set(["status"])) ? { status: "needs_details" } : undefined;
+  }
+  const fields = new Set(["status", "kind", "amount", "currency", "category", "description", "businessDate"]);
+  if (parsed.status !== "ready" || !hasOnlyFields(parsed, fields) ||
+      typeof parsed.amount !== "string" || typeof parsed.currency !== "string" ||
+      typeof parsed.category !== "string" || typeof parsed.businessDate !== "string" ||
+      (parsed.description !== undefined && typeof parsed.description !== "string")) return undefined;
+  const amountMinor = parseLedgerDecimalAmount(parsed.amount, parsed.currency);
+  if (amountMinor === undefined || containsClientOrContactData(`${parsed.category} ${String(parsed.description ?? "")}`)) {
+    return undefined;
+  }
+  const entry = parseLedgerEntryInput({
+    amountMinor,
+    currency: parsed.currency,
+    kind: parsed.kind,
+    category: parsed.category,
+    ...(typeof parsed.description === "string" ? { description: parsed.description } : {}),
+    businessDate: parsed.businessDate
+  });
+  return entry === undefined ? undefined : { status: "ready", entry };
+}
+
+export function parseOwnerLedgerEntryConfirmation(value: unknown): OwnerLedgerEntryConfirmationRequest | undefined {
+  if (!isRecord(value) || !hasOnlyFields(value, OWNER_LEDGER_CONFIRM_FIELDS) ||
+      typeof value.approvedEntryHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedEntryHash)) return undefined;
+  const entry = parseLedgerEntryInput(value.entry);
+  if (entry === undefined || containsClientOrContactData(`${entry.category} ${entry.description ?? ""}`)) return undefined;
+  return { entry, approvedEntryHash: value.approvedEntryHash };
+}
+
+export function hashOwnerLedgerEntry(workspaceId: string, entry: LedgerEntryInput): string {
+  return createHash("sha256").update(JSON.stringify({
+    task: "create_manual_ledger_entry",
+    workspaceId,
+    entry
+  })).digest("hex");
 }
 
 export function parseOwnerAvailabilityCommandRequest(value: unknown): OwnerAvailabilityCommandRequest | undefined {

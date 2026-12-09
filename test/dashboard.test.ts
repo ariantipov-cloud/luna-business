@@ -68,8 +68,11 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="assistant-availability-form"/);
     assert.match(htmlText, /id="assistant-action-provider-review"/);
     assert.match(htmlText, /id="assistant-action-save-confirm"/);
+    assert.match(htmlText, /id="assistant-ledger-entry-form"/);
+    assert.match(htmlText, /id="assistant-ledger-entry-provider-review"/);
+    assert.match(htmlText, /id="assistant-ledger-entry-save-confirm"/);
     assert.match(htmlText, /on-device speech recognition/);
-    assert.match(htmlText, /question itself is never sent to an AI provider/);
+    assert.match(htmlText, /question is used only to choose a supported read-only tool and is never sent to an AI provider/);
     assert.match(htmlText, /Only drafts marked Useful can be selected/);
     assert.match(htmlText, /the first 3,000 characters of each selected draft are sent/);
     assert.match(htmlText, /History and feedback stay in this workspace/);
@@ -114,6 +117,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /Dictation added to the question/);
     assert.match(assistantScriptText, /approvedCommandHash/);
     assert.match(assistantScriptText, /availability\/confirm/);
+    assert.match(assistantScriptText, /ledger-entry\/confirm/);
+    assert.match(assistantScriptText, /approvedEntryHash/);
+    assert.match(assistantScriptText, /ledgerEntryAmount\.textContent/);
     assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
     assert.doesNotMatch(assistantScriptText, /webkitSpeechRecognition/);
 

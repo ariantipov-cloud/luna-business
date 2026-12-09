@@ -13,8 +13,8 @@ not payment processing. The repository does not store business message text,
 send messages, or connect to Telegram during tests. Live AI requests are off by
 default and require an explicit runtime flag, a configured provider key, and an
 owner review of the exact data for each request. The owner assistant can also
-prepare a one-time availability window; adding it to the calendar requires a
-separate owner confirmation.
+prepare a one-time availability window or manual income/expense entry; each
+change requires a separate owner confirmation.
 
 Requirements: Node.js 22.18 or newer and pnpm 11.25.0.
 
@@ -90,6 +90,7 @@ See [Mission 018](docs/MISSION-018.md) for owner-reviewed campaign goal and audi
 See [Mission 019](docs/MISSION-019.md) for the read-only owner business assistant and its provider-data review.
 See [Mission 020](docs/MISSION-020.md) for on-device voice input to read-only assistant questions.
 See [Mission 021](docs/MISSION-021.md) for the owner-reviewed assistant flow to prepare and separately confirm one-time calendar availability.
+See [Mission 022](docs/MISSION-022.md) for assistant-prepared manual ledger entries, exact currency conversion, workspace isolation, and the separate save confirmation.
 
 Run the project checks with:
 
