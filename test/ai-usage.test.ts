@@ -235,6 +235,7 @@ test("AI usage remains fail-closed without model-matched caps or prices and keep
     assert.equal(summary.spentUsd, "0.006260");
     assert.equal(summary.reservedUsd, "0.000000");
     assert.equal(summary.requestCount, 1);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i);
     const usageTable = await pool.query<{ table_name: string | null }>(

@@ -4,7 +4,12 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createAppServer } from "../src/app.ts";
 import { createPostgresTenantRepository } from "../src/database.ts";
-import { businessChatAiConsentExpiry, businessChatAiConsentNotice, hashBusinessChatId } from "../src/business-chat.ts";
+import {
+  BUSINESS_CHAT_AI_CONSENT_VERSION,
+  businessChatAiConsentExpiry,
+  businessChatAiConsentNotice,
+  hashBusinessChatId
+} from "../src/business-chat.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
@@ -41,12 +46,18 @@ function createPostgresHarness(): { database: PGlite; pool: SqlPool } {
 
 test("business-chat consent is explicit, provider-specific, hashed by tenant and expires within 12 months", () => {
   const notice = businessChatAiConsentNotice("xai", "ru");
-  assert.equal(notice.version, "telegram-chat-ai-v2");
+  assert.equal(notice.version, BUSINESS_CHAT_AI_CONSENT_VERSION);
   assert.equal(notice.provider, "xai");
   assert.match(notice.text, /только выбранному AI-провайдеру \(xAI \(Grok\)\)/u);
   assert.match(notice.text, /#LUNA_AI_YES_GROK/u);
   assert.match(notice.text, /#LUNA_AI_STOP/u);
   assert.match(notice.text, /Старые сообщения не анализируются/u);
+  assert.match(notice.text, /store:false/u);
+  assert.match(notice.text, /30 дней/u);
+  assert.match(notice.text, /https:\/\/docs\.x\.ai/u);
+  const openAiNotice = businessChatAiConsentNotice("openai", "ru");
+  assert.match(openAiNotice.text, /журналы безопасности OpenAI.*до 30 дней/u);
+  assert.match(openAiNotice.text, /https:\/\/developers\.openai\.com\/api\/docs\/guides\/your-data/u);
   assert.notEqual(
     hashBusinessChatId("workspace_a", "connection_a", 100, "synthetic-secret"),
     hashBusinessChatId("workspace_b", "connection_a", 100, "synthetic-secret")
@@ -205,13 +216,31 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       body: JSON.stringify({ provider: "xai", language: "ru" })
     });
     assert.equal(notice.status, 200);
-    assert.match((await notice.json() as { notice: { text: string } }).notice.text, /#LUNA_AI_YES_GROK/u);
+    const noticeBody = (await notice.json()) as { notice: { version: string; text: string } };
+    assert.equal(noticeBody.notice.version, BUSINESS_CHAT_AI_CONSENT_VERSION);
+    assert.match(noticeBody.notice.text, /#LUNA_AI_YES_GROK/u);
+    assert.match(noticeBody.notice.text, /30 дней/u);
+    assert.match(noticeBody.notice.text, /store:false/u);
 
     const headers = { "content-type": "application/json", "x-telegram-bot-api-secret-token": SYNTHETIC_WEBHOOK_SECRET };
     const deliver = async (update: unknown) => fetch(`${origin}/telegram/webhook`, {
       method: "POST", headers, body: JSON.stringify(update)
     });
     assert.equal((await deliver(syntheticConnectionUpdate)).status, 200);
+
+    const legacyChatHash = hashBusinessChatId(
+      SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, 900_000_001, SYNTHETIC_WEBHOOK_SECRET
+    );
+    const legacyExpiry = businessChatAiConsentExpiry(NOW_SECONDS);
+    assert.ok(legacyExpiry !== undefined);
+    await pool.query(
+      `INSERT INTO business_chat_ai_consents
+         (workspace_id, connection_id, chat_hash, client_label, provider, consent_version,
+          granted_at, expires_at, granted_message_id)
+       VALUES ($1, $2, $3, $4, 'xai', 'telegram-chat-ai-v2', to_timestamp($5), to_timestamp($6), $7)`,
+      [SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, legacyChatHash, "Synthetic Client",
+        NOW_SECONDS, Math.floor(Date.parse(legacyExpiry) / 1_000), 49]
+    );
 
     const clientMessage = (updateId: number, messageId: number, text: string) => ({
       update_id: updateId,

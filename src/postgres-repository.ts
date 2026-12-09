@@ -4,6 +4,7 @@ import type {
   AiUsageReservationResult,
   AiUsageWorkspacePeriod
 } from "./ai-usage.ts";
+import { BUSINESS_CHAT_AI_CONSENT_VERSION } from "./business-chat.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type {
   BusinessChatAiConsentRecord,
@@ -1333,7 +1334,7 @@ export class PostgresTenantRepository implements TenantRepository {
       `INSERT INTO business_chat_ai_consents
          (workspace_id, connection_id, chat_hash, client_label, provider, consent_version, granted_at, expires_at,
           granted_message_id)
-       SELECT $1, $2, $3, $4, $5, 'telegram-chat-ai-v2', to_timestamp($6), to_timestamp($7), $8
+       SELECT $1, $2, $3, $4, $5, $9, to_timestamp($6), to_timestamp($7), $8
        FROM business_connections
        WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash) DO UPDATE
@@ -1344,7 +1345,7 @@ export class PostgresTenantRepository implements TenantRepository {
           OR business_chat_ai_consents.granted_message_id < EXCLUDED.granted_message_id`,
       [workspaceId, record.connectionId, record.chatHash, record.clientLabel, record.provider,
         Math.floor(Date.parse(record.grantedAt) / 1_000), Math.floor(Date.parse(record.expiresAt) / 1_000),
-        record.grantedMessageId]
+        record.grantedMessageId, BUSINESS_CHAT_AI_CONSENT_VERSION]
     );
   }
 
@@ -1369,9 +1370,9 @@ export class PostgresTenantRepository implements TenantRepository {
               granted_at::text AS granted_at, expires_at::text AS expires_at
        FROM business_chat_ai_consents
        WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
-         AND consent_version = 'telegram-chat-ai-v2' AND granted_message_id IS NOT NULL
+         AND consent_version = $5 AND granted_message_id IS NOT NULL
          AND expires_at > to_timestamp($4)`,
-      [workspaceId, connectionId, chatHash, nowSeconds]
+      [workspaceId, connectionId, chatHash, nowSeconds, BUSINESS_CHAT_AI_CONSENT_VERSION]
     );
     const row = result.rows[0];
     return row === undefined ? undefined : {
@@ -1415,12 +1416,13 @@ export class PostgresTenantRepository implements TenantRepository {
          ON connection.workspace_id = consent.workspace_id AND connection.connection_id = consent.connection_id
        WHERE consent.workspace_id = $1 AND consent.connection_id = $2 AND consent.chat_hash = $3
          AND consent.provider = $4 AND consent.expires_at > to_timestamp($6)
-         AND consent.consent_version = 'telegram-chat-ai-v2'
+         AND consent.consent_version = $7
          AND consent.granted_message_id IS NOT NULL AND consent.granted_message_id < $5
          AND connection.is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash, source_message_id) DO NOTHING
        RETURNING suggestion_id`,
-      [workspaceId, input.connectionId, input.chatHash, input.provider, input.sourceMessageId, input.createdAtSeconds]
+      [workspaceId, input.connectionId, input.chatHash, input.provider, input.sourceMessageId, input.createdAtSeconds,
+        BUSINESS_CHAT_AI_CONSENT_VERSION]
     );
     const id = result.rows[0]?.suggestion_id;
     return id === undefined ? undefined : String(id);
@@ -1443,12 +1445,13 @@ export class PostgresTenantRepository implements TenantRepository {
            WHERE consent.workspace_id = suggestion.workspace_id
              AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
              AND consent.provider = suggestion.provider AND consent.expires_at > to_timestamp($6)
-             AND consent.consent_version = 'telegram-chat-ai-v2'
+             AND consent.consent_version = $7
              AND consent.granted_message_id IS NOT NULL
              AND suggestion.source_message_id > consent.granted_message_id
          )
        RETURNING suggestion.suggestion_id`,
-      [workspaceId, suggestionId, suggestion.serviceRequest, suggestion.agreedPrice, suggestion.bookingStatus, nowSeconds]
+      [workspaceId, suggestionId, suggestion.serviceRequest, suggestion.agreedPrice, suggestion.bookingStatus,
+        nowSeconds, BUSINESS_CHAT_AI_CONSENT_VERSION]
     );
     return result.rows.length === 1;
   }
@@ -1463,12 +1466,12 @@ export class PostgresTenantRepository implements TenantRepository {
            SELECT 1 FROM business_chat_ai_consents AS consent
            WHERE consent.workspace_id = suggestion.workspace_id
              AND consent.connection_id = suggestion.connection_id AND consent.chat_hash = suggestion.chat_hash
-             AND consent.provider = suggestion.provider AND consent.consent_version = 'telegram-chat-ai-v2'
+             AND consent.provider = suggestion.provider AND consent.consent_version = $3
              AND consent.granted_message_id IS NOT NULL
              AND suggestion.source_message_id > consent.granted_message_id
          )
        RETURNING suggestion.suggestion_id`,
-      [workspaceId, suggestionId]
+      [workspaceId, suggestionId, BUSINESS_CHAT_AI_CONSENT_VERSION]
     );
     return result.rows.length === 1;
   }

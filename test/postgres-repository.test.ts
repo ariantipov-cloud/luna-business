@@ -46,7 +46,8 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       "0009_booking_follow_up_consent",
       "0010_business_chat_ai",
       "0011_ai_usage_budget",
-      "0012_business_chat_update_order"
+      "0012_business_chat_update_order",
+      "0013_business_chat_consent_v3"
     ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
@@ -186,6 +187,7 @@ test("marketing profiles, campaign history and feedback persist within their wor
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignB.campaignId), false);
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignA.campaignId), true);
     assert.deepEqual(await repository.listMarketingCampaigns(workspaceA, { limit: 25, offset: 0 }), []);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -198,7 +200,7 @@ test("marketing profiles, campaign history and feedback persist within their wor
       "SELECT to_regclass('public.marketing_brand_profiles') AS table_name"
     )).rows[0]?.table_name, null);
     assert.equal(await repository.workspaceExists(workspaceA), true);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"]);
     assert.equal((await repository.getMarketingBrandProfile(workspaceA))?.businessName, "");
   } finally {
     await pool.end();
@@ -211,6 +213,7 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
   const publicSlug = `ws-${"e".repeat(32)}`;
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -263,7 +266,7 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
     );
 
     assert.deepEqual(await runMigrations(pool, "up"), [
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"
     ]);
     const pendingRequest = (await repository.listPendingBookingRequests(workspaceId))[0];
     assert.equal(pendingRequest?.requestId, pending.requestId);
@@ -386,6 +389,7 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -399,7 +403,7 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
     await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"
     ]);
     const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
       "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
@@ -484,6 +488,7 @@ test("migration rollback removes only the latest migration and supports reapply"
       priceMinor: 2_500,
       currency: "USD"
     }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -506,8 +511,9 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -525,8 +531,9 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.notEqual(tables.rows[0]?.table_name, null);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments",
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
@@ -553,7 +560,7 @@ test("migration rollback removes only the latest migration and supports reapply"
       "0008_marketing_workspace",
       "0009_booking_follow_up_consent",
       "0010_business_chat_ai",
-      "0011_ai_usage_budget", "0012_business_chat_update_order"
+      "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3"
     ]);
   } finally {
     await pool.end();
