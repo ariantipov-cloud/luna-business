@@ -54,8 +54,7 @@ Local checks completed for this change:
 - `pnpm.cmd typecheck`: passed.
 - `pnpm.cmd check:browser`: passed.
 - `pnpm.cmd test`: passed (69 tests).
-- `git diff --check`: passed before this documentation file was added; it will
-  be rerun with the final diff.
+- `git diff --check`: passed with the final documentation and code changes.
 
 These checks validate the API and static page/script wiring, not a real-browser
 booking session. No real client data, provider request, Telegram message,
