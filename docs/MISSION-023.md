@@ -1,7 +1,7 @@
 # Mission 023 — On-device dictation for assistant commands
 
-Status: implemented, locally verified; CI and Railway Development deployment
-verification pending.
+Status: implemented, locally verified, CI-passed, and deployed to Railway
+Development.
 
 ## Outcome
 
@@ -59,6 +59,13 @@ Local checks passed using synthetic data:
 - `pnpm.cmd check:browser`: PASS.
 - `git diff --check`: PASS (Git printed only working-copy line-ending notices).
 - Changed-file secret-pattern scan: PASS (0 matches).
+
+Remote verification:
+
+- GitHub Actions [CI run 31](https://github.com/ariantipov-cloud/luna-business/actions/runs/48209031105): PASS for commit `54c00c750f32f596c4431b4aef1dbbad84c4d2f7`.
+- Railway Development [deployment `a93482d7-2ef6-478f-acd9-7ea8f40278c1`](https://railway.com/project/cd328378-8757-4d2a-bff6-dc2768805055/service/3e7f60e3-a42d-45c8-94c7-b27ad879a770?id=a93482d7-2ef6-478f-acd9-7ea8f40278c1&environmentId=b6694366-98d6-4be7-a2c7-2ddd3b1a0cb6): SUCCESS from `codex/owner-ai-assistant`, commit `54c00c7`.
+- `/health`, `/owner`, `/owner-dashboard.js`, `/assistant-dashboard.js`, `/ledger-dashboard.js`, and `/owner-dashboard.css` returned HTTP 200.
+- The deployed owner page includes both command-dictation controls. The deployed assistant script enforces `processLocally = true` and adds recognized schedule and ledger text to their editable fields without submitting them.
 
 No live AI call, customer-data processing, database write, or Telegram message
 was part of local verification.
