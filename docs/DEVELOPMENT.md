@@ -32,6 +32,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
     [Mission 049](MISSION-049.md) puts authenticated LUNA setup before Telegram Business connection in the owner checklist, preventing the normal setup flow from delivering a link before the workspace has bound the Telegram owner identity.
     [Mission 050](MISSION-050.md) rejects oversized paid AI requests before usage reservation, keeping standard-rate estimates from crossing the documented long-context pricing tiers.
     [Mission 051](MISSION-051.md) bounds successful AI provider response bodies at 256 KiB, discards HTTP error bodies, and records malformed or oversized responses as uncertain usage without retrying or switching providers.
+    [Mission 052](MISSION-052.md) adds an HTTP integration regression proving that a failed AI campaign request does not prevent an authenticated owner from reading their own service catalog.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner

@@ -1187,3 +1187,89 @@ test("campaign idea API uses only the signed-in owner's selected profile and ser
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("AI provider outage leaves owner CRM services available", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  const service = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic consultation",
+    description: "Synthetic CRM outage-isolation fixture",
+    durationMinutes: 45,
+    priceMinor: 4_500,
+    currency: "USD"
+  });
+  assert.ok(service);
+
+  let providerCalls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
+    fetcher: async () => {
+      providerCalls += 1;
+      return new Response("synthetic provider unavailable", { status: 503 });
+    }
+  });
+  const server = createAppServer({
+    webhookSecret: "synthetic-crm-outage-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_marketing_bot",
+    repository,
+    marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const login = await fetch(`${origin}/api/mini-app/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS) })
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+    assert.ok(cookie);
+
+    const request = {
+      goal: "Introduce a synthetic service",
+      audience: "Synthetic independent professionals",
+      serviceIds: [service.serviceId]
+    };
+    const preview = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", ...request })
+    });
+    assert.equal(preview.status, 200);
+    const approvedBriefHash = (await preview.json() as { briefHash: string }).briefHash;
+
+    const failedAi = await fetch(`${origin}/api/owner/marketing/generate`, {
+      method: "POST",
+      headers: {
+        cookie,
+        "content-type": "application/json",
+        "idempotency-key": "synthetic-provider-outage-001"
+      },
+      body: JSON.stringify({ provider: "openai", ...request, approvedBriefHash })
+    });
+    assert.equal(failedAi.status, 502);
+    assert.deepEqual(await failedAi.json(), { error: "ai_provider_failed" });
+    assert.equal(providerCalls, 1);
+
+    const crmServices = await fetch(`${origin}/api/owner/services`, { headers: { cookie } });
+    assert.equal(crmServices.status, 200);
+    const serviceList = await crmServices.json() as { services: Array<{ serviceId: string; title: string }> };
+    assert.deepEqual(serviceList.services.map(({ serviceId, title }) => ({ serviceId, title })), [
+      { serviceId: service.serviceId, title: "Synthetic consultation" }
+    ]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
