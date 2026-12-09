@@ -31,6 +31,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
     [Mission 048](MISSION-048.md) labels LUNA's token-based AI spend as an estimate and warns owners that provider invoices may differ; it does not change budget enforcement or make provider calls.
     [Mission 049](MISSION-049.md) puts authenticated LUNA setup before Telegram Business connection in the owner checklist, preventing the normal setup flow from delivering a link before the workspace has bound the Telegram owner identity.
     [Mission 050](MISSION-050.md) rejects oversized paid AI requests before usage reservation, keeping standard-rate estimates from crossing the documented long-context pricing tiers.
+    [Mission 051](MISSION-051.md) bounds successful AI provider response bodies at 256 KiB, discards HTTP error bodies, and records malformed or oversized responses as uncertain usage without retrying or switching providers.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner
@@ -75,6 +76,7 @@ For owner-only webhook inspection, conflict protection, and explicit manual regi
 For a conflict-safe Telegram webhook disconnect that preserves pending updates, see [Mission 035](MISSION-035.md).
 For fail-closed processing of Telegram updates delivered out of order, see [Mission 036](MISSION-036.md).
 For a final consent check before provider dispatch and cancellation of pre-send reservations, see [Mission 038](MISSION-038.md).
+For a hard limit on provider response size and safe uncertain-usage handling, see [Mission 051](MISSION-051.md).
 For promotion discounts and exact catalog-based price calculation, see [Mission 015](MISSION-015.md).
 For optional campaign calendar periods and privacy-preserving availability facts, see [Mission 016](MISSION-016.md).
 For client-side branded campaign image cards, see [Mission 017](MISSION-017.md).

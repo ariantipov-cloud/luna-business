@@ -4,6 +4,7 @@ import { createAppServer } from "../src/app.ts";
 import {
   MarketingCampaignGenerator,
   MarketingProviderError,
+  MAX_PROVIDER_RESPONSE_BYTES,
   calculateDiscountedPriceMinor,
   createMarketingCampaignGeneratorFromEnvironment,
   parseMarketingBrandProfile,
@@ -483,6 +484,38 @@ test("xAI request rejection keeps its possible policy fee reserved as uncertain"
   assert.equal(providerCalls, 1);
   assert.equal(usageBudgetGuard.reservations.length, 1);
   assert.equal(usageBudgetGuard.reservations[0]?.provider, "xai");
+  assert.equal(usageBudgetGuard.uncertain.length, 1);
+  assert.equal(usageBudgetGuard.completed.length, 0);
+});
+
+test("oversized AI provider responses are cancelled and charged as uncertain without retry", async () => {
+  const usageBudgetGuard = syntheticAiUsageController();
+  let providerCalls = 0;
+  let responseCancelled = false;
+  const responseBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("x".repeat(MAX_PROVIDER_RESPONSE_BYTES + 1)));
+    },
+    cancel() {
+      responseCancelled = true;
+    }
+  });
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard,
+    fetcher: async () => {
+      providerCalls += 1;
+      return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+
+  await assert.rejects(generator.generate("openai", brief, [],
+    syntheticAiCallContext("marketing_campaign", "oversized-provider-response-001")), (error: unknown) =>
+    error instanceof MarketingProviderError && error.code === "provider_failed");
+  assert.equal(providerCalls, 1);
+  assert.equal(responseCancelled, true);
+  assert.equal(usageBudgetGuard.reservations.length, 1);
   assert.equal(usageBudgetGuard.uncertain.length, 1);
   assert.equal(usageBudgetGuard.completed.length, 0);
 });

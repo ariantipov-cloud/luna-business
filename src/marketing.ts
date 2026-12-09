@@ -23,6 +23,8 @@ import type { MarketingOpenWindowFact } from "./marketing-availability.ts";
 
 export type MarketingProvider = "mock" | "openai" | "xai";
 
+export const MAX_PROVIDER_RESPONSE_BYTES = 256 * 1024;
+
 export interface MarketingGenerationRequest {
   provider: MarketingProvider;
   goal: string;
@@ -686,10 +688,12 @@ export class MarketingCampaignGenerator {
       throw new MarketingProviderError("provider_failed");
     }
 
-    let payload: unknown;
-    try {
-      payload = await response.json() as unknown;
-    } catch {
+    if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Provider error bodies are intentionally discarded.
+      }
       try {
         await usageBudgetGuard.markUncertain(reservation);
       } catch (error) {
@@ -697,7 +701,11 @@ export class MarketingCampaignGenerator {
       }
       throw new MarketingProviderError("provider_failed");
     }
-    if (!response.ok) {
+
+    let payload: unknown;
+    try {
+      payload = await readProviderResponseJson(response);
+    } catch {
       try {
         await usageBudgetGuard.markUncertain(reservation);
       } catch (error) {
@@ -714,6 +722,53 @@ export class MarketingCampaignGenerator {
     }
     return payload;
   }
+}
+
+async function readProviderResponseJson(response: Response): Promise<unknown> {
+  const body = response.body;
+  if (body === null) throw new Error("AI provider returned an empty response");
+
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && /^[0-9]+$/.test(contentLength) &&
+      Number(contentLength) > MAX_PROVIDER_RESPONSE_BYTES) {
+    try {
+      await body.cancel();
+    } catch {
+      // The response is already unusable; preserve the bounded failure path.
+    }
+    throw new Error("AI provider response exceeded the size limit");
+  }
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_PROVIDER_RESPONSE_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The provider response is discarded after crossing the hard limit.
+        }
+        throw new Error("AI provider response exceeded the size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 
 function providerTokenUsage(payload: unknown): { inputTokens: number; outputTokens: number } | undefined {
