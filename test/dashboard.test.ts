@@ -185,6 +185,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.equal(ownerDashboardScript.status, 200);
     const ownerDashboardScriptText = await ownerDashboardScript.text();
     assert.match(ownerDashboardScriptText, /from \"\.\/ai-provider-selection\.js\"/);
+    assert.match(ownerDashboardScriptText, /Estimated provider cost tracked by LUNA for this workspace/);
+    assert.match(ownerDashboardScriptText, /Provider invoices may differ/);
+    assert.doesNotMatch(ownerDashboardScriptText, /usage\.spentUsd\} charged/);
     const providerSelectionScript = await fetch(`${origin}/ai-provider-selection.js`);
     assert.equal(providerSelectionScript.status, 200);
     assert.match(providerSelectionScript.headers.get("content-type") ?? "", /^text\/javascript/);

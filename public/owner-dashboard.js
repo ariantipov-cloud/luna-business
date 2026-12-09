@@ -642,7 +642,7 @@ function renderMarketingProviderStatus() {
   if (usage?.configured === true && typeof usage.spentUsd === "string" &&
       typeof usage.reservedUsd === "string" && typeof usage.monthlyLimitUsd === "string") {
     marketingProviderStatus.textContent +=
-      ` Estimated workspace API use this month: $${usage.spentUsd} charged, $${usage.reservedUsd} reserved, of $${usage.monthlyLimitUsd}.`;
+      ` Estimated provider cost tracked by LUNA for this workspace this month: $${usage.spentUsd}; $${usage.reservedUsd} reserved against the $${usage.monthlyLimitUsd} workspace limit. Provider invoices may differ.`;
   } else if (usage?.unavailable === true) {
     marketingProviderStatus.textContent += " AI usage totals are temporarily unavailable; new paid requests will be blocked.";
   }
