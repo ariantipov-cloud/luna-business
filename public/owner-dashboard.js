@@ -1009,22 +1009,51 @@ async function createMarketingDraft(event) {
         throw new Error("Campaign preview could not be confirmed.");
       }
       approvedBriefHash = preview.briefHash;
-      const serviceDetails = preview.brief.services.map((service) =>
-        `${service.title}: ${service.price}` + (service.discountPercent === undefined
-          ? "" : ` → ${service.discountedPrice} (${service.discountPercent}% off)`)
-      ).join("\n");
-      const openingDetails = (preview.brief.availabilityWindows || [])
-        .map((opening) => `${opening.startsAt} — ${opening.endsAt}`)
-        .join("\n");
-      const exampleDisclosure = exampleIds.length > 0
-        ? `\n\nIt will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
-        : "";
-      const openingDisclosure = openingDetails
-        ? `\n\nSelected free calendar periods in UTC (availability may change):\n${openingDetails}`
-        : "";
-      if (!window.confirm(
-        `This sends your saved business profile, selected service facts, and campaign brief to ${providerName} and uses paid API credits. The provider sees no client or appointment details.\n\nService prices:\n${serviceDetails}${openingDisclosure}${exampleDisclosure}\n\nContinue?`
-      )) return;
+      const reviewedExamples = exampleIds.map((id) => marketingCampaigns.find((campaign) =>
+        campaign.campaignId === id && campaign.feedback?.rating === "helpful"));
+      if (reviewedExamples.some((campaign) => campaign === undefined)) {
+        setNotice("A selected style example is no longer available in saved history. Reload history and review your selection.", "error");
+        return;
+      }
+      const brief = preview.brief;
+      const profileDetails = [
+        `Business name: ${JSON.stringify(brief.businessName)}`,
+        `Business facts: ${JSON.stringify(brief.businessSummary)}`
+      ].join("\n");
+      const serviceDetails = brief.services.map((service) => [
+        `Service: ${JSON.stringify(service.title)}`,
+        `Description: ${JSON.stringify(service.description)}`,
+        `Price: ${service.price}`,
+        ...(service.discountPercent === undefined ? [] : [
+          `Owner-set discount: ${service.discountPercent}%`,
+          `Calculated promotional price: ${service.discountedPrice}`
+        ])
+      ].join("\n")).join("\n\n");
+      const campaignDetails = [
+        `Goal: ${JSON.stringify(brief.goal)}`,
+        `Audience: ${JSON.stringify(brief.audience)}`,
+        `Brand voice: ${JSON.stringify(brief.brandVoice)}`,
+        `Restrictions: ${JSON.stringify(brief.constraints)}`
+      ].join("\n");
+      const openings = brief.availabilityWindows || [];
+      const openingDetails = openings.length === 0
+        ? "(none selected)"
+        : openings.map((opening) => `${opening.startsAt} — ${opening.endsAt} UTC`).join("\n");
+      const exampleDetails = reviewedExamples.length === 0
+        ? "(none selected)"
+        : reviewedExamples.map((campaign, index) => {
+          const exampleText = campaign.draft.slice(0, 3_000);
+          const excerpt = campaign.draft.length > 3_000 ? "first 3,000 characters" : "full draft";
+          return `Example ${index + 1} (${excerpt}, tone and structure only):\n${JSON.stringify(exampleText)}`;
+        }).join("\n\n");
+      if (!window.confirm([
+        `This sends the exact data below to ${providerName} and uses paid API credits. Review all sections before continuing. No client names, contacts, booking records, appointment details, or chat messages are loaded for this request.`,
+        `Business profile sent:\n${profileDetails}`,
+        `Campaign brief sent:\n${campaignDetails}`,
+        `Selected active services sent:\n${serviceDetails}`,
+        `Selected free calendar periods sent (availability may change):\n${openingDetails}`,
+        `Selected campaign examples sent:\n${exampleDetails}`
+      ].join("\n\n"))) return;
       selectedMarketingExampleIds.clear();
       renderMarketingCampaigns();
     }

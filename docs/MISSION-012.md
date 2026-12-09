@@ -34,10 +34,10 @@ enforced before a request reaches a provider.
 - Select `mock`, `openai`, or `xai` for each generation. The UI requires a
   confirmation before a live provider request.
 
-The Railway `LUNA Business` project has a `development` environment and an
-empty `luna-business-api` service for future configuration. No source is
-attached, no deployment exists, and live calls are disabled by a Railway
-service variable. Provider credentials are not stored in this repository.
+At the close of Mission 012, the Railway `LUNA Business` development service
+had no source attached or deployment. Later Development deployment state and
+the missing PostgreSQL dependency are recorded in the latest completed
+mission document. Provider credentials are not stored in this repository.
 
 ## Verification and limits
 
@@ -63,3 +63,17 @@ and tests. This mission adds no database migrations or persistent campaign
 records. The Railway service remains empty and can be left unused; if removing
 it, also remove its `AI_LIVE_REQUESTS_ENABLED` variable through the Railway
 dashboard.
+
+## Follow-up — exact provider-bound campaign review
+
+On 2026-12-09, the live-request confirmation was updated to display the exact
+business profile, campaign brief, selected service descriptions and prices,
+owner-set discounts, selected free calendar periods, and the exact bounded
+text of selected style examples before the owner approves a paid request. The
+confirmation states that client names, contact details, booking records,
+appointment details, and chat messages are not loaded. Cancelling sends no
+provider request.
+
+Local verification after this follow-up: lint, typecheck, all 69 tests,
+browser syntax checks, and `git diff --check` passed. No paid AI request was
+made. This follow-up had not yet been deployed at the time of verification.

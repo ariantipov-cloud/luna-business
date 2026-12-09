@@ -52,6 +52,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="finance-title">Manual ledger/);
     assert.match(htmlText, /do not mean a payment was processed/);
     assert.match(htmlText, /id="marketing-form"/);
+    assert.match(htmlText, /shows the exact profile, brief, service facts, availability periods, and campaign examples/);
     assert.match(htmlText, /id="marketing-profile-form"/);
     assert.match(htmlText, /Suggest three campaign ideas/);
     assert.match(htmlText, /id="marketing-ideas-panel"/);
@@ -101,6 +102,15 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /credentials:\s*"same-origin"/);
     assert.match(scriptText, /marketingProviderStatus/);
     assert.match(scriptText, /marketingDraft\.textContent = result\.draft/);
+    assert.match(scriptText, /Business profile sent:/);
+    assert.match(scriptText, /Campaign brief sent:/);
+    assert.match(scriptText, /Selected active services sent:/);
+    assert.match(scriptText, /Selected free calendar periods sent/);
+    assert.match(scriptText, /Selected campaign examples sent:/);
+    assert.match(scriptText, /Review all sections before continuing/);
+    assert.match(scriptText, /campaign\.draft\.slice\(0, 3_000\)/);
+    assert.match(scriptText, /JSON\.stringify\(exampleText\)/);
+    assert.match(scriptText, /No client names, contacts, booking records, appointment details, or chat messages are loaded/);
     assert.match(scriptText, /marketingCampaignCard/);
     assert.match(scriptText, /marketingProfileForm/);
     assert.match(scriptText, /selectedMarketingExampleIds/);
