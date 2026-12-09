@@ -216,6 +216,7 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(workspaceId, publicSlug), true);
+    assert.equal(await repository.createWorkspace("legacy_other_workspace", `ws-${"d".repeat(32)}`), true);
     const service = await repository.createService(workspaceId, {
       title: "Synthetic legacy consultation", description: "Synthetic", durationMinutes: 30,
       priceMinor: 1_000, currency: "USD"
@@ -271,6 +272,19 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
       status: "confirmed", consent_version: "booking-request-v1", revocation_token_hash: null
     });
     assert.equal((await repository.listAppointments(workspaceId))[0]?.clientName, "Synthetic Legacy Client");
+    assert.deepEqual(await repository.summarizeAppointments(workspaceId, {
+      fromDate: "2027-03-15",
+      toDate: "2027-03-15"
+    }), [{
+      localDate: "2027-03-15",
+      confirmedCount: 1,
+      completedCount: 0,
+      cancelledCount: 0
+    }]);
+    assert.deepEqual(await repository.summarizeAppointments("legacy_other_workspace", {
+      fromDate: "2027-03-15",
+      toDate: "2027-03-15"
+    }), []);
     assert.deepEqual(await repository.listConfirmedAppointmentIntervals(workspaceId), [{
       startAt: "2027-03-15T02:30:00.000Z",
       endAt: "2027-03-15T03:00:00.000Z"

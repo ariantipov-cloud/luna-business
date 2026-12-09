@@ -49,6 +49,26 @@ function renderFacts(target, facts) {
   }
 
   appendFact(target, "Selected period", [`${facts.period.fromDate} — ${facts.period.toDate}`]);
+  if (facts.intent === "calendar_summary") {
+    const counts = facts.appointmentCounts ?? { confirmed: 0, completed: 0, cancelled: 0, byLocalDate: [] };
+    if (counts.byLocalDate.length === 0) {
+      appendFact(target, "Calendar", ["No appointments in the selected period."]);
+      return;
+    }
+    appendFact(target, "Calendar totals", [
+      `Confirmed: ${counts.confirmed}`,
+      `Completed: ${counts.completed}`,
+      `Cancelled: ${counts.cancelled}`
+    ]);
+    for (const day of counts.byLocalDate) {
+      appendFact(target, day.localDate, [
+        `Confirmed: ${day.confirmedCount}`,
+        `Completed: ${day.completedCount}`,
+        `Cancelled: ${day.cancelledCount}`
+      ]);
+    }
+    return;
+  }
   const summaries = facts.summaries ?? [];
   if (summaries.length === 0) {
     appendFact(target, "Ledger", ["No recorded income or expenses for this period."]);
@@ -890,7 +910,7 @@ export function createAssistantDashboard({
     if (aiMessage !== undefined) {
       status.textContent = aiMessage;
     } else if (error?.status === 400) {
-      status.textContent = "I can answer questions about your services or your ledger totals. Choose a valid date period for ledger questions.";
+      status.textContent = "I can answer questions about services, ledger totals, or appointment counts. Choose a valid date period for ledger or calendar questions.";
     } else if (error?.code === "owner_assistant_facts_changed") {
       status.textContent = "The business details changed since review. Preview the question again.";
     } else if (error?.status === 409) {
@@ -923,7 +943,12 @@ export function createAssistantDashboard({
       });
       if (data.previewOnly === true) {
         pendingReview = { body, factsHash: data.factsHash };
-        reviewSummary.textContent = `This will send the displayed ${data.providerInput.task === "describe_services" ? "service catalog fields" : "aggregated ledger totals"} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed or dictated question and customer, chat, booking, and appointment records are not included. Check service titles and descriptions for private details before approving.`;
+        const factsLabel = data.providerInput.task === "describe_services"
+          ? "service catalog fields"
+          : data.providerInput.task === "summarize_ledger"
+            ? "aggregated ledger totals"
+            : "aggregated appointment counts by saved local date and status";
+        reviewSummary.textContent = `This will send the displayed ${factsLabel} and reply language (${data.providerInput.language}) to ${PROVIDER_NAMES[data.provider]}. Your typed or dictated question, client names, contact details, chat messages, and individual booking details are not included. Review the exact facts below before approving.`;
         renderFacts(reviewFacts, data.providerInput.facts);
         review.hidden = false;
         status.textContent = "Review the exact business facts below. Nothing has been sent yet.";

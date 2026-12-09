@@ -18,10 +18,12 @@ import {
   type FollowUpContactRecord
 } from "./booking-requests.ts";
 import type {
+  AppointmentCalendarPeriod,
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
   AppointmentCompletionResult,
   ConfirmedAppointmentInterval,
+  AppointmentDailySummaryRecord,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
@@ -842,6 +844,39 @@ export class PostgresTenantRepository implements TenantRepository {
       endAt: new Date(row.end_at).toISOString(),
       utcOffsetMinutes: Number(row.utc_offset_minutes),
       status: row.status
+    }));
+  }
+
+  async summarizeAppointments(
+    workspaceId: string,
+    period: AppointmentCalendarPeriod
+  ): Promise<AppointmentDailySummaryRecord[]> {
+    const result = await this.queryable.query<{
+      local_date: string;
+      confirmed_count: number;
+      completed_count: number;
+      cancelled_count: number;
+    }>(
+      `SELECT local_date::text AS local_date,
+              COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed_count,
+              COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_count,
+              COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_count
+       FROM (
+         SELECT ((start_at AT TIME ZONE 'UTC') + (utc_offset_minutes * INTERVAL '1 minute'))::date AS local_date,
+                status
+         FROM appointments
+         WHERE workspace_id = $1
+       ) AS scoped_appointments
+       WHERE local_date BETWEEN $2::date AND $3::date
+       GROUP BY local_date
+       ORDER BY local_date`,
+      [workspaceId, period.fromDate, period.toDate]
+    );
+    return result.rows.map((row) => ({
+      localDate: row.local_date,
+      confirmedCount: Number(row.confirmed_count),
+      completedCount: Number(row.completed_count),
+      cancelledCount: Number(row.cancelled_count)
     }));
   }
 

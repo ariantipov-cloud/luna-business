@@ -6,10 +6,12 @@ import type {
 } from "./ai-usage.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type {
+  AppointmentCalendarPeriod,
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
   AppointmentCompletionResult,
   ConfirmedAppointmentInterval,
+  AppointmentDailySummaryRecord,
   AppointmentStartInput,
   AvailabilityWindowInput,
   AvailabilityWindowRecord
@@ -600,6 +602,32 @@ export class MemoryTenantRepository implements TenantRepository {
           status: appointment.status
         };
       });
+  }
+
+  async summarizeAppointments(
+    workspaceId: string,
+    period: AppointmentCalendarPeriod
+  ): Promise<AppointmentDailySummaryRecord[]> {
+    if (!this.state.workspaces.has(workspaceId)) return [];
+    const counts = new Map<string, AppointmentDailySummaryRecord>();
+    for (const appointment of this.state.appointments.values()) {
+      if (appointment.workspaceId !== workspaceId) continue;
+      const instant = Date.parse(appointment.startAt);
+      if (!Number.isFinite(instant) || !Number.isInteger(appointment.utcOffsetMinutes)) continue;
+      const localDate = new Date(instant + appointment.utcOffsetMinutes * 60_000).toISOString().slice(0, 10);
+      if (localDate < period.fromDate || localDate > period.toDate) continue;
+      const row = counts.get(localDate) ?? {
+        localDate,
+        confirmedCount: 0,
+        completedCount: 0,
+        cancelledCount: 0
+      };
+      if (appointment.status === "confirmed") row.confirmedCount += 1;
+      else if (appointment.status === "completed") row.completedCount += 1;
+      else row.cancelledCount += 1;
+      counts.set(localDate, row);
+    }
+    return [...counts.values()].sort((left, right) => left.localDate.localeCompare(right.localDate));
   }
 
   async listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]> {

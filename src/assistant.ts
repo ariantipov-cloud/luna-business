@@ -1,17 +1,21 @@
 import { createHash } from "node:crypto";
-import { parseAvailabilityWindowInput, type AvailabilityWindowInput } from "./appointments.ts";
+import {
+  parseAvailabilityWindowInput,
+  type AppointmentCalendarPeriod,
+  type AppointmentDailySummaryRecord,
+  type AvailabilityWindowInput
+} from "./appointments.ts";
 import type { ServiceRecord } from "./catalog.ts";
 import {
   isIsoBusinessDate,
   parseLedgerDecimalAmount,
   parseLedgerEntryInput,
   type LedgerEntryInput,
-  type LedgerPeriod,
   type LedgerSummaryRecord
 } from "./ledger.ts";
 import type { MarketingProvider } from "./marketing.ts";
 
-export type OwnerAssistantIntent = "services" | "ledger_summary";
+export type OwnerAssistantIntent = "services" | "ledger_summary" | "calendar_summary";
 export type OwnerAssistantLanguage = "ru" | "en";
 
 export interface OwnerAssistantRequest {
@@ -19,13 +23,13 @@ export interface OwnerAssistantRequest {
   question: string;
   intent: OwnerAssistantIntent;
   language: OwnerAssistantLanguage;
-  period?: LedgerPeriod;
+  period?: AppointmentCalendarPeriod;
   approvedFactsHash?: string;
 }
 
 export interface OwnerAssistantFacts {
   intent: OwnerAssistantIntent;
-  period?: LedgerPeriod;
+  period?: AppointmentCalendarPeriod;
   totalActiveServices?: number;
   includedServices?: number;
   serviceListTruncated?: boolean;
@@ -42,11 +46,17 @@ export interface OwnerAssistantFacts {
     entryCount: number;
     amount: string;
   }>;
+  appointmentCounts?: {
+    confirmed: number;
+    completed: number;
+    cancelled: number;
+    byLocalDate: AppointmentDailySummaryRecord[];
+  };
 }
 
 export interface OwnerAssistantProviderInput {
   language: OwnerAssistantLanguage;
-  task: "describe_services" | "summarize_ledger";
+  task: "describe_services" | "summarize_ledger" | "summarize_calendar";
   facts: OwnerAssistantFacts;
 }
 
@@ -162,8 +172,12 @@ function resolveIntent(question: string): OwnerAssistantIntent | undefined {
   const normalized = question.normalize("NFKC").toLocaleLowerCase("ru");
   const asksAboutServices = /(?:услуг|прайс|каталог|\bservices?\b|\bwhat do i offer\b)/u.test(normalized);
   const asksAboutLedger = /(?:доход|расход|выручк|прибыл|финанс|\bledger\b|\bincome\b|\bexpenses?\b|\brevenue\b)/u.test(normalized);
-  if (asksAboutServices === asksAboutLedger) return undefined;
-  return asksAboutServices ? "services" : "ledger_summary";
+  const asksAboutCalendar = /(?:запис|календар|расписан|\bschedule\b|\bcalendar\b|\bappointments?\b|\bbookings?\b)/u.test(normalized);
+  const matchedIntents = Number(asksAboutServices) + Number(asksAboutLedger) + Number(asksAboutCalendar);
+  if (matchedIntents !== 1) return undefined;
+  if (asksAboutServices) return "services";
+  if (asksAboutLedger) return "ledger_summary";
+  return "calendar_summary";
 }
 
 function validPeriod(fromDate: unknown, toDate: unknown): fromDate is string {
@@ -182,7 +196,7 @@ export function parseOwnerAssistantRequest(value: unknown): OwnerAssistantReques
   const intent = resolveIntent(question);
   if (intent === undefined) return undefined;
 
-  let period: LedgerPeriod | undefined;
+  let period: AppointmentCalendarPeriod | undefined;
   const hasFromDate = Object.hasOwn(value, "fromDate");
   const hasToDate = Object.hasOwn(value, "toDate");
   if (hasFromDate !== hasToDate) return undefined;
@@ -190,7 +204,7 @@ export function parseOwnerAssistantRequest(value: unknown): OwnerAssistantReques
     if (!validPeriod(value.fromDate, value.toDate)) return undefined;
     period = { fromDate: value.fromDate, toDate: value.toDate as string };
   }
-  if (intent === "ledger_summary" && period === undefined) return undefined;
+  if ((intent === "ledger_summary" || intent === "calendar_summary") && period === undefined) return undefined;
 
   if (value.provider === "mock") {
     if (value.approvedFactsHash !== undefined) return undefined;
@@ -226,8 +240,9 @@ function formatMinorAmount(amountMinor: string | number, currency: string): stri
 export function createOwnerAssistantFacts(
   intent: OwnerAssistantIntent,
   services: readonly ServiceRecord[],
-  period?: LedgerPeriod,
-  summaries: readonly LedgerSummaryRecord[] = []
+  period?: AppointmentCalendarPeriod,
+  summaries: readonly LedgerSummaryRecord[] = [],
+  appointmentSummaries: readonly AppointmentDailySummaryRecord[] = []
 ): OwnerAssistantFacts {
   if (intent === "services") {
     const activeServices = services.filter((service) => service.isActive);
@@ -244,6 +259,32 @@ export function createOwnerAssistantFacts(
         durationMinutes: service.durationMinutes,
         price: formatMinorAmount(service.priceMinor, service.currency)
       }))
+    };
+  }
+  if (intent === "calendar_summary") {
+    if (period === undefined) throw new Error("calendar_period_required");
+    const byLocalDate = appointmentSummaries
+      .filter((summary) => isIsoBusinessDate(summary.localDate) &&
+        summary.localDate >= period.fromDate && summary.localDate <= period.toDate)
+      .map((summary) => ({
+        localDate: summary.localDate,
+        confirmedCount: Number.isSafeInteger(summary.confirmedCount) && summary.confirmedCount >= 0
+          ? summary.confirmedCount : 0,
+        completedCount: Number.isSafeInteger(summary.completedCount) && summary.completedCount >= 0
+          ? summary.completedCount : 0,
+        cancelledCount: Number.isSafeInteger(summary.cancelledCount) && summary.cancelledCount >= 0
+          ? summary.cancelledCount : 0
+      }))
+      .sort((left, right) => left.localDate.localeCompare(right.localDate));
+    return {
+      intent,
+      period,
+      appointmentCounts: {
+        confirmed: byLocalDate.reduce((sum, item) => sum + item.confirmedCount, 0),
+        completed: byLocalDate.reduce((sum, item) => sum + item.completedCount, 0),
+        cancelled: byLocalDate.reduce((sum, item) => sum + item.cancelledCount, 0),
+        byLocalDate
+      }
     };
   }
   if (period === undefined) throw new Error("ledger_period_required");
@@ -265,7 +306,8 @@ export function createOwnerAssistantProviderInput(
 ): OwnerAssistantProviderInput {
   return {
     language,
-    task: facts.intent === "services" ? "describe_services" : "summarize_ledger",
+    task: facts.intent === "services" ? "describe_services"
+      : facts.intent === "ledger_summary" ? "summarize_ledger" : "summarize_calendar",
     facts
   };
 }
@@ -628,6 +670,17 @@ export function createMockOwnerAssistantAnswer(facts: OwnerAssistantFacts, langu
     return language === "ru"
       ? `В каталоге ${total} активных услуг: ${names}.${includedNote} Цены и длительность показаны в данных каталога ниже.`
       : `Your catalog has ${total} active services: ${names}.${includedNote} The catalog data below shows each price and duration.`;
+  }
+  if (facts.intent === "calendar_summary") {
+    const counts = facts.appointmentCounts ?? { confirmed: 0, completed: 0, cancelled: 0, byLocalDate: [] };
+    const total = counts.confirmed + counts.completed + counts.cancelled;
+    return language === "ru"
+      ? total === 0
+        ? "За выбранный период в календаре нет записей."
+        : `За выбранный период в календаре ${total} записей. Точные количества по датам и статусам показаны в данных ниже.`
+      : total === 0
+        ? "There are no calendar entries for the selected period."
+        : `There are ${total} calendar entries across ${counts.byLocalDate.length} days in the selected period. Exact counts by date and status are shown below.`;
   }
   const summaries = facts.summaries ?? [];
   if (summaries.length === 0) return language === "ru"

@@ -8,9 +8,11 @@ import type {
 import type { BusinessChatAiSuggestion } from "./assistant.ts";
 import type { BookingRequestInput, BookingRequestOwnerRecord, FollowUpContactRecord } from "./booking-requests.ts";
 import type {
+  AppointmentCalendarPeriod,
   AppointmentCalendarRecord,
   AppointmentConfirmationResult,
   AppointmentCompletionResult,
+  AppointmentDailySummaryRecord,
   ConfirmedAppointmentInterval,
   AppointmentStartInput,
   AvailabilityWindowInput,
@@ -67,6 +69,7 @@ export interface AvailabilityRepository {
   listAvailabilityWindows(workspaceId: string): Promise<AvailabilityWindowRecord[]>;
   removeAvailabilityWindow(workspaceId: string, windowId: string): Promise<boolean>;
   listAppointments(workspaceId: string): Promise<AppointmentCalendarRecord[]>;
+  summarizeAppointments(workspaceId: string, period: AppointmentCalendarPeriod): Promise<AppointmentDailySummaryRecord[]>;
   listConfirmedAppointmentIntervals(workspaceId: string): Promise<ConfirmedAppointmentInterval[]>;
 }
 

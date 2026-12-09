@@ -165,7 +165,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /This client's name and contact details stay in LUNA/);
     assert.match(assistantScriptText, /LUNA will not send it/);
     assert.doesNotMatch(assistantScriptText, /\/api\/owner\/assistant\/message-draft\/send/);
-    assert.match(assistantScriptText, /Your typed or dictated question and customer, chat, booking, and appointment records are not included/);
+    assert.match(assistantScriptText, /aggregated appointment counts by saved local date and status/);
+    assert.match(assistantScriptText, /client names, contact details, chat messages, and individual booking details are not included/);
     assert.match(assistantScriptText, /processLocally = true/);
     assert.match(assistantScriptText, /Recognition\.available/);
     assert.match(assistantScriptText, /Recognition\.install/);

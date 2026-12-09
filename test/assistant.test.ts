@@ -23,6 +23,7 @@ import {
 } from "../src/assistant.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
+import { BOOKING_CONSENT_NOTICE } from "../src/booking-requests.ts";
 import { syntheticAiCallContext, syntheticAiUsageController } from "./ai-usage-fixtures.ts";
 import {
   buildSignedInitData,
@@ -698,15 +699,98 @@ test("owner assistant request parser allows only supported read-only questions a
     toDate: "2026-12-31",
     approvedFactsHash: "a".repeat(64)
   })?.period, { fromDate: "2026-01-01", toDate: "2026-12-31" });
+  const calendar = parseOwnerAssistantRequest({
+    provider: "mock",
+    question: "Покажи расписание записей",
+    fromDate: "2026-04-01",
+    toDate: "2026-04-30"
+  });
+  assert.equal(calendar?.intent, "calendar_summary");
+  assert.deepEqual(calendar?.period, { fromDate: "2026-04-01", toDate: "2026-04-30" });
   for (const request of [
     { provider: "mock", question: "Tell me a joke" },
     { provider: "mock", question: "List my services and summarize the ledger" },
     { provider: "mock", question: "What were my expenses?" },
+    { provider: "mock", question: "Show my appointment schedule" },
+    { provider: "mock", question: "Show my services and appointment schedule", fromDate: "2026-01-01", toDate: "2026-01-31" },
     { provider: "mock", question: "Show my services", workspaceId: OTHER_WORKSPACE },
     { provider: "openai", question: "Summarize my income", fromDate: "2026-01-01", toDate: "2027-01-02" },
     { provider: "openai", question: "Summarize my income", fromDate: "2026-02-30", toDate: "2026-03-01" },
     { provider: "mock", question: "Show my services", approvedFactsHash: "a".repeat(64) }
   ]) assert.equal(parseOwnerAssistantRequest(request), undefined);
+});
+
+test("calendar assistant facts contain only daily status counts from the saved local date", () => {
+  const facts = createOwnerAssistantFacts("calendar_summary", [], {
+    fromDate: "2026-04-01",
+    toDate: "2026-04-30"
+  }, [], [
+    { localDate: "2026-04-14", confirmedCount: 2, completedCount: 1, cancelledCount: 0 },
+    { localDate: "2026-04-09", confirmedCount: 1, completedCount: 0, cancelledCount: 1 },
+    { localDate: "2026-05-01", confirmedCount: 5, completedCount: 0, cancelledCount: 0 },
+    { localDate: "not-a-date", confirmedCount: 99, completedCount: 99, cancelledCount: 99 }
+  ]);
+  assert.deepEqual(facts.appointmentCounts, {
+    confirmed: 3,
+    completed: 1,
+    cancelled: 1,
+    byLocalDate: [
+      { localDate: "2026-04-09", confirmedCount: 1, completedCount: 0, cancelledCount: 1 },
+      { localDate: "2026-04-14", confirmedCount: 2, completedCount: 1, cancelledCount: 0 }
+    ]
+  });
+  assert.deepEqual(createOwnerAssistantProviderInput("ru", facts), {
+    language: "ru",
+    task: "summarize_calendar",
+    facts
+  });
+});
+
+test("memory calendar summaries use each appointment's saved local date and stay workspace-scoped", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(OTHER_WORKSPACE), true);
+  const service = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic schedule service",
+    description: "Synthetic only",
+    durationMinutes: 30,
+    priceMinor: 1000,
+    currency: "USD"
+  });
+  assert.ok(service);
+  const publicSlug = await repository.publicSlugForWorkspace(SYNTHETIC_TENANT_ID);
+  assert.ok(publicSlug);
+  const publicService = (await repository.publicServicesForSlug(publicSlug))?.[0];
+  assert.ok(publicService);
+  const requestId = `br-${"a".repeat(32)}`;
+  assert.equal(await repository.createBookingRequest(publicSlug, {
+    requestId,
+    publicServiceId: publicService.publicServiceId,
+    preferredAt: "2027-03-15T02:30:00.000Z",
+    timezoneOffsetMinutes: 480,
+    clientName: "Synthetic Calendar Client",
+    contactMethod: "email",
+    contactValue: "calendar@example.test",
+    consentVersion: BOOKING_CONSENT_NOTICE.version,
+    consentedAtSeconds: NOW_SECONDS,
+    revocationTokenHash: "a".repeat(64)
+  }), true);
+  assert.ok(await repository.createAvailabilityWindow(SYNTHETIC_TENANT_ID, {
+    startsAt: "2027-03-15T02:00:00.000Z",
+    endsAt: "2027-03-15T04:00:00.000Z"
+  }));
+  assert.equal((await repository.confirmBookingRequest(SYNTHETIC_TENANT_ID, requestId, {
+    startAt: "2027-03-15T02:30:00.000Z",
+    utcOffsetMinutes: 480
+  })).status, "confirmed");
+  assert.deepEqual(await repository.summarizeAppointments(SYNTHETIC_TENANT_ID, {
+    fromDate: "2027-03-15",
+    toDate: "2027-03-15"
+  }), [{ localDate: "2027-03-15", confirmedCount: 1, completedCount: 0, cancelledCount: 0 }]);
+  assert.deepEqual(await repository.summarizeAppointments(OTHER_WORKSPACE, {
+    fromDate: "2027-03-15",
+    toDate: "2027-03-15"
+  }), []);
 });
 
 test("assistant facts show exact currency values without exposing ledger notes", () => {
@@ -747,6 +831,13 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
   assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
   assert.equal(await repository.createWorkspace(OTHER_WORKSPACE), true);
   assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  let summarizedWorkspace = "";
+  let summarizedRange = "";
+  repository.summarizeAppointments = async (workspaceId, period) => {
+    summarizedWorkspace = workspaceId;
+    summarizedRange = `${period.fromDate}/${period.toDate}`;
+    return [{ localDate: "2026-04-14", confirmedCount: 2, completedCount: 1, cancelledCount: 0 }];
+  };
   const ownerService = await repository.createService(SYNTHETIC_TENANT_ID, {
     title: "Synthetic owner consultation",
     description: "Fictional owner service description",
@@ -926,6 +1017,34 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     ]);
     assert.equal(providerCalls, 1, "mock mode must not call a provider");
 
+    const mockCalendarResponse = await fetch(`${origin}/api/owner/assistant/query`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "mock",
+        question: "Show my appointment schedule",
+        fromDate: "2026-04-01",
+        toDate: "2026-04-30"
+      })
+    });
+    assert.equal(mockCalendarResponse.status, 200);
+    const calendar = await mockCalendarResponse.json() as {
+      answer: string;
+      facts: { intent: string; appointmentCounts: unknown };
+    };
+    assert.equal(calendar.facts.intent, "calendar_summary");
+    assert.deepEqual(calendar.facts.appointmentCounts, {
+      confirmed: 2,
+      completed: 1,
+      cancelled: 0,
+      byLocalDate: [{ localDate: "2026-04-14", confirmedCount: 2, completedCount: 1, cancelledCount: 0 }]
+    });
+    assert.match(calendar.answer, /3 calendar entries/u);
+    assert.equal(summarizedWorkspace, SYNTHETIC_TENANT_ID);
+    assert.equal(summarizedRange, "2026-04-01/2026-04-30");
+    assert.doesNotMatch(JSON.stringify(calendar), /Synthetic Client Alice|appointmentId|clientName/);
+    assert.equal(providerCalls, 1, "calendar mock must not call a provider");
+
     const openAiPreviewResponse = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -940,6 +1059,43 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     assert.equal(openAiAnswer.status, 200);
     assert.equal(providerCalls, 2);
     assert.equal(providerUrl, "https://api.openai.com/v1/responses");
+
+    const calendarQuestion = "What does my appointment schedule look like?";
+    const calendarPreviewResponse = await fetch(`${origin}/api/owner/assistant/query`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "xai",
+        question: calendarQuestion,
+        fromDate: "2026-04-01",
+        toDate: "2026-04-30"
+      })
+    });
+    assert.equal(calendarPreviewResponse.status, 200);
+    const calendarPreview = await calendarPreviewResponse.json() as {
+      providerInput: { task: string; facts: unknown };
+      factsHash: string;
+    };
+    assert.equal(calendarPreview.providerInput.task, "summarize_calendar");
+    assert.doesNotMatch(JSON.stringify(calendarPreview.providerInput), /Synthetic Client Alice|appointmentId|clientName|contactValue/);
+    const calendarAnswerResponse = await fetch(`${origin}/api/owner/assistant/query`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-calendar-xai-001" },
+      body: JSON.stringify({
+        provider: "xai",
+        question: calendarQuestion,
+        fromDate: "2026-04-01",
+        toDate: "2026-04-30",
+        approvedFactsHash: calendarPreview.factsHash
+      })
+    });
+    assert.equal(calendarAnswerResponse.status, 200);
+    assert.equal(providerCalls, 3);
+    assert.equal(providerUrl, "https://api.x.ai/v1/responses");
+    const calendarProviderContent = providerPayload?.input?.[1]?.content;
+    assert.match(calendarProviderContent ?? "", /summarize_calendar/u);
+    assert.match(calendarProviderContent ?? "", /2026-04-14/u);
+    assert.doesNotMatch(calendarProviderContent ?? "", /Synthetic Client Alice|appointmentId|clientName|contactValue|contactMethod/u);
 
     const invalidTenantSelector = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",

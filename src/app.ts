@@ -392,12 +392,20 @@ export function createAppServer(options: AppOptions): Server {
         }
         const facts = input.intent === "services"
           ? createOwnerAssistantFacts("services", await repository.listServices(access.session.workspaceId))
-          : createOwnerAssistantFacts(
-            "ledger_summary",
-            [],
-            input.period,
-            await repository.summarizeLedgerEntries(access.session.workspaceId, input.period!)
-          );
+          : input.intent === "ledger_summary"
+            ? createOwnerAssistantFacts(
+              "ledger_summary",
+              [],
+              input.period,
+              await repository.summarizeLedgerEntries(access.session.workspaceId, input.period!)
+            )
+            : createOwnerAssistantFacts(
+              "calendar_summary",
+              [],
+              input.period,
+              [],
+              await repository.summarizeAppointments(access.session.workspaceId, input.period!)
+            );
         const providerInput = createOwnerAssistantProviderInput(input.language, facts);
         const factsHash = hashOwnerAssistantProviderInput(input.provider, providerInput);
 

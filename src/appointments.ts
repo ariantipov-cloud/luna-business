@@ -17,6 +17,18 @@ export interface AppointmentCalendarRecord {
   status: "confirmed" | "cancelled" | "completed";
 }
 
+export interface AppointmentCalendarPeriod {
+  fromDate: string;
+  toDate: string;
+}
+
+export interface AppointmentDailySummaryRecord {
+  localDate: string;
+  confirmedCount: number;
+  completedCount: number;
+  cancelledCount: number;
+}
+
 export interface ConfirmedAppointmentInterval {
   startAt: string;
   endAt: string;
