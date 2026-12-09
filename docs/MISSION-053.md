@@ -30,12 +30,16 @@ existing mappings safely accept their first update after upgrade. The regular
   its older connect event, a later valid reconnect, preservation of consent
   after a stale disconnect, and a lower update ID after the one-week reset
   interval.
-- Focused update, PostgreSQL repository, and Business-chat AI checks passed:
-  21/21. The full suite passed: 128/128.
+- Focused update and PostgreSQL repository checks passed: 18/18. The full suite
+  (including Business-chat AI checks) passed: 128/128.
 - TypeScript typecheck, lint, browser JavaScript syntax checks, secret scan, and
   `git diff --check` passed.
 - Migration `0014` applied, rolled back, and reapplied in local PGlite tests.
-  No Railway migration or live Telegram check was performed in this mission.
+- GitHub Actions CI run #94 passed for commit `ef384fd3c3ee91768ccd98b6821acd67a5bc5068`.
+- Railway Development deployment `f34cfb04-b330-41dc-9633-66ab1e9eeae8`
+  succeeded. Its log confirms migration `0014_business_connection_update_order`
+  was applied; the API and PostgreSQL are online, there is no pending Railway
+  work, and `/health` returned HTTP 200.
 - No Telegram message, Bot API request, AI-provider call, or customer data was
   used for these checks. The owner still needs to reconnect the selected
   synthetic test chat to verify the live workspace mapping; that is independent
