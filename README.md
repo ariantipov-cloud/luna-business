@@ -114,8 +114,11 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm check:browser
+pnpm check:secrets
 ```
 
 See [Mission 000](docs/MISSION-000.md) for initial official Telegram findings
 and consent boundaries, [Mission 001](docs/MISSION-001.md) for PostgreSQL
 foundation details, and [Mission 002](docs/MISSION-002.md) for owner sessions.
+Mission [044](docs/MISSION-044.md) documents the repository credential scan
+used by `pnpm check:secrets` and GitHub CI.
