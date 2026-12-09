@@ -72,6 +72,24 @@ export function createAssistantDashboard({
   if (!(form instanceof HTMLFormElement)) return { initialize() {}, loadStatus: async () => {}, reset() {} };
 
   const status = document.getElementById("assistant-provider-status");
+  const messageForm = document.getElementById("assistant-message-form");
+  const messagePurposeInput = messageForm.elements.namedItem("purpose");
+  const messageServiceInput = messageForm.elements.namedItem("serviceId");
+  const messageToneInput = messageForm.elements.namedItem("tone");
+  const messageLanguageInput = messageForm.elements.namedItem("language");
+  const messageProviderInput = messageForm.elements.namedItem("provider");
+  const messageStatus = document.getElementById("assistant-message-status");
+  const messageReview = document.getElementById("assistant-message-review");
+  const messageReviewSummary = document.getElementById("assistant-message-review-summary");
+  const messageReviewFacts = document.getElementById("assistant-message-review-facts");
+  const messageReviewConfirm = document.getElementById("assistant-message-review-confirm");
+  const messagePrepareButton = document.getElementById("assistant-message-prepare");
+  const messageCancelButton = document.getElementById("assistant-message-cancel");
+  const messageResult = document.getElementById("assistant-message-result");
+  const messageResultStatus = document.getElementById("assistant-message-result-status");
+  const messageDraft = document.getElementById("assistant-message-draft");
+  const messageCopyButton = document.getElementById("assistant-message-copy");
+  const messageClearButton = document.getElementById("assistant-message-clear");
   const review = document.getElementById("assistant-review");
   const reviewSummary = document.getElementById("assistant-review-summary");
   const reviewFacts = document.getElementById("assistant-review-facts");
@@ -141,6 +159,10 @@ export function createAssistantDashboard({
   let pendingLedgerProviderReview = null;
   let pendingLedgerEntry = null;
   let ledgerEntryBusy = false;
+  let messageBusy = false;
+  let pendingMessageReview = null;
+  let messageGeneration = 0;
+  let preparedCustomerMessage = "";
   let activeRecognition = null;
   let voiceStarting = false;
   let voiceError = false;
@@ -331,6 +353,172 @@ export function createAssistantDashboard({
     answer.textContent = "";
     resultFacts.replaceChildren();
     result.hidden = true;
+  }
+
+  function currentCustomerMessageRequest() {
+    return {
+      provider: messageProviderInput.value,
+      purpose: messagePurposeInput.value,
+      tone: messageToneInput.value,
+      language: messageLanguageInput.value,
+      serviceId: messageServiceInput.value
+    };
+  }
+
+  function sameCustomerMessageRequest(first, second) {
+    return first.provider === second.provider && first.purpose === second.purpose &&
+      first.tone === second.tone && first.language === second.language && first.serviceId === second.serviceId;
+  }
+
+  function updateCustomerMessageButtons() {
+    messagePrepareButton.disabled = messageBusy || pendingMessageReview === null ||
+      !messageReviewConfirm.checked;
+    messageCancelButton.disabled = messageBusy;
+    messageCopyButton.disabled = messageBusy || preparedCustomerMessage.length === 0;
+    messageClearButton.disabled = messageBusy;
+  }
+
+  function setCustomerMessageBusy(busy) {
+    messageBusy = busy;
+    for (const control of messageForm.querySelectorAll("button, select")) control.disabled = busy;
+    updateCustomerMessageButtons();
+  }
+
+  function clearCustomerMessageDrafts() {
+    messageGeneration += 1;
+    pendingMessageReview = null;
+    messageReview.hidden = true;
+    messageReviewSummary.textContent = "";
+    messageReviewFacts.replaceChildren();
+    messageReviewConfirm.checked = false;
+    preparedCustomerMessage = "";
+    messageDraft.textContent = "";
+    messageResult.hidden = true;
+    messageResultStatus.textContent = "";
+    updateCustomerMessageButtons();
+  }
+
+  function renderCustomerMessageFacts(providerInput) {
+    messageReviewFacts.replaceChildren();
+    const purposes = {
+      service_reply: "Answer a general question about this service",
+      booking_invitation: "Invite someone to book this service",
+      thank_you: "Thank someone for choosing this service",
+      return_visit: "Invite someone to consider this service again"
+    };
+    const tones = { warm: "Warm", professional: "Professional", concise: "Concise" };
+    appendFact(messageReviewFacts, "Message", [
+      purposes[providerInput.purpose] ?? "Selected message purpose",
+      `${tones[providerInput.tone] ?? "Selected tone"} · ${providerInput.language === "ru" ? "Russian" : "English"}`
+    ]);
+    appendFact(messageReviewFacts, providerInput.service.title, [
+      providerInput.service.description,
+      providerInput.service.descriptionTruncated ? "Service description shortened to 300 characters." : ""
+    ]);
+  }
+
+  function showCustomerMessageFailure(error) {
+    if (error?.status === 400) {
+      messageStatus.textContent = "Choose an active service and review its business details before continuing.";
+    } else if (error?.status === 404) {
+      messageStatus.textContent = "That service is no longer active. Choose another service and review again.";
+    } else if (error?.status === 409) {
+      clearCustomerMessageDrafts();
+      messageStatus.textContent = "The selected service facts changed or live AI is disabled. Review again; no draft was prepared.";
+    } else if (error?.status === 503) {
+      messageStatus.textContent = "The assistant or selected provider is unavailable. No message draft was prepared.";
+    } else if (error?.status === 502) {
+      messageStatus.textContent = "The selected AI provider could not prepare a valid draft. No message was sent.";
+    } else {
+      messageStatus.textContent = "The message draft could not be prepared. No message was sent.";
+    }
+  }
+
+  async function previewCustomerMessage(event) {
+    event.preventDefault();
+    if (!requireActiveSession()) return;
+    clearCustomerMessageDrafts();
+    const body = currentCustomerMessageRequest();
+    const generation = messageGeneration;
+    messageStatus.textContent = "";
+    setCustomerMessageBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/message-draft", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+      if (generation !== messageGeneration) return;
+      if (data.previewOnly !== true || data.provider !== body.provider ||
+          data.providerInput?.task !== "draft_customer_message" ||
+          typeof data.factsHash !== "string" || !/^[a-f0-9]{64}$/.test(data.factsHash) ||
+          !sameCustomerMessageRequest(body, currentCustomerMessageRequest())) {
+        messageStatus.textContent = "The service facts changed. Review the current selection again.";
+        return;
+      }
+      pendingMessageReview = { body, factsHash: data.factsHash };
+      messageReviewSummary.textContent = body.provider === "mock"
+        ? "Review the exact service facts below. After you approve, LUNA will prepare a local draft without calling an AI provider."
+        : `Review the exact service facts below. After you approve, they will be sent to ${PROVIDER_NAMES[body.provider]} to prepare one draft. LUNA will not send it to a customer.`;
+      renderCustomerMessageFacts(data.providerInput);
+      messageReview.hidden = false;
+      messageStatus.textContent = "Nothing has been prepared or sent yet.";
+      updateCustomerMessageButtons();
+    } catch (error) {
+      if (generation === messageGeneration) showCustomerMessageFailure(error);
+    } finally {
+      if (generation === messageGeneration) setCustomerMessageBusy(false);
+    }
+  }
+
+  async function prepareCustomerMessage() {
+    if (!requireActiveSession() || pendingMessageReview === null || !messageReviewConfirm.checked) return;
+    const current = currentCustomerMessageRequest();
+    if (!sameCustomerMessageRequest(pendingMessageReview.body, current)) {
+      clearCustomerMessageDrafts();
+      messageStatus.textContent = "The selected purpose, service, tone, language, or provider changed. Review again.";
+      return;
+    }
+    const generation = messageGeneration;
+    const body = { ...pendingMessageReview.body, approvedFactsHash: pendingMessageReview.factsHash };
+    setCustomerMessageBusy(true);
+    try {
+      const data = await requestJson("/api/owner/assistant/message-draft", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+      if (generation !== messageGeneration) return;
+      if (data.provider !== body.provider || typeof data.draft !== "string" ||
+          data.draft.length === 0 || data.draft.length > 800) {
+        messageStatus.textContent = "The message draft could not be verified. No message was sent.";
+        return;
+      }
+      pendingMessageReview = null;
+      messageReview.hidden = true;
+      messageReviewConfirm.checked = false;
+      preparedCustomerMessage = data.draft;
+      messageDraft.textContent = data.draft;
+      messageResult.hidden = false;
+      messageResultStatus.textContent = data.provider === "mock"
+        ? "Prepared locally. No AI provider was called. Review and copy it if you choose; LUNA will not send it."
+        : `Prepared by ${PROVIDER_NAMES[data.provider]}. Review and copy it if you choose; LUNA will not send it.`;
+      messageStatus.textContent = "Draft ready for your review. It has not been saved or sent.";
+      updateCustomerMessageButtons();
+    } catch (error) {
+      if (generation === messageGeneration) showCustomerMessageFailure(error);
+    } finally {
+      if (generation === messageGeneration) setCustomerMessageBusy(false);
+    }
+  }
+
+  async function copyCustomerMessageDraft() {
+    if (preparedCustomerMessage.length === 0) return;
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") throw new Error("clipboard_unavailable");
+      await navigator.clipboard.writeText(preparedCustomerMessage);
+      messageResultStatus.textContent = "Draft copied. Review it before sending it yourself.";
+    } catch {
+      messageResultStatus.textContent = "Clipboard access is unavailable. You can select and copy the draft manually.";
+    }
   }
 
   function updateAvailabilityActionButtons() {
@@ -778,6 +966,25 @@ export function createAssistantDashboard({
         field.addEventListener("input", () => { clearReview(); clearResult(); });
         field.addEventListener("change", () => { clearReview(); clearResult(); });
       }
+      messageForm.addEventListener("submit", (event) => { void previewCustomerMessage(event); });
+      for (const field of [messagePurposeInput, messageServiceInput, messageToneInput, messageLanguageInput, messageProviderInput]) {
+        field.addEventListener("change", () => {
+          const hadDraft = pendingMessageReview !== null || preparedCustomerMessage.length > 0;
+          clearCustomerMessageDrafts();
+          if (hadDraft) messageStatus.textContent = "The selection changed. Review the service facts again.";
+        });
+      }
+      messageReviewConfirm.addEventListener("change", updateCustomerMessageButtons);
+      messagePrepareButton.addEventListener("click", () => { void prepareCustomerMessage(); });
+      messageCancelButton.addEventListener("click", () => {
+        clearCustomerMessageDrafts();
+        messageStatus.textContent = "Message draft cancelled. Nothing was prepared or sent.";
+      });
+      messageCopyButton.addEventListener("click", () => { void copyCustomerMessageDraft(); });
+      messageClearButton.addEventListener("click", () => {
+        clearCustomerMessageDrafts();
+        messageStatus.textContent = "Draft cleared. Nothing was sent.";
+      });
       reviewConfirm.addEventListener("change", () => {
         confirmButton.disabled = voiceInProgress() || assistantBusy || !reviewConfirm.checked;
       });
@@ -835,8 +1042,37 @@ export function createAssistantDashboard({
       });
     },
     async loadStatus() {
-      try {
-        const data = await requestJson("/api/owner/marketing/status");
+      const [statusResult, serviceResult] = await Promise.allSettled([
+        requestJson("/api/owner/marketing/status"),
+        requestJson("/api/owner/services")
+      ]);
+      if (serviceResult.status === "fulfilled" && Array.isArray(serviceResult.value.services)) {
+        messageServiceInput.replaceChildren();
+        const activeServices = serviceResult.value.services.filter((service) => service?.isActive === true &&
+          typeof service.serviceId === "string" && typeof service.title === "string");
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = activeServices.length === 0 ? "No active services" : "Choose a service";
+        messageServiceInput.append(placeholder);
+        for (const service of activeServices) {
+          const option = document.createElement("option");
+          option.value = service.serviceId;
+          option.textContent = service.title;
+          messageServiceInput.append(option);
+        }
+        messageServiceInput.disabled = activeServices.length === 0;
+        if (activeServices.length === 0) messageStatus.textContent = "Add an active service before preparing a customer message.";
+      } else {
+        messageServiceInput.replaceChildren();
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "Services could not be loaded";
+        messageServiceInput.append(option);
+        messageServiceInput.disabled = true;
+        messageStatus.textContent = "The active service list could not be loaded. Try refreshing the dashboard.";
+      }
+      if (statusResult.status === "fulfilled") {
+        const data = statusResult.value;
         for (const provider of ["openai", "xai"]) {
           const option = providerInput.querySelector(`option[value="${provider}"]`);
           const ready = data.liveRequestsEnabled === true && data.providers?.[provider]?.configured === true;
@@ -848,13 +1084,16 @@ export function createAssistantDashboard({
           const ledgerEntryOption = ledgerEntryProviderInput.querySelector(`option[value="${provider}"]`);
           ledgerEntryOption.disabled = !ready;
           if (!ready && ledgerEntryProviderInput.value === provider) ledgerEntryProviderInput.value = "mock";
+          const messageProviderOption = messageProviderInput.querySelector(`option[value="${provider}"]`);
+          messageProviderOption.disabled = !ready;
+          if (!ready && messageProviderInput.value === provider) messageProviderInput.value = "mock";
         }
         if (!data.liveRequestsEnabled) {
           status.textContent = "Live AI requests are disabled. You can use the local preview without spending provider credits.";
         } else {
           status.textContent = "Live AI requests are available only after reviewing and approving the exact facts for each request.";
         }
-      } catch {
+      } else {
         status.textContent = "AI setup status could not be checked. Local preview remains available.";
       }
     },
@@ -866,6 +1105,10 @@ export function createAssistantDashboard({
       toInput.value = localIsoDate(today);
       clearReview();
       clearResult();
+      messageForm.reset();
+      setCustomerMessageBusy(false);
+      clearCustomerMessageDrafts();
+      messageStatus.textContent = "";
       availabilityForm.reset();
       clearAvailabilityDrafts();
       availabilityFormStatus.textContent = "";

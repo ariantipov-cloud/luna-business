@@ -21,6 +21,7 @@ const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
 const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
 const assistantLedgerEntryForm = document.getElementById("assistant-ledger-entry-form");
+const assistantMessageForm = document.getElementById("assistant-message-form");
 const ledgerPeriodForm = document.getElementById("ledger-period-form");
 const ledgerEntryForm = document.getElementById("ledger-entry-form");
 const ledgerSummaryList = document.getElementById("ledger-summary-list");
@@ -1490,6 +1491,7 @@ async function logout() {
     clearDirty(availabilityForm);
     clearDirty(assistantAvailabilityForm);
     clearDirty(assistantLedgerEntryForm);
+    clearDirty(assistantMessageForm);
     clearDirty(ledgerEntryForm);
     clearDirty(marketingProfileForm);
     clearDirty(marketingForm);
@@ -1531,6 +1533,7 @@ async function initialize() {
   watchForm(availabilityForm);
   watchForm(assistantAvailabilityForm);
   watchForm(assistantLedgerEntryForm);
+  watchForm(assistantMessageForm);
   watchForm(ledgerEntryForm);
   watchForm(marketingForm);
   watchForm(marketingProfileForm);

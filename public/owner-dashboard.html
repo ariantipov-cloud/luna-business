@@ -202,6 +202,68 @@
               <div id="assistant-result-facts" class="assistant-facts"></div>
               <p class="field-hint">Review the figures against your records. LUNA has read-only access here; it cannot change or send anything.</p>
             </section>
+            <section class="assistant-action" aria-labelledby="assistant-message-title">
+              <h3 id="assistant-message-title" class="subsection-title">Draft a customer message</h3>
+              <p class="field-hint">Prepare one general message from the selected service title and description. Service prices and customer requests, names, chats, bookings, or appointments are not included. Review the exact facts before preparing it; the draft is not saved or sent and you decide whether to copy and send it yourself.</p>
+              <form id="assistant-message-form" class="form-stack">
+                <label>Message purpose
+                  <select name="purpose" required>
+                    <option value="service_reply">Answer a general question about this service</option>
+                    <option value="booking_invitation">Invite someone to book this service</option>
+                    <option value="thank_you">Thank someone for choosing this service</option>
+                    <option value="return_visit">Invite someone to consider this service again</option>
+                  </select>
+                </label>
+                <label>Service
+                  <select name="serviceId" required>
+                    <option value="">Loading active services…</option>
+                  </select>
+                </label>
+                <div class="field-row">
+                  <label>Tone
+                    <select name="tone" required>
+                      <option value="warm">Warm</option>
+                      <option value="professional">Professional</option>
+                      <option value="concise">Concise</option>
+                    </select>
+                  </label>
+                  <label>Language
+                    <select name="language" required>
+                      <option value="ru">Russian</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                </div>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Local mock — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review service facts</button>
+              </form>
+              <p id="assistant-message-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-message-review" class="assistant-review" aria-labelledby="assistant-message-review-title" hidden>
+                <h4 id="assistant-message-review-title" class="subsection-title">Review before preparing</h4>
+                <p id="assistant-message-review-summary" class="field-hint"></p>
+                <div id="assistant-message-review-facts" class="assistant-facts"></div>
+                <label class="checkbox-label"><input id="assistant-message-review-confirm" type="checkbox"><span>I reviewed the exact service facts and approve preparing one general message draft. I understand that LUNA will not send it.</span></label>
+                <div class="button-row">
+                  <button id="assistant-message-prepare" class="button button-primary" type="button" disabled>Prepare reviewed draft</button>
+                  <button id="assistant-message-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-message-result" class="assistant-result" aria-labelledby="assistant-message-result-title" hidden>
+                <h4 id="assistant-message-result-title" class="subsection-title">Message draft</h4>
+                <p id="assistant-message-result-status" class="field-hint" role="status" aria-live="polite"></p>
+                <pre id="assistant-message-draft" class="assistant-action-command"></pre>
+                <div class="button-row">
+                  <button id="assistant-message-copy" class="button button-primary" type="button" disabled>Copy draft</button>
+                  <button id="assistant-message-clear" class="button button-quiet" type="button">Clear draft</button>
+                </div>
+              </section>
+            </section>
             <section class="assistant-action" aria-labelledby="assistant-action-title">
               <h3 id="assistant-action-title" class="subsection-title">Prepare an availability window</h3>
               <p class="field-hint">LUNA can prepare one calendar window from your command. It does not load client or appointment records. Do not include client names, contact details, or chat text. Review the exact command before sending it to OpenAI or Grok; the window is added only after a separate confirmation.</p>

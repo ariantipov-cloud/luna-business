@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createAppServer } from "../src/app.ts";
 import {
+  createMockOwnerCustomerMessageDraft,
+  createOwnerCustomerMessageProviderInput,
   createOwnerAssistantFacts,
+  hashOwnerCustomerMessageProviderInput,
   hashOwnerAvailabilityWindow,
   parseMockOwnerAvailabilityWindow,
   parseOwnerAvailabilityCommandRequest,
@@ -13,7 +16,9 @@ import {
   parseOwnerLedgerEntryCommandRequest,
   parseOwnerLedgerEntryConfirmation,
   parseOwnerLedgerEntryDraft,
-  parseOwnerAssistantRequest
+  parseOwnerAssistantRequest,
+  parseOwnerCustomerMessageDraft,
+  parseOwnerCustomerMessageRequest
 } from "../src/assistant.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
@@ -26,6 +31,60 @@ import {
 
 const NOW_SECONDS = 1_800_000_000;
 const OTHER_WORKSPACE = "tenant_assistant_other";
+
+test("customer message assistant accepts only fixed purpose, tone, language and service choices", () => {
+  const request = parseOwnerCustomerMessageRequest({
+    provider: "mock",
+    purpose: "booking_invitation",
+    tone: "warm",
+    language: "en",
+    serviceId: "17"
+  });
+  assert.deepEqual(request, {
+    provider: "mock",
+    purpose: "booking_invitation",
+    tone: "warm",
+    language: "en",
+    serviceId: "17"
+  });
+  for (const value of [
+    { provider: "mock", purpose: "free_text", tone: "warm", language: "en", serviceId: "17" },
+    { provider: "mock", purpose: "thank_you", tone: "invented", language: "en", serviceId: "17" },
+    { provider: "mock", purpose: "thank_you", tone: "warm", language: "fr", serviceId: "17" },
+    { provider: "mock", purpose: "thank_you", tone: "warm", language: "en", serviceId: "017" },
+    { provider: "mock", purpose: "thank_you", tone: "warm", language: "en", serviceId: "17", workspaceId: OTHER_WORKSPACE }
+  ]) assert.equal(parseOwnerCustomerMessageRequest(value), undefined);
+
+  const service = {
+    serviceId: "17",
+    title: "Synthetic Consultation",
+    description: "D".repeat(350),
+    durationMinutes: 60,
+    priceMinor: 12_500,
+    currency: "USD",
+    isActive: true
+  };
+  const providerInput = createOwnerCustomerMessageProviderInput(request!, service);
+  assert.equal(providerInput.task, "draft_customer_message");
+  assert.equal(providerInput.service.description.length, 300);
+  assert.equal(providerInput.service.descriptionTruncated, true);
+  assert.equal("priceMinor" in providerInput.service, false);
+  const hash = hashOwnerCustomerMessageProviderInput(SYNTHETIC_TENANT_ID, "mock", providerInput);
+  assert.notEqual(hash, hashOwnerCustomerMessageProviderInput(OTHER_WORKSPACE, "mock", providerInput));
+  assert.notEqual(hash, hashOwnerCustomerMessageProviderInput(SYNTHETIC_TENANT_ID, "openai", providerInput));
+
+  assert.equal(parseOwnerCustomerMessageDraft(JSON.stringify({ draft: "Hello! I would be happy to help." })),
+    "Hello! I would be happy to help.");
+  for (const output of [
+    "Here is your draft: hello",
+    JSON.stringify({ draft: "The price is 25 USD." }),
+    JSON.stringify({ draft: "Write to me at owner@example.test." }),
+    JSON.stringify({ draft: "Book here https://example.test." }),
+    JSON.stringify({ draft: "Hello", send: true })
+  ]) assert.equal(parseOwnerCustomerMessageDraft(output), undefined);
+
+  assert.match(createMockOwnerCustomerMessageDraft(providerInput), /Synthetic Consultation/);
+});
 
 test("availability assistant accepts only bounded commands and strict explicit windows", () => {
   assert.deepEqual(parseOwnerAvailabilityCommandRequest({
@@ -918,4 +977,229 @@ test("owner assistant rejects AI commentary containing unverified numeric claims
     () => generator.answerOwnerAssistant("openai", { task: "summarize_ledger", language: "en", facts: {} }),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "provider_failed"
   );
+});
+
+test("customer message draft requires exact owner review, stays tenant-scoped, and never sends", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.createWorkspace(OTHER_WORKSPACE), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner("700000002", OTHER_WORKSPACE), true);
+  const service = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic Consultation",
+    description: "A fictional service description for the owner workspace.",
+    durationMinutes: 45,
+    priceMinor: 12_500,
+    currency: "USD"
+  });
+  const otherService = await repository.createService(OTHER_WORKSPACE, {
+    title: "Other Tenant Private Service",
+    description: "Must never appear in the signed-in owner's provider input.",
+    durationMinutes: 30,
+    priceMinor: 45_000,
+    currency: "EUR"
+  });
+  assert.ok(service && otherService);
+
+  const calls: Array<{ url: string; input: string; store?: boolean; maxOutputTokens?: number }> = [];
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async (url, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        input: Array<{ content?: string }>;
+        store?: boolean;
+        max_output_tokens?: number;
+      };
+      calls.push({
+        url: String(url),
+        input: payload.input[1]?.content ?? "",
+        ...(payload.store === undefined ? {} : { store: payload.store }),
+        ...(payload.max_output_tokens === undefined ? {} : { maxOutputTokens: payload.max_output_tokens })
+      });
+      return new Response(JSON.stringify({ output_text: JSON.stringify({
+        draft: "Hello! I would be happy to tell you more about this service."
+      }) }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const server = createAppServer({
+    webhookSecret: "synthetic-customer-message-test-only",
+    botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_customer_message_bot",
+    repository,
+    marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const cookies = new Map<string, string>();
+    for (const ownerId of [700_000_001, 700_000_002]) {
+      const login = await fetch(`${origin}/api/mini-app/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS, ownerId) })
+      });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+      assert.ok(cookie);
+      cookies.set(String(ownerId), cookie);
+    }
+    const ownerCookie = cookies.get("700000001");
+    assert.ok(ownerCookie);
+
+    const baseRequest = {
+      provider: "openai",
+      purpose: "service_reply",
+      tone: "warm",
+      language: "en",
+      serviceId: service.serviceId
+    };
+    const unauthorized = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(baseRequest)
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const previewResponse = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify(baseRequest)
+    });
+    assert.equal(previewResponse.status, 200);
+    const preview = await previewResponse.json() as {
+      previewOnly: boolean;
+      provider: string;
+      providerInput: { task: string; service: { title: string; description: string }; purpose: string };
+      factsHash: string;
+    };
+    assert.equal(preview.previewOnly, true);
+    assert.equal(preview.provider, "openai");
+    assert.equal(preview.providerInput.task, "draft_customer_message");
+    assert.equal(preview.providerInput.service.title, "Synthetic Consultation");
+    assert.equal(preview.providerInput.service.description, "A fictional service description for the owner workspace.");
+    assert.equal(preview.providerInput.purpose, "service_reply");
+    assert.doesNotMatch(JSON.stringify(preview.providerInput), /Other Tenant Private Service|Must never appear|12_500|workspaceId/);
+    assert.equal(calls.length, 0, "review must not call a provider");
+
+    const wrongProvider = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, provider: "xai", approvedFactsHash: preview.factsHash })
+    });
+    assert.equal(wrongProvider.status, 409);
+    const crossWorkspaceService = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, serviceId: otherService.serviceId })
+    });
+    assert.equal(crossWorkspaceService.status, 404);
+    assert.equal(calls.length, 0);
+
+    await repository.updateService(SYNTHETIC_TENANT_ID, service.serviceId, { title: "Changed Consultation" });
+    const staleReview = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, approvedFactsHash: preview.factsHash })
+    });
+    assert.equal(staleReview.status, 409);
+    assert.equal(calls.length, 0, "changed service facts must not reach a provider");
+
+    const refreshed = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify(baseRequest)
+    });
+    const refreshedPreview = await refreshed.json() as typeof preview;
+    const prepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, approvedFactsHash: refreshedPreview.factsHash })
+    });
+    assert.equal(prepared.status, 200);
+    const result = await prepared.json() as { provider: string; draft: string };
+    assert.equal(result.provider, "openai");
+    assert.equal(result.draft, "Hello! I would be happy to tell you more about this service.");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.url, "https://api.openai.com/v1/responses");
+    assert.equal(calls[0]?.store, false);
+    assert.equal(calls[0]?.maxOutputTokens, 450);
+    assert.match(calls[0]?.input ?? "", /Changed Consultation/);
+    assert.doesNotMatch(calls[0]?.input ?? "", /Other Tenant Private Service|Must never appear|workspaceId|booking|appointment|chat/iu);
+
+    const mockPreviewResponse = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, provider: "mock" })
+    });
+    const mockPreview = await mockPreviewResponse.json() as typeof preview;
+    const mockPrepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...baseRequest, provider: "mock", approvedFactsHash: mockPreview.factsHash })
+    });
+    assert.equal(mockPrepared.status, 200);
+    assert.match((await mockPrepared.json() as { draft: string }).draft, /Changed Consultation/);
+    assert.equal(calls.length, 1, "mock message drafting must not call a provider");
+
+    const xaiRequest = { ...baseRequest, provider: "xai" };
+    const xaiPreviewResponse = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify(xaiRequest)
+    });
+    const xaiPreview = await xaiPreviewResponse.json() as typeof preview;
+    const xaiPrepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
+      method: "POST",
+      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...xaiRequest, approvedFactsHash: xaiPreview.factsHash })
+    });
+    assert.equal(xaiPrepared.status, 200);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("customer message drafts obey the shared live-request cost gate", async () => {
+  const request = parseOwnerCustomerMessageRequest({
+    provider: "openai",
+    purpose: "service_reply",
+    tone: "warm",
+    language: "en",
+    serviceId: "1"
+  });
+  assert.ok(request);
+  const service = {
+    serviceId: "1",
+    title: "Synthetic Consultation",
+    description: "Synthetic description",
+    durationMinutes: 30,
+    priceMinor: 1_000,
+    currency: "USD",
+    isActive: true
+  };
+  const providerInput = createOwnerCustomerMessageProviderInput(request, service);
+  let calls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: false,
+    openAiApiKey: "synthetic-openai-key",
+    fetcher: async () => {
+      calls += 1;
+      throw new Error("The shared disabled gate must prevent a fetch");
+    }
+  });
+  await assert.rejects(
+    () => generator.draftOwnerCustomerMessage("openai", providerInput),
+    (error: unknown) => error instanceof Error && "code" in error && error.code === "live_disabled"
+  );
+  assert.equal(calls, 0);
 });

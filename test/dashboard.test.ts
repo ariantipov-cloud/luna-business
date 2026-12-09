@@ -63,6 +63,12 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="marketing-example-status"/);
     assert.match(htmlText, /id="assistant-form"/);
     assert.match(htmlText, /id="assistant-review"/);
+    assert.match(htmlText, /id="assistant-message-form"/);
+    assert.match(htmlText, /id="assistant-message-review"/);
+    assert.match(htmlText, /id="assistant-message-review-confirm"/);
+    assert.match(htmlText, /id="assistant-message-draft"/);
+    assert.match(htmlText, /Service prices and customer requests, names, chats, bookings, or appointments are not included/);
+    assert.match(htmlText, /you decide whether to copy and send it yourself/);
     assert.match(htmlText, /id="assistant-voice-button"/);
     assert.match(htmlText, /id="assistant-voice-language"/);
     assert.match(htmlText, /id="assistant-availability-form"/);
@@ -106,6 +112,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /does not send prices, calendar data, client details, or chat messages/);
     assert.match(scriptText, /openMarketingVisuals/);
     assert.match(scriptText, /createMarketingCardModel/);
+    assert.match(scriptText, /watchForm\(assistantMessageForm\)/);
 
     const assistantScript = await fetch(`${origin}/assistant-dashboard.js`);
     assert.equal(assistantScript.status, 200);
@@ -114,6 +121,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const assistantScriptText = await assistantScript.text();
     assert.doesNotMatch(assistantScriptText, /\.innerHTML\b/);
     assert.match(assistantScriptText, /approvedFactsHash/);
+    assert.match(assistantScriptText, /\/api\/owner\/assistant\/message-draft/);
+    assert.match(assistantScriptText, /navigator\.clipboard\.writeText/);
+    assert.match(assistantScriptText, /LUNA will not send it/);
+    assert.doesNotMatch(assistantScriptText, /\/api\/owner\/assistant\/message-draft\/send/);
     assert.match(assistantScriptText, /Your typed or dictated question and customer, chat, booking, and appointment records are not included/);
     assert.match(assistantScriptText, /processLocally = true/);
     assert.match(assistantScriptText, /Recognition\.available/);

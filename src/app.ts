@@ -20,12 +20,14 @@ import { parseServiceInput, parseServicePatch } from "./catalog.ts";
 import {
   createOwnerAvailabilityProviderInput,
   createMockOwnerAssistantAnswer,
+  createOwnerCustomerMessageProviderInput,
   createOwnerAssistantFacts,
   createOwnerAssistantProviderInput,
   createOwnerLedgerEntryProviderInput,
   hashOwnerAvailabilityProviderInput,
   hashOwnerAvailabilityWindow,
   hashOwnerAssistantProviderInput,
+  hashOwnerCustomerMessageProviderInput,
   hashOwnerLedgerEntry,
   hashOwnerLedgerEntryProviderInput,
   parseMockOwnerAvailabilityWindow,
@@ -36,7 +38,8 @@ import {
   parseOwnerLedgerEntryCommandRequest,
   parseOwnerLedgerEntryConfirmation,
   parseOwnerLedgerEntryDraft,
-  parseOwnerAssistantRequest
+  parseOwnerAssistantRequest,
+  parseOwnerCustomerMessageRequest
 } from "./assistant.ts";
 import {
   parseLedgerEntryInput,
@@ -365,6 +368,65 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, statusCode, {
           error: statusCode === 413 ? "payload_too_large"
             : statusCode === 503 ? "owner_assistant_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/assistant/message-draft") {
+      if (requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseOwnerCustomerMessageRequest(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_owner_message_draft_request" });
+          return;
+        }
+        const services = await repository.listServices(access.session.workspaceId);
+        const service = services.find((item) => item.serviceId === input.serviceId && item.isActive);
+        if (service === undefined) {
+          sendJson(response, 404, { error: "active_service_not_found" });
+          return;
+        }
+        const providerInput = createOwnerCustomerMessageProviderInput(input, service);
+        const factsHash = hashOwnerCustomerMessageProviderInput(
+          access.session.workspaceId,
+          input.provider,
+          providerInput
+        );
+        if (input.approvedFactsHash === undefined) {
+          sendJson(response, 200, { previewOnly: true, provider: input.provider, providerInput, factsHash });
+          return;
+        }
+        if (input.approvedFactsHash !== factsHash) {
+          sendJson(response, 409, { error: "owner_message_draft_facts_changed" });
+          return;
+        }
+        const draft = await marketingGenerator.draftOwnerCustomerMessage(input.provider, providerInput);
+        sendJson(response, 200, { provider: input.provider, draft, factsHash });
+      } catch (error) {
+        if (error instanceof MarketingProviderError) {
+          const statusCode = error.code === "live_disabled" ? 409
+            : error.code === "provider_not_configured" ? 503 : 502;
+          const code = error.code === "live_disabled" ? "live_generation_disabled"
+            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
+          sendJson(response, statusCode, { error: code });
+          return;
+        }
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "owner_message_draft_unavailable" : "invalid_request"
         });
       }
       return;

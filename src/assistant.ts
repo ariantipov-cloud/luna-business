@@ -61,6 +61,14 @@ const MAX_OWNER_AVAILABILITY_COMMAND_LENGTH = 500;
 const OWNER_LEDGER_COMMAND_FIELDS = new Set(["provider", "command", "approvedCommandHash"]);
 const OWNER_LEDGER_CONFIRM_FIELDS = new Set(["entry", "approvedEntryHash"]);
 const MAX_OWNER_LEDGER_COMMAND_LENGTH = 500;
+const OWNER_CUSTOMER_MESSAGE_FIELDS = new Set([
+  "provider", "purpose", "tone", "language", "serviceId", "approvedFactsHash"
+]);
+const OWNER_CUSTOMER_MESSAGE_PURPOSES = new Set([
+  "service_reply", "booking_invitation", "thank_you", "return_visit"
+]);
+const OWNER_CUSTOMER_MESSAGE_TONES = new Set(["warm", "professional", "concise"]);
+const MAX_OWNER_CUSTOMER_MESSAGE_LENGTH = 800;
 
 export interface OwnerAvailabilityCommandRequest {
   provider: MarketingProvider;
@@ -101,6 +109,26 @@ export interface OwnerLedgerEntryProviderInput {
 export interface OwnerLedgerEntryConfirmationRequest {
   entry: LedgerEntryInput;
   approvedEntryHash: string;
+}
+
+export type OwnerCustomerMessagePurpose = "service_reply" | "booking_invitation" | "thank_you" | "return_visit";
+export type OwnerCustomerMessageTone = "warm" | "professional" | "concise";
+
+export interface OwnerCustomerMessageRequest {
+  provider: MarketingProvider;
+  purpose: OwnerCustomerMessagePurpose;
+  tone: OwnerCustomerMessageTone;
+  language: OwnerAssistantLanguage;
+  serviceId: string;
+  approvedFactsHash?: string;
+}
+
+export interface OwnerCustomerMessageProviderInput {
+  task: "draft_customer_message";
+  purpose: OwnerCustomerMessagePurpose;
+  tone: OwnerCustomerMessageTone;
+  language: OwnerAssistantLanguage;
+  service: { title: string; description: string; descriptionTruncated: boolean };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -345,6 +373,95 @@ export function hashOwnerLedgerEntry(workspaceId: string, entry: LedgerEntryInpu
     workspaceId,
     entry
   })).digest("hex");
+}
+
+export function parseOwnerCustomerMessageRequest(value: unknown): OwnerCustomerMessageRequest | undefined {
+  if (!isRecord(value) || !hasOnlyFields(value, OWNER_CUSTOMER_MESSAGE_FIELDS) ||
+      (value.provider !== "mock" && value.provider !== "openai" && value.provider !== "xai") ||
+      typeof value.purpose !== "string" || !OWNER_CUSTOMER_MESSAGE_PURPOSES.has(value.purpose) ||
+      typeof value.tone !== "string" || !OWNER_CUSTOMER_MESSAGE_TONES.has(value.tone) ||
+      (value.language !== "ru" && value.language !== "en") ||
+      typeof value.serviceId !== "string" || !/^[1-9][0-9]{0,18}$/.test(value.serviceId)) return undefined;
+  if (value.approvedFactsHash !== undefined &&
+      (typeof value.approvedFactsHash !== "string" || !/^[a-f0-9]{64}$/.test(value.approvedFactsHash))) {
+    return undefined;
+  }
+  return {
+    provider: value.provider,
+    purpose: value.purpose as OwnerCustomerMessagePurpose,
+    tone: value.tone as OwnerCustomerMessageTone,
+    language: value.language,
+    serviceId: value.serviceId,
+    ...(typeof value.approvedFactsHash === "string" ? { approvedFactsHash: value.approvedFactsHash } : {})
+  };
+}
+
+export function createOwnerCustomerMessageProviderInput(
+  request: Pick<OwnerCustomerMessageRequest, "purpose" | "tone" | "language">,
+  service: ServiceRecord
+): OwnerCustomerMessageProviderInput {
+  const description = service.description.slice(0, 300);
+  return {
+    task: "draft_customer_message",
+    purpose: request.purpose,
+    tone: request.tone,
+    language: request.language,
+    service: {
+      title: service.title,
+      description,
+      descriptionTruncated: service.description.length > description.length
+    }
+  };
+}
+
+export function hashOwnerCustomerMessageProviderInput(
+  workspaceId: string,
+  provider: MarketingProvider,
+  input: OwnerCustomerMessageProviderInput
+): string {
+  return createHash("sha256").update(JSON.stringify({
+    task: "prepare_customer_message_draft",
+    workspaceId,
+    provider,
+    input
+  })).digest("hex");
+}
+
+export function createMockOwnerCustomerMessageDraft(input: OwnerCustomerMessageProviderInput): string {
+  const service = `“${input.service.title}”`;
+  const messages = input.language === "ru" ? {
+    service_reply: `Здравствуйте! С удовольствием расскажу подробнее об услуге ${service}. Напишите, если хотите узнать детали.`,
+    booking_invitation: `Здравствуйте! Если вам подходит услуга ${service}, напишите мне — помогу с записью.`,
+    thank_you: `Спасибо, что выбрали услугу ${service}. Обращайтесь снова, когда понадобится.`,
+    return_visit: `Если захотите снова воспользоваться услугой ${service}, напишите мне — помогу подобрать время.`
+  } : {
+    service_reply: `Hello! I’d be happy to tell you more about ${service}. Let me know what you’d like to know.`,
+    booking_invitation: `Hello! If ${service} sounds right for you, send me a message and I’ll help you book.`,
+    thank_you: `Thank you for choosing ${service}. Feel free to reach out whenever you need it again.`,
+    return_visit: `If you’d like ${service} again, send me a message and I’ll help you find a suitable time.`
+  };
+  return messages[input.purpose];
+}
+
+export function parseOwnerCustomerMessageDraft(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 1_200) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || !hasOnlyFields(parsed, new Set(["draft"])) || typeof parsed.draft !== "string") {
+    return undefined;
+  }
+  const draft = parsed.draft.trim();
+  if (draft.length === 0 || draft.length > MAX_OWNER_CUSTOMER_MESSAGE_LENGTH ||
+      /[0-9$€£¥₹₽%]/u.test(draft) ||
+      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(draft) ||
+      /(?:\+|00)\s*\d{1,3}(?:[\s().-]*\d){7,14}\b/u.test(draft) ||
+      /\b\d{10,15}\b/u.test(draft) || /@[A-Z0-9_]{5,32}\b/iu.test(draft) ||
+      /\b(?:https?:\/\/|www\.)\S+/iu.test(draft)) return undefined;
+  return draft;
 }
 
 export function parseOwnerAvailabilityCommandRequest(value: unknown): OwnerAvailabilityCommandRequest | undefined {
