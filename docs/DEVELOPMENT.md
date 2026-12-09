@@ -25,6 +25,7 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
    [Mission 042](MISSION-042.md) exposes whether a Telegram Business connection update has linked an enabled chat connection to the authenticated workspace, so the owner can distinguish webhook delivery from a registered Business account.
     [Mission 043](MISSION-043.md) adds a regression test proving that a Business message received before its connection is mapped to a workspace creates no AI suggestion and makes zero provider calls.
     [Mission 044](MISSION-044.md) adds a no-dependency repository secret scan to local checks and GitHub CI for common provider keys, Telegram tokens, and other credential formats. It reports filenames and categories only; pattern scanning does not replace provider-side key controls or inspect Git history.
+    [Mission 045](MISSION-045.md) distinguishes the Telegram webhook delivery state from the selected Business account's workspace link, and clarifies that Refresh status only checks for the link after the owner reconnects the selected synthetic test chat.
 6. Pilot, measure usefulness and costs, fix defects.
 7. Admin onboarding, subscription and commercial validation. After the account
    and subscription model is defined, implement the separate platform-owner

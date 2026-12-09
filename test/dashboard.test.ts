@@ -70,6 +70,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /Secretary Mode/);
     assert.match(htmlText, /Only Selected Chats/);
     assert.match(htmlText, /leave Reply to Messages and other permissions off/);
+    assert.match(htmlText, /press “Refresh status” to check whether Telegram sent its Business account link to LUNA/);
+    assert.match(htmlText, /id="telegram-webhook-check"[^>]*>Refresh status/);
     assert.match(htmlText, /does not enable AI or send replies/);
     assert.match(htmlText, /id="assistant-message-review"/);
     assert.match(htmlText, /id="assistant-message-review-confirm"/);
@@ -107,6 +109,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const scriptText = await script.text();
     assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
     assert.doesNotMatch(scriptText, /\.innerHTML\b/);
+    assert.match(scriptText, /confirms update delivery only; the selected Business account must also be linked below/);
+    assert.match(scriptText, /Until linked, LUNA cannot match this chat or send it for AI analysis/);
     assert.match(scriptText, /credentials:\s*"same-origin"/);
     assert.match(scriptText, /marketingProviderStatus/);
     assert.match(scriptText, /marketingDraft\.textContent = result\.draft/);
@@ -329,6 +333,6 @@ test("browser dashboard script is a local static asset", async () => {
   const script = await readFile(new URL("../public/owner-dashboard.js", import.meta.url), "utf8");
   assert.match(script, /async function initialize\(\)/);
   assert.match(script, /window\.confirm\("Cancel this appointment\?/);
-  assert.match(script, /disconnect and reconnect LUNA Business for this selected test chat/);
+  assert.match(script, /disconnect and reconnect LUNA Business for only this selected test chat/);
   assert.match(script, /loadBusinessChatAiStatus\(\),\s*loadBusinessChatAiSuggestions\(\)/);
 });

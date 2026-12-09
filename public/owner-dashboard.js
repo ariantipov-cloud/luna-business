@@ -1432,8 +1432,8 @@ function selectedBusinessChatAiProviderReady() {
 function renderBusinessChatAiStatus() {
   const providers = businessChatAiStatus?.providers ?? {};
   telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
-    ? "Telegram Business account is registered with this LUNA workspace."
-    : "LUNA has not received the Telegram Business account link yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business for this selected test chat. Keep “Only selected chats” and “Read messages” only. LUNA will not send client replies.";
+    ? "The Telegram Business account is linked to this LUNA workspace. Each chat still needs its own client opt-in before AI analysis."
+    : "The Telegram Business account is not linked to this workspace yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business for only this selected test chat. Keep “Only selected chats” and “Read messages” only, then press “Refresh status” below. Until linked, LUNA cannot match this chat or send it for AI analysis.";
   const enabledNames = [
     providers.openai?.enabled ? "OpenAI" : "",
     providers.xai?.enabled ? "xAI (Grok)" : ""
@@ -1486,7 +1486,7 @@ function renderTelegramWebhookStatus() {
   } else if (!telegramWebhookStatus.secretConfigured) {
     telegramWebhookStatusLabel.textContent = "The protected webhook setting is missing on the server. Connection is not ready.";
   } else if (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled) {
-    telegramWebhookStatusLabel.textContent = "Telegram Business updates are connected to LUNA.";
+    telegramWebhookStatusLabel.textContent = "The server webhook is connected for Telegram Business updates. This confirms update delivery only; the selected Business account must also be linked below.";
   } else if (telegramWebhookStatus.registered) {
     telegramWebhookStatusLabel.textContent = "LUNA is connected, but Telegram Business update types need to be enabled.";
   } else {

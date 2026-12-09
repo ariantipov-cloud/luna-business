@@ -497,13 +497,13 @@
                 <ol>
                   <li>In @BotFather, select your bot under /mybots, then open Bot Settings and turn on Secretary Mode.</li>
                   <li>In Telegram Settings → Telegram Business → Chatbots, connect this bot and choose Only Selected Chats. Start with one test chat. For suggestions only, leave Reply to Messages and other permissions off.</li>
-                  <li>Return here and check the connection. Connect for test only when Telegram is not using a different webhook. This sends Business updates to LUNA; it does not enable AI or send replies.</li>
+                  <li>After connecting or reconnecting the selected test chat, return here and press “Refresh status” to check whether Telegram sent its Business account link to LUNA. Connect for test only when Telegram is not using a different webhook. This does not enable AI or send replies.</li>
                 </ol>
               </details>
               <p id="telegram-webhook-status" class="field-hint" role="status" aria-live="polite">Checking Telegram connection…</p>
               <p id="telegram-business-mapping-status" class="field-hint" role="status" aria-live="polite">Checking Telegram Business account link…</p>
               <div class="button-row">
-                <button id="telegram-webhook-check" class="button button-quiet" type="button">Check connection</button>
+                <button id="telegram-webhook-check" class="button button-quiet" type="button">Refresh status</button>
                 <button id="telegram-webhook-connect" class="button button-primary" type="button" disabled>Connect for test</button>
                 <button id="telegram-webhook-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button>
               </div>
