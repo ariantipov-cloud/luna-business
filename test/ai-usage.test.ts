@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { createPostgresTenantRepository } from "../src/database.ts";
+import { AiUsageBudgetGuard, AiUsageError } from "../src/ai-usage.ts";
+import { runMigrations } from "../src/migrations.ts";
+import type { SqlClient, SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
+
+const MODELS = { openai: "synthetic-openai-model", xai: "synthetic-xai-model" };
+const LIMITS = {
+  AI_GLOBAL_MONTHLY_BUDGET_USD: "0.010000",
+  AI_WORKSPACE_MONTHLY_BUDGET_USD: "0.010000",
+  AI_OPENAI_PRICING_MODEL: MODELS.openai,
+  AI_OPENAI_INPUT_USD_PER_MILLION_TOKENS: "10",
+  AI_OPENAI_OUTPUT_USD_PER_MILLION_TOKENS: "10",
+  AI_OPENAI_FIXED_FEE_USD_PER_REQUEST: "0",
+  AI_XAI_PRICING_MODEL: MODELS.xai,
+  AI_XAI_INPUT_USD_PER_MILLION_TOKENS: "10",
+  AI_XAI_OUTPUT_USD_PER_MILLION_TOKENS: "10",
+  AI_XAI_FIXED_FEE_USD_PER_REQUEST: "0"
+};
+const FIXED_TIME = new Date("2026-12-09T10:00:00.000Z");
+
+function createPostgresHarness(): { database: PGlite; pool: SqlPool } {
+  const database = new PGlite();
+  const query = async <Row extends Record<string, unknown> = Record<string, unknown>>(
+    sql: string,
+    parameters?: readonly unknown[]
+  ): Promise<SqlQueryResult<Row>> => {
+    const result = await database.query<Row>(sql, parameters === undefined ? undefined : [...parameters] as never[]);
+    return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length };
+  };
+  const client: SqlClient = { query, release: () => undefined };
+  const pool: SqlPool = { query, connect: async () => client, end: () => database.close() };
+  return { database, pool };
+}
+
+function request(workspaceId: string, idempotencyKey: string) {
+  return {
+    workspaceId,
+    idempotencyKey,
+    feature: "marketing_campaign" as const,
+    provider: "openai" as const,
+    model: MODELS.openai,
+    requestBody: "synthetic body",
+    maxOutputTokens: 100
+  };
+}
+
+test("AI usage accounting enforces the global limit and isolates monthly totals", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_a");
+    await repository.createWorkspace("tenant_ai_b");
+    const guard = new AiUsageBudgetGuard(repository, LIMITS, MODELS);
+
+    const reservation = await guard.reserve(
+      request("tenant_ai_a", "request-idempotency-a-0001"), FIXED_TIME
+    );
+    const changedPriceGuard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_OPENAI_INPUT_USD_PER_MILLION_TOKENS: "11"
+    }, MODELS);
+    await assert.rejects(
+      changedPriceGuard.reserve(request("tenant_ai_a", "request-idempotency-a-0002"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "policy_changed"
+    );
+    await assert.rejects(
+      guard.reserve(request("tenant_ai_b", "request-idempotency-b-0001"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "budget_exceeded"
+    );
+
+    await guard.complete(reservation, { inputTokens: 20, outputTokens: 10 }, FIXED_TIME);
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_a", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "0.010000",
+      spentUsd: "0.000300",
+      reservedUsd: "0.000000",
+      requestCount: 1
+    });
+    assert.deepEqual(await guard.workspaceSummary("tenant_ai_b", FIXED_TIME), {
+      configured: true,
+      periodStart: "2026-12-01",
+      monthlyLimitUsd: "0.010000",
+      spentUsd: "0.000000",
+      reservedUsd: "0.000000",
+      requestCount: 0
+    });
+
+    await assert.rejects(
+      guard.reserve(request("tenant_ai_a", "request-idempotency-a-0001"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
+test("AI usage enforces each workspace's monthly cap independently of the global cap", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_cap_a");
+    await repository.createWorkspace("tenant_ai_cap_b");
+    const guard = new AiUsageBudgetGuard(repository, {
+      ...LIMITS,
+      AI_GLOBAL_MONTHLY_BUDGET_USD: "1.00"
+    }, MODELS);
+
+    await guard.reserve(request("tenant_ai_cap_a", "workspace-cap-request-a-0001"), FIXED_TIME);
+    await assert.rejects(
+      guard.reserve(request("tenant_ai_cap_a", "workspace-cap-request-a-0002"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "budget_exceeded"
+    );
+    const otherWorkspaceReservation = await guard.reserve(
+      request("tenant_ai_cap_b", "workspace-cap-request-b-0001"), FIXED_TIME
+    );
+    assert.ok(otherWorkspaceReservation.reservedMicroUsd > 0n);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("AI usage remains fail-closed without model-matched caps or prices and keeps uncertain reservations charged", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_uncertain");
+    const missingPrice = { ...LIMITS, AI_OPENAI_PRICING_MODEL: "another-model" };
+    const disabledGuard = new AiUsageBudgetGuard(repository, missingPrice, MODELS);
+    assert.equal(disabledGuard.configuredFor("openai", MODELS.openai), false);
+    await assert.rejects(
+      disabledGuard.reserve(request("tenant_ai_uncertain", "request-idempotency-c-0001"), FIXED_TIME),
+      (error: unknown) => error instanceof AiUsageError && error.code === "not_configured"
+    );
+
+    const guard = new AiUsageBudgetGuard(repository, LIMITS, MODELS);
+    const reservation = await guard.reserve(request("tenant_ai_uncertain", "request-idempotency-c-0002"), FIXED_TIME);
+    await guard.markUncertain(reservation, FIXED_TIME);
+    const summary = await guard.workspaceSummary("tenant_ai_uncertain", FIXED_TIME);
+    assert.equal(summary.spentUsd, "0.006260");
+    assert.equal(summary.reservedUsd, "0.000000");
+    assert.equal(summary.requestCount, 1);
+    await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i);
+    const usageTable = await pool.query<{ table_name: string | null }>(
+      "SELECT to_regclass('public.ai_usage_events') AS table_name"
+    );
+    assert.equal(usageTable.rows[0]?.table_name, "ai_usage_events");
+  } finally {
+    await pool.end();
+  }
+});

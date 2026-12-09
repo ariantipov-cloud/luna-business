@@ -52,6 +52,7 @@ import {
 } from "./ledger.ts";
 import {
   MarketingCampaignGenerator,
+  type MarketingAiCallContext,
   MarketingProviderError,
   calculateDiscountedPriceMinor,
   parseMarketingBrandProfile,
@@ -100,6 +101,8 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/booking-follow-up-opt-out.js", { file: new URL("../public/booking-follow-up-opt-out.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/owner-dashboard.css", { file: new URL("../public/owner-dashboard.css", import.meta.url), contentType: "text/css; charset=utf-8" }],
   ["/owner-dashboard.js", { file: new URL("../public/owner-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/ai-idempotency.js", { file: new URL("../public/ai-idempotency.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/api-errors.js", { file: new URL("../public/api-errors.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/marketing-visuals.js", { file: new URL("../public/marketing-visuals.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ledger-dashboard.js", { file: new URL("../public/ledger-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }]
@@ -125,6 +128,29 @@ class RequestBodyError extends Error {
   constructor(statusCode: number) {
     super("Invalid request body");
     this.statusCode = statusCode;
+  }
+}
+
+function aiCallContext(
+  request: IncomingMessage,
+  workspaceId: string,
+  feature: MarketingAiCallContext["feature"]
+): MarketingAiCallContext | undefined {
+  const idempotencyKey = request.headers["idempotency-key"];
+  if (typeof idempotencyKey !== "string") return undefined;
+  return { workspaceId, idempotencyKey, feature };
+}
+
+function marketingProviderFailure(error: MarketingProviderError): { statusCode: number; errorCode: string } {
+  switch (error.code) {
+    case "live_disabled": return { statusCode: 409, errorCode: "live_generation_disabled" };
+    case "provider_not_configured": return { statusCode: 503, errorCode: "ai_provider_not_configured" };
+    case "cost_guard_not_configured": return { statusCode: 503, errorCode: "ai_spend_limits_not_configured" };
+    case "budget_exceeded": return { statusCode: 429, errorCode: "ai_budget_limit_reached" };
+    case "duplicate_request": return { statusCode: 409, errorCode: "ai_request_already_processed" };
+    case "idempotency_key_required": return { statusCode: 400, errorCode: "ai_request_id_required" };
+    case "usage_unavailable": return { statusCode: 503, errorCode: "ai_usage_accounting_unavailable" };
+    case "provider_failed": return { statusCode: 502, errorCode: "ai_provider_failed" };
   }
 }
 
@@ -245,12 +271,21 @@ export function createAppServer(options: AppOptions): Server {
   const businessChatAiStatus = () => {
     const providerStatus = marketingGenerator.status();
     const enabled = options.businessChatAiLiveRequestsEnabled === true &&
-      options.repository !== undefined && providerStatus.liveRequestsEnabled;
+      options.repository !== undefined && providerStatus.liveRequestsEnabled && providerStatus.costGuardConfigured;
     return {
       enabled,
+      costGuardConfigured: providerStatus.costGuardConfigured,
       providers: {
-        openai: { configured: providerStatus.providers.openai.configured, enabled: enabled && providerStatus.providers.openai.configured },
-        xai: { configured: providerStatus.providers.xai.configured, enabled: enabled && providerStatus.providers.xai.configured }
+        openai: {
+          configured: providerStatus.providers.openai.configured,
+          costGuardConfigured: providerStatus.providers.openai.costGuardConfigured,
+          enabled: enabled && providerStatus.providers.openai.configured
+        },
+        xai: {
+          configured: providerStatus.providers.xai.configured,
+          costGuardConfigured: providerStatus.providers.xai.costGuardConfigured,
+          enabled: enabled && providerStatus.providers.xai.configured
+        }
       }
     };
   };
@@ -382,15 +417,15 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 409, { error: "owner_assistant_facts_changed" });
           return;
         }
-        const answer = await marketingGenerator.answerOwnerAssistant(input.provider, providerInput);
+        const answer = await marketingGenerator.answerOwnerAssistant(
+          input.provider, providerInput,
+          aiCallContext(request, access.session.workspaceId, "owner_assistant")
+        );
         sendJson(response, 200, { provider: input.provider, answer, facts, factsHash });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -441,15 +476,15 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 409, { error: "owner_message_draft_facts_changed" });
           return;
         }
-        const draft = await marketingGenerator.draftOwnerCustomerMessage(input.provider, providerInput);
+        const draft = await marketingGenerator.draftOwnerCustomerMessage(
+          input.provider, providerInput,
+          aiCallContext(request, access.session.workspaceId, "customer_message_draft")
+        );
         sendJson(response, 200, { provider: input.provider, draft, factsHash });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -507,7 +542,10 @@ export function createAppServer(options: AppOptions): Server {
         }
 
         const result = parseOwnerAvailabilityWindowDraft(
-          await marketingGenerator.proposeOwnerAvailabilityWindow(input.provider, providerInput)
+          await marketingGenerator.proposeOwnerAvailabilityWindow(
+            input.provider, providerInput,
+            aiCallContext(request, access.session.workspaceId, "owner_availability")
+          )
         );
         if (result === undefined) throw new MarketingProviderError("provider_failed");
         if (result.status === "needs_details") {
@@ -523,11 +561,8 @@ export function createAppServer(options: AppOptions): Server {
         });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -623,7 +658,10 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         const result = parseOwnerLedgerEntryDraft(
-          await marketingGenerator.proposeOwnerLedgerEntry(input.provider, providerInput)
+          await marketingGenerator.proposeOwnerLedgerEntry(
+            input.provider, providerInput,
+            aiCallContext(request, access.session.workspaceId, "owner_ledger_entry")
+          )
         );
         if (result === undefined) throw new MarketingProviderError("provider_failed");
         if (result.status === "needs_details") {
@@ -637,11 +675,8 @@ export function createAppServer(options: AppOptions): Server {
         });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -940,7 +975,10 @@ export function createAppServer(options: AppOptions): Server {
           { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
         return;
       }
-      sendJson(response, 200, marketingGenerator.status());
+      sendJson(response, 200, {
+        ...marketingGenerator.status(),
+        usage: await marketingGenerator.usageSummary(access.session.workspaceId)
+      });
       return;
     }
 
@@ -991,15 +1029,15 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 409, { error: "marketing_facts_changed" });
           return;
         }
-        const ideas = await marketingGenerator.suggestIdeas(input.provider, facts);
+        const ideas = await marketingGenerator.suggestIdeas(
+          input.provider, facts,
+          aiCallContext(request, access.session.workspaceId, "marketing_ideas")
+        );
         sendJson(response, 200, { provider: input.provider, ideas, facts, factsHash });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -1114,7 +1152,8 @@ export function createAppServer(options: AppOptions): Server {
         const draft = await marketingGenerator.generate(
           input.provider,
           normalizedBrief,
-          selectedExamples.map((campaign) => ({ draft: campaign.draft }))
+          selectedExamples.map((campaign) => ({ draft: campaign.draft })),
+          aiCallContext(request, access.session.workspaceId, "marketing_campaign")
         );
         sendJson(response, 200, {
           provider: input.provider,
@@ -1125,11 +1164,8 @@ export function createAppServer(options: AppOptions): Server {
         });
       } catch (error) {
         if (error instanceof MarketingProviderError) {
-          const statusCode = error.code === "live_disabled" ? 409
-            : error.code === "provider_not_configured" ? 503 : 502;
-          const code = error.code === "live_disabled" ? "live_generation_disabled"
-            : error.code === "provider_not_configured" ? "ai_provider_not_configured" : "ai_provider_failed";
-          sendJson(response, statusCode, { error: code });
+          const failure = marketingProviderFailure(error);
+          sendJson(response, failure.statusCode, { error: failure.errorCode });
           return;
         }
         const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
@@ -1975,7 +2011,11 @@ export function createAppServer(options: AppOptions): Server {
                 !businessChatAiStatus().providers[provider].enabled) {
               await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
             } else {
-              const result = await marketingGenerator.extractBusinessChatFacts(provider, input);
+              const result = await marketingGenerator.extractBusinessChatFacts(provider, input, {
+                workspaceId: outcome.tenantId,
+                idempotencyKey: `telegram:${outcome.updateId}`,
+                feature: "business_chat_extraction"
+              });
               await repository.completeBusinessChatAiSuggestion(
                 outcome.tenantId, suggestionId, nowSeconds(), result
               );

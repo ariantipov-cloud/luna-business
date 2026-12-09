@@ -1,4 +1,9 @@
 import { randomBytes } from "node:crypto";
+import type {
+  AiUsageReservationInput,
+  AiUsageReservationResult,
+  AiUsageWorkspacePeriod
+} from "./ai-usage.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type {
   BusinessChatAiConsentRecord,
@@ -1559,6 +1564,248 @@ export class PostgresTenantRepository implements TenantRepository {
       [tokenHash, revokedAtSeconds]
     );
     return result.rows.length === 1;
+  }
+
+  async reserveAiUsage(input: AiUsageReservationInput): Promise<AiUsageReservationResult> {
+    if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
+    const client = await this.pool.connect();
+    let releaseError: Error | undefined;
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO ai_usage_global_months
+           (period_start, policy_hash, monthly_limit_micro_usd)
+         VALUES ($1::date, $2, $3::bigint)
+         ON CONFLICT (period_start) DO NOTHING`,
+        [input.periodStart, input.policyHash, input.globalMonthlyLimitMicroUsd]
+      );
+      const globalResult = await client.query<{
+        policy_hash: string;
+        monthly_limit_micro_usd: string;
+        spent_micro_usd: string;
+        reserved_micro_usd: string;
+      }>(
+        `SELECT policy_hash, monthly_limit_micro_usd::text, spent_micro_usd::text, reserved_micro_usd::text
+         FROM ai_usage_global_months WHERE period_start = $1::date FOR UPDATE`,
+        [input.periodStart]
+      );
+      const global = globalResult.rows[0];
+      if (global === undefined) throw new Error("AI global usage period is missing");
+      if (global.policy_hash !== input.policyHash ||
+          global.monthly_limit_micro_usd !== input.globalMonthlyLimitMicroUsd) {
+        await client.query("COMMIT");
+        return "policy_changed";
+      }
+
+      const duplicate = await client.query<{ present: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM ai_usage_events
+           WHERE workspace_id = $1 AND idempotency_key_hash = $2
+         ) AS present`,
+        [input.workspaceId, input.idempotencyKeyHash]
+      );
+      if (firstValue(duplicate, "present") === true) {
+        await client.query("COMMIT");
+        return "duplicate";
+      }
+
+      await client.query(
+        `INSERT INTO ai_usage_workspace_months
+           (workspace_id, period_start, policy_hash, monthly_limit_micro_usd)
+         VALUES ($1, $2::date, $3, $4::bigint)
+         ON CONFLICT (workspace_id, period_start) DO NOTHING`,
+        [input.workspaceId, input.periodStart, input.policyHash, input.workspaceMonthlyLimitMicroUsd]
+      );
+      const workspaceResult = await client.query<{
+        policy_hash: string;
+        monthly_limit_micro_usd: string;
+        spent_micro_usd: string;
+        reserved_micro_usd: string;
+      }>(
+        `SELECT policy_hash, monthly_limit_micro_usd::text, spent_micro_usd::text, reserved_micro_usd::text
+         FROM ai_usage_workspace_months
+         WHERE workspace_id = $1 AND period_start = $2::date FOR UPDATE`,
+        [input.workspaceId, input.periodStart]
+      );
+      const workspace = workspaceResult.rows[0];
+      if (workspace === undefined) throw new Error("AI workspace usage period is missing");
+      if (workspace.policy_hash !== input.policyHash ||
+          workspace.monthly_limit_micro_usd !== input.workspaceMonthlyLimitMicroUsd) {
+        await client.query("COMMIT");
+        return "policy_changed";
+      }
+
+      const reservedMicroUsd = BigInt(input.reservedMicroUsd);
+      const globalCommitted = BigInt(global.spent_micro_usd) + BigInt(global.reserved_micro_usd);
+      const workspaceCommitted = BigInt(workspace.spent_micro_usd) + BigInt(workspace.reserved_micro_usd);
+      if (globalCommitted + reservedMicroUsd > BigInt(input.globalMonthlyLimitMicroUsd) ||
+          workspaceCommitted + reservedMicroUsd > BigInt(input.workspaceMonthlyLimitMicroUsd)) {
+        await client.query("COMMIT");
+        return "budget_exceeded";
+      }
+
+      await client.query(
+        `INSERT INTO ai_usage_events (
+           request_id, workspace_id, period_start, idempotency_key_hash, feature, provider, model,
+           estimated_input_tokens, max_output_tokens, reserved_micro_usd, status, created_at
+         ) VALUES ($1::uuid, $2, $3::date, $4, $5, $6, $7, $8, $9, $10::bigint, 'reserved', $11::timestamptz)`,
+        [input.requestId, input.workspaceId, input.periodStart, input.idempotencyKeyHash,
+          input.feature, input.provider, input.model, input.estimatedInputTokens,
+          input.maxOutputTokens, input.reservedMicroUsd, input.createdAt]
+      );
+      await client.query(
+        `UPDATE ai_usage_global_months
+         SET reserved_micro_usd = reserved_micro_usd + $2::bigint,
+             request_count = request_count + 1
+         WHERE period_start = $1::date`,
+        [input.periodStart, input.reservedMicroUsd]
+      );
+      await client.query(
+        `UPDATE ai_usage_workspace_months
+         SET reserved_micro_usd = reserved_micro_usd + $3::bigint,
+             request_count = request_count + 1
+         WHERE workspace_id = $1 AND period_start = $2::date`,
+        [input.workspaceId, input.periodStart, input.reservedMicroUsd]
+      );
+      await client.query("COMMIT");
+      return "reserved";
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error ? rollbackError : new Error("AI usage rollback failed");
+      }
+      throw error;
+    } finally {
+      client.release(releaseError);
+    }
+  }
+
+  async settleAiUsage(input: {
+    requestId: string;
+    actualMicroUsd: string;
+    inputTokens: number;
+    outputTokens: number;
+    finalizedAt: string;
+  }): Promise<void> {
+    if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
+    await this.finalizeAiUsage(input.requestId, "completed", input.finalizedAt, {
+      actualMicroUsd: input.actualMicroUsd,
+      inputTokens: input.inputTokens,
+      outputTokens: input.outputTokens
+    });
+  }
+
+  async markAiUsageUncertain(requestId: string, finalizedAt: string): Promise<void> {
+    if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
+    await this.finalizeAiUsage(requestId, "uncertain", finalizedAt);
+  }
+
+  async workspaceAiUsageForPeriod(workspaceId: string, periodStart: string): Promise<AiUsageWorkspacePeriod> {
+    const result = await this.queryable.query<{
+      spent_micro_usd: string;
+      reserved_micro_usd: string;
+      request_count: number | string;
+    }>(
+      `SELECT spent_micro_usd::text, reserved_micro_usd::text, request_count
+       FROM ai_usage_workspace_months WHERE workspace_id = $1 AND period_start = $2::date`,
+      [workspaceId, periodStart]
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? { periodStart, spentMicroUsd: "0", reservedMicroUsd: "0", requestCount: 0 }
+      : {
+        periodStart,
+        spentMicroUsd: row.spent_micro_usd,
+        reservedMicroUsd: row.reserved_micro_usd,
+        requestCount: Number(row.request_count)
+      };
+  }
+
+  private async finalizeAiUsage(
+    requestId: string,
+    finalStatus: "completed" | "uncertain",
+    finalizedAt: string,
+    usage?: { actualMicroUsd: string; inputTokens: number; outputTokens: number }
+  ): Promise<void> {
+    if (this.pool === undefined) throw new Error("AI usage accounting requires a PostgreSQL pool");
+    const client = await this.pool.connect();
+    let releaseError: Error | undefined;
+    try {
+      await client.query("BEGIN");
+      const eventResult = await client.query<{
+        workspace_id: string;
+        period_start: string;
+        reserved_micro_usd: string;
+        status: string;
+      }>(
+        `SELECT workspace_id, period_start::text, reserved_micro_usd::text, status
+         FROM ai_usage_events WHERE request_id = $1::uuid`,
+        [requestId]
+      );
+      const event = eventResult.rows[0];
+      if (event === undefined) throw new Error("AI usage reservation is missing");
+      await client.query(
+        "SELECT period_start FROM ai_usage_global_months WHERE period_start = $1::date FOR UPDATE",
+        [event.period_start]
+      );
+      await client.query(
+        `SELECT workspace_id FROM ai_usage_workspace_months
+         WHERE workspace_id = $1 AND period_start = $2::date FOR UPDATE`,
+        [event.workspace_id, event.period_start]
+      );
+      const lockedEvent = await client.query<{ status: string }>(
+        "SELECT status FROM ai_usage_events WHERE request_id = $1::uuid FOR UPDATE",
+        [requestId]
+      );
+      if (lockedEvent.rows[0]?.status !== "reserved") {
+        await client.query("COMMIT");
+        return;
+      }
+
+      const actualMicroUsd = finalStatus === "completed" && usage !== undefined
+        ? usage.actualMicroUsd
+        : event.reserved_micro_usd;
+      if (finalStatus === "completed" && usage !== undefined) {
+        await client.query(
+          `UPDATE ai_usage_events
+           SET status = 'completed', actual_micro_usd = $2::bigint,
+               input_tokens = $3, output_tokens = $4, finalized_at = $5::timestamptz
+           WHERE request_id = $1::uuid`,
+          [requestId, actualMicroUsd, usage.inputTokens, usage.outputTokens, finalizedAt]
+        );
+      } else {
+        await client.query(
+          `UPDATE ai_usage_events SET status = 'uncertain', finalized_at = $2::timestamptz
+           WHERE request_id = $1::uuid`,
+          [requestId, finalizedAt]
+        );
+      }
+      await client.query(
+        `UPDATE ai_usage_global_months
+         SET reserved_micro_usd = reserved_micro_usd - $2::bigint,
+             spent_micro_usd = spent_micro_usd + $3::bigint
+         WHERE period_start = $1::date`,
+        [event.period_start, event.reserved_micro_usd, actualMicroUsd]
+      );
+      await client.query(
+        `UPDATE ai_usage_workspace_months
+         SET reserved_micro_usd = reserved_micro_usd - $3::bigint,
+             spent_micro_usd = spent_micro_usd + $4::bigint
+         WHERE workspace_id = $1 AND period_start = $2::date`,
+        [event.workspace_id, event.period_start, event.reserved_micro_usd, actualMicroUsd]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error ? rollbackError : new Error("AI usage finalization rollback failed");
+      }
+      throw error;
+    } finally {
+      client.release(releaseError);
+    }
   }
 
   async transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T> {

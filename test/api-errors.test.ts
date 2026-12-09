@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { aiFailureMessage, apiErrorFromResponse, ApiError } from "../public/api-errors.js";
+
+test("API errors preserve stable server error codes without consuming the response body", async () => {
+  const response = new Response(JSON.stringify({ error: "ai_request_already_processed" }), {
+    status: 409,
+    headers: { "content-type": "application/json" }
+  });
+  const error = await apiErrorFromResponse(response);
+  assert.ok(error instanceof ApiError);
+  assert.equal(error.status, 409);
+  assert.equal(error.code, "ai_request_already_processed");
+  assert.deepEqual(await response.json(), { error: "ai_request_already_processed" });
+});
+
+test("API errors retain a status-only fallback for non-JSON responses", async () => {
+  const error = await apiErrorFromResponse(new Response("gateway error", { status: 502 }));
+  assert.equal(error.status, 502);
+  assert.equal(error.code, undefined);
+});
+
+test("AI failures explain paid-request and duplicate-attempt outcomes", () => {
+  assert.match(aiFailureMessage("ai_spend_limits_not_configured") ?? "", /monthly limits/);
+  assert.match(aiFailureMessage("ai_budget_limit_reached") ?? "", /budget/);
+  assert.match(aiFailureMessage("ai_request_already_processed") ?? "", /another attempt may use more credits/);
+  assert.match(aiFailureMessage("ai_provider_failed") ?? "", /may have used credits/);
+  assert.match(aiFailureMessage("ai_usage_accounting_unavailable") ?? "", /paid requests are blocked/);
+  assert.equal(aiFailureMessage("unknown_error"), undefined);
+});

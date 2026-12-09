@@ -15,6 +15,7 @@ import {
 } from "../src/marketing.ts";
 import { calculateOpenMarketingWindows } from "../src/marketing-availability.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import { syntheticAiCallContext, syntheticAiUsageController } from "./ai-usage-fixtures.ts";
 import {
   buildSignedInitData,
   SYNTHETIC_BOT_TOKEN,
@@ -340,9 +341,10 @@ test("mock marketing draft never calls a provider", async () => {
   assert.equal(calls, 0);
   assert.deepEqual(generator.status(), {
     liveRequestsEnabled: false,
+    costGuardConfigured: false,
     providers: {
-      openai: { configured: true, model: "gpt-6-luna" },
-      xai: { configured: true, model: "grok-4.7" }
+      openai: { configured: true, model: "gpt-6-luna", costGuardConfigured: false },
+      xai: { configured: true, model: "grok-4.7", costGuardConfigured: false }
     }
   });
   assert.doesNotMatch(JSON.stringify(generator.status()), /unused-.*test-key/);
@@ -360,10 +362,12 @@ test("campaign strategy uses the selected provider, private Responses calls, and
     { title: "Useful answer", goal: "Answer a common service question", audience: "People considering it" },
     { title: "Service fit", goal: "Help people decide what to ask", audience: "Potential clients" }
   ] });
+  const usageBudgetGuard = syntheticAiUsageController();
   const generator = new MarketingCampaignGenerator({
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard,
     fetcher: async (input, init = {}) => {
       calls.push({ url: String(input), body: JSON.parse(String(init.body)) as Record<string, unknown> });
       return new Response(JSON.stringify({ output_text: responseText }), {
@@ -372,8 +376,10 @@ test("campaign strategy uses the selected provider, private Responses calls, and
       });
     }
   });
-  assert.equal((await generator.suggestIdeas("openai", strategyFacts)).length, 3);
-  assert.equal((await generator.suggestIdeas("xai", strategyFacts)).length, 3);
+  assert.equal((await generator.suggestIdeas("openai", strategyFacts,
+    syntheticAiCallContext("marketing_ideas", "marketing-ideas-openai-001"))).length, 3);
+  assert.equal((await generator.suggestIdeas("xai", strategyFacts,
+    syntheticAiCallContext("marketing_ideas", "marketing-ideas-xai-0001"))).length, 3);
   assert.equal(calls[0]?.url, "https://api.openai.com/v1/responses");
   assert.equal(calls[1]?.url, "https://api.x.ai/v1/responses");
   for (const call of calls) {
@@ -387,18 +393,22 @@ test("campaign strategy uses the selected provider, private Responses calls, and
   const invalid = new MarketingCampaignGenerator({
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async () => new Response(JSON.stringify({ output_text: "not json" }), { status: 200 })
   });
-  await assert.rejects(invalid.suggestIdeas("openai", strategyFacts), (error: unknown) =>
+  await assert.rejects(invalid.suggestIdeas("openai", strategyFacts,
+    syntheticAiCallContext("marketing_ideas", "invalid-ideas-request-001")), (error: unknown) =>
     error instanceof MarketingProviderError && error.code === "provider_failed");
 });
 
 test("each live provider uses its own Responses endpoint with storage disabled", async () => {
   const requests: Array<{ url: string; init: RequestInit }> = [];
+  const usageBudgetGuard = syntheticAiUsageController();
   const generator = new MarketingCampaignGenerator({
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard,
     fetcher: async (input, init = {}) => {
       requests.push({ url: String(input), init });
       return new Response(JSON.stringify({
@@ -407,11 +417,15 @@ test("each live provider uses its own Responses endpoint with storage disabled",
     }
   });
 
-  assert.equal(await generator.generate("openai", brief), "Synthetic campaign draft");
+  assert.equal(await generator.generate("openai", brief, [],
+    syntheticAiCallContext("marketing_campaign", "campaign-openai-request-001")), "Synthetic campaign draft");
   const longStyleExample = "Synthetic approved style example".padEnd(4_000, "x");
-  assert.equal(await generator.generate("openai", brief, [{ draft: longStyleExample }]), "Synthetic campaign draft");
-  assert.equal(await generator.generate("xai", brief), "Synthetic campaign draft");
-  assert.equal(await generator.generate("xai", brief, [{ draft: longStyleExample }]), "Synthetic campaign draft");
+  assert.equal(await generator.generate("openai", brief, [{ draft: longStyleExample }],
+    syntheticAiCallContext("marketing_campaign", "campaign-openai-request-002")), "Synthetic campaign draft");
+  assert.equal(await generator.generate("xai", brief, [],
+    syntheticAiCallContext("marketing_campaign", "campaign-xai-request-001")), "Synthetic campaign draft");
+  assert.equal(await generator.generate("xai", brief, [{ draft: longStyleExample }],
+    syntheticAiCallContext("marketing_campaign", "campaign-xai-request-002")), "Synthetic campaign draft");
   assert.equal(requests.length, 4);
   assert.equal(requests[0]?.url, "https://api.openai.com/v1/responses");
   assert.equal(requests[1]?.url, "https://api.openai.com/v1/responses");
@@ -469,13 +483,100 @@ test("live generation is blocked without explicit enablement or a provider key",
   assert.equal(environmentConfigured.status().liveRequestsEnabled, false);
   assert.equal(environmentConfigured.status().providers.openai.configured, true);
   assert.equal(environmentConfigured.status().providers.xai.configured, true);
+  assert.equal(environmentConfigured.status().costGuardConfigured, false);
   await assert.rejects(environmentConfigured.generate("openai", brief), (error: unknown) =>
     error instanceof MarketingProviderError && error.code === "live_disabled");
+
+  const liveButUnbudgeted = createMarketingCampaignGeneratorFromEnvironment({
+    AI_LIVE_REQUESTS_ENABLED: "true",
+    OPENAI_API_KEY: "synthetic-openai-key",
+    XAI_API_KEY: "synthetic-xai-key"
+  }, async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  }, new MemoryTenantRepository());
+  assert.equal(liveButUnbudgeted.status().liveRequestsEnabled, true);
+  assert.equal(liveButUnbudgeted.status().costGuardConfigured, false);
+  for (const provider of ["openai", "xai"] as const) {
+    await assert.rejects(liveButUnbudgeted.generate(provider, brief, [],
+      syntheticAiCallContext("marketing_campaign", `unbudgeted-${provider}-campaign-0001`)),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "cost_guard_not_configured");
+  }
+  assert.equal(calls, 0, "the explicit live flag and provider keys cannot bypass missing budget configuration");
 
   const missingKey = new MarketingCampaignGenerator({ liveRequestsEnabled: true });
   await assert.rejects(missingKey.generate("xai", brief), (error: unknown) =>
     error instanceof MarketingProviderError && error.code === "provider_not_configured");
   assert.equal(calls, 0);
+
+  const unmetered = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    fetcher: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }
+  });
+  await assert.rejects(unmetered.generate("openai", brief, [],
+    syntheticAiCallContext("marketing_campaign", "unmetered-campaign-request-001")),
+  (error: unknown) => error instanceof MarketingProviderError && error.code === "cost_guard_not_configured");
+  assert.equal(calls, 0, "an unmetered provider must be rejected before fetch");
+});
+
+test("every AI feature and provider fails closed without the spend controller", async () => {
+  let calls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    xaiApiKey: "synthetic-xai-key",
+    fetcher: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }
+  });
+  const ownerAssistantInput = {
+    language: "en" as const,
+    task: "describe_services" as const,
+    facts: { intent: "services" as const }
+  };
+  const availabilityInput = {
+    task: "prepare_one_time_availability_window" as const,
+    language: "en" as const,
+    command: "Synthetic command"
+  };
+  const ledgerInput = {
+    task: "prepare_manual_ledger_entry" as const,
+    language: "en" as const,
+    command: "Synthetic command"
+  };
+  const customerMessageInput = {
+    task: "draft_customer_message" as const,
+    purpose: "thank_you" as const,
+    tone: "warm" as const,
+    language: "en" as const,
+    service: { title: "Synthetic service", description: "Synthetic facts", descriptionTruncated: false }
+  };
+  const businessChatInput = {
+    task: "extract_booking_facts_from_one_new_message" as const,
+    messageText: "Synthetic opted-in client message"
+  };
+  for (const provider of ["openai", "xai"] as const) {
+    const attempts: Array<[string, () => Promise<unknown>]> = [
+      ["campaign", () => generator.generate(provider, brief)],
+      ["ideas", () => generator.suggestIdeas(provider, strategyFacts)],
+      ["owner assistant", () => generator.answerOwnerAssistant(provider, ownerAssistantInput)],
+      ["availability", () => generator.proposeOwnerAvailabilityWindow(provider, availabilityInput)],
+      ["ledger entry", () => generator.proposeOwnerLedgerEntry(provider, ledgerInput)],
+      ["customer message", () => generator.draftOwnerCustomerMessage(provider, customerMessageInput)],
+      ["business chat", () => generator.extractBusinessChatFacts(provider, businessChatInput)]
+    ];
+    for (const [feature, attempt] of attempts) {
+      await assert.rejects(attempt, (error: unknown) =>
+        error instanceof MarketingProviderError && error.code === "cost_guard_not_configured",
+      `${provider} ${feature} must require configured spend control`);
+    }
+  }
+  assert.equal(calls, 0, "no AI feature may reach a provider without the spend controller");
 });
 
 test("marketing API requires the owner session and only sends that tenant's selected services", async () => {
@@ -548,7 +649,10 @@ test("marketing API requires the owner session and only sends that tenant's sele
 
     const status = await fetch(`${origin}/api/owner/marketing/status`, { headers: { cookie } });
     assert.equal(status.status, 200);
-    assert.deepEqual(await status.json(), generator.status());
+    assert.deepEqual(await status.json(), {
+      ...generator.status(),
+      usage: await generator.usageSummary(SYNTHETIC_TENANT_ID)
+    });
 
     const profileResponse = await fetch(origin + "/api/owner/marketing/profile", { headers: { cookie } });
     assert.equal(profileResponse.status, 200);
@@ -745,6 +849,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
       marketingGenerator: new MarketingCampaignGenerator({
         liveRequestsEnabled: true,
         openAiApiKey: "synthetic-openai-key",
+        usageBudgetGuard: syntheticAiUsageController(),
         fetcher: async (_url, init = {}) => {
           providerBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
           return new Response(JSON.stringify({ output_text: "Synthetic live campaign" }), { status: 200 });
@@ -776,7 +881,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
 
       const liveResponse = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: { cookie, "content-type": "application/json", "idempotency-key": "marketing-campaign-owner-001" },
         body: JSON.stringify({
           provider: "openai",
           goal: "Introduce a synthetic service",
@@ -798,7 +903,7 @@ test("marketing API requires the owner session and only sends that tenant's sele
 
       const withoutExamples = await fetch(`${liveOrigin}/api/owner/marketing/generate`, {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: { cookie, "content-type": "application/json", "idempotency-key": "marketing-campaign-owner-002" },
         body: JSON.stringify({
           provider: "openai",
           goal: "Introduce a synthetic service",

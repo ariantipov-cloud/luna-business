@@ -1,4 +1,5 @@
 import { minorUnitsToDecimalText } from "./ledger-dashboard.js";
+import { aiFailureMessage } from "./api-errors.js";
 
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
 
@@ -418,13 +419,18 @@ export function createAssistantDashboard({
   }
 
   function showCustomerMessageFailure(error) {
-    if (error?.status === 400) {
+    const aiMessage = aiFailureMessage(error?.code);
+    if (aiMessage !== undefined) {
+      messageStatus.textContent = aiMessage;
+    } else if (error?.status === 400) {
       messageStatus.textContent = "Choose an active service and review its business details before continuing.";
     } else if (error?.status === 404) {
       messageStatus.textContent = "That service is no longer active. Choose another service and review again.";
-    } else if (error?.status === 409) {
+    } else if (error?.code === "owner_message_draft_facts_changed") {
       clearCustomerMessageDrafts();
-      messageStatus.textContent = "The selected service facts changed or live AI is disabled. Review again; no draft was prepared.";
+      messageStatus.textContent = "The selected service details changed since review. Review them again; no draft was prepared.";
+    } else if (error?.status === 409) {
+      messageStatus.textContent = "The draft could not be confirmed. Review the service details and try again.";
     } else if (error?.status === 503) {
       messageStatus.textContent = "The assistant or selected provider is unavailable. No message draft was prepared.";
     } else if (error?.status === 502) {
@@ -555,11 +561,16 @@ export function createAssistantDashboard({
   }
 
   function showAvailabilityFailure(error) {
-    if (error?.status === 400) {
+    const aiMessage = aiFailureMessage(error?.code);
+    if (aiMessage !== undefined) {
+      availabilityFormStatus.textContent = aiMessage;
+    } else if (error?.status === 400) {
       availabilityFormStatus.textContent = "Use an explicit, valid date, start time, end time, and UTC offset. Client or contact details are not accepted.";
-    } else if (error?.status === 409) {
+    } else if (error?.code === "owner_availability_command_changed" || error?.code === "owner_availability_window_changed") {
       clearAvailabilityDrafts();
-      availabilityFormStatus.textContent = "The reviewed command changed or live AI is disabled. Review the command again; no calendar change was made.";
+      availabilityFormStatus.textContent = "The reviewed availability details changed. Review them again; no calendar change was made.";
+    } else if (error?.status === 409) {
+      availabilityFormStatus.textContent = "The availability change could not be confirmed. Review it and try again.";
     } else if (error?.status === 503) {
       availabilityFormStatus.textContent = "The availability service or selected provider is unavailable. No calendar change was made.";
     } else if (error?.status === 502) {
@@ -718,11 +729,16 @@ export function createAssistantDashboard({
   }
 
   function showLedgerEntryFailure(error) {
-    if (error?.status === 400) {
+    const aiMessage = aiFailureMessage(error?.code);
+    if (aiMessage !== undefined) {
+      ledgerEntryFormStatus.textContent = aiMessage;
+    } else if (error?.status === 400) {
       ledgerEntryFormStatus.textContent = "Check that the command has an exact amount, currency, kind, category, and calendar date. Customer details are not accepted.";
-    } else if (error?.status === 409) {
+    } else if (error?.code === "owner_ledger_entry_command_changed" || error?.code === "owner_ledger_entry_changed") {
       clearLedgerEntryDrafts();
-      ledgerEntryFormStatus.textContent = "The reviewed command or entry changed, or live AI is disabled. Review again; no ledger entry was saved.";
+      ledgerEntryFormStatus.textContent = "The reviewed command or entry changed. Review it again; no ledger entry was saved.";
+    } else if (error?.status === 409) {
+      ledgerEntryFormStatus.textContent = "The ledger change could not be confirmed. Review it and try again.";
     } else if (error?.status === 503) {
       ledgerEntryFormStatus.textContent = "The ledger service or selected provider is unavailable. No entry was saved.";
     } else if (error?.status === 502) {
@@ -870,10 +886,15 @@ export function createAssistantDashboard({
 
   function showFailure(error) {
     clearReview();
-    if (error?.status === 400) {
+    const aiMessage = aiFailureMessage(error?.code);
+    if (aiMessage !== undefined) {
+      status.textContent = aiMessage;
+    } else if (error?.status === 400) {
       status.textContent = "I can answer questions about your services or your ledger totals. Choose a valid date period for ledger questions.";
+    } else if (error?.code === "owner_assistant_facts_changed") {
+      status.textContent = "The business details changed since review. Preview the question again.";
     } else if (error?.status === 409) {
-      status.textContent = "The reviewed facts changed or live AI requests are disabled. Preview again or choose local preview.";
+      status.textContent = "This request could not be confirmed. Review it and try again.";
     } else if (error?.status === 503) {
       status.textContent = "The assistant or selected provider is unavailable. Your question has not been sent to an AI provider.";
     } else if (error?.status === 502) {
@@ -1091,7 +1112,9 @@ export function createAssistantDashboard({
         const data = statusResult.value;
         for (const provider of ["openai", "xai"]) {
           const option = providerInput.querySelector(`option[value="${provider}"]`);
-          const ready = data.liveRequestsEnabled === true && data.providers?.[provider]?.configured === true;
+          const ready = data.liveRequestsEnabled === true && data.costGuardConfigured === true &&
+            data.providers?.[provider]?.configured === true &&
+            data.providers?.[provider]?.costGuardConfigured === true;
           option.disabled = !ready;
           if (!ready && providerInput.value === provider) providerInput.value = "mock";
           const availabilityOption = availabilityProviderInput.querySelector(`option[value="${provider}"]`);
@@ -1106,6 +1129,8 @@ export function createAssistantDashboard({
         }
         if (!data.liveRequestsEnabled) {
           status.textContent = "Live AI requests are disabled. You can use the local preview without spending provider credits.";
+        } else if (!data.costGuardConfigured) {
+          status.textContent = "Live AI is blocked until monthly spend limits and model prices are configured.";
         } else {
           status.textContent = "Live AI requests are available only after reviewing and approving the exact facts for each request.";
         }

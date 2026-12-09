@@ -12,9 +12,10 @@ opt-in follow-up contact list with automatic contact deletion, a manual
 tenant-scoped income and expense ledger, and a mobile-first owner dashboard
 served by the local Node server. Ledger entries are manual records,
 not payment processing. The repository does not store raw business-message text,
-send Telegram messages, or connect to Telegram during tests. Live AI requests are off by
-default and require an explicit runtime flag, a configured provider key, and an
-owner review of the exact data for each request. The owner assistant can also
+send Telegram messages, or connect to Telegram during tests. Live AI requests
+are off by default and require an explicit runtime flag, a configured provider
+key, exact-model provider rates, global and workspace monthly limits, and owner
+review of the exact data for each request. The owner assistant can also
 prepare a one-time availability window or manual income/expense entry; each
 change requires a separate owner confirmation. The assistant can prepare a
 general customer-message draft from one selected service after the owner
@@ -104,7 +105,7 @@ See [Mission 021](docs/MISSION-021.md) for the owner-reviewed assistant flow to 
 See [Mission 022](docs/MISSION-022.md) for assistant-prepared manual ledger entries, exact currency conversion, workspace isolation, and the separate save confirmation.
 See [Mission 023](docs/MISSION-023.md) for on-device dictation of assistant questions, calendar commands, and ledger commands.
 See [Mission 024](docs/MISSION-024.md) for owner-reviewed general customer-message drafts based only on selected service facts.
-See [Mission 025](docs/MISSION-025.md) for the public booking form and booking consent. See [Mission 026](docs/MISSION-026.md) for optional follow-up consent, the owner contact list, opt-out, and 12-month contact deletion. See [Mission 027](docs/MISSION-027.md) for owner-reviewed AI return-visit drafts without sending client data to AI providers. See [Mission 028](docs/MISSION-028.md) for per-chat Telegram AI consent and owner-reviewed booking suggestions.
+See [Mission 025](docs/MISSION-025.md) for the public booking form and booking consent. See [Mission 026](docs/MISSION-026.md) for optional follow-up consent, the owner contact list, opt-out, and 12-month contact deletion. See [Mission 027](docs/MISSION-027.md) for owner-reviewed AI return-visit drafts without sending client data to AI providers. See [Mission 028](docs/MISSION-028.md) for per-chat Telegram AI consent and owner-reviewed booking suggestions. See [Mission 029](docs/MISSION-029.md) for pre-call AI spend reservations, usage accounting, configuration names, and live-call limits.
 
 Run the project checks with:
 

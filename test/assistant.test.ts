@@ -23,6 +23,7 @@ import {
 } from "../src/assistant.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
+import { syntheticAiCallContext, syntheticAiUsageController } from "./ai-usage-fixtures.ts";
 import {
   buildSignedInitData,
   SYNTHETIC_BOT_TOKEN,
@@ -159,6 +160,7 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async (input, init) => {
       const payload = JSON.parse(String(init?.body)) as {
         input: Array<{ content?: string }>;
@@ -320,7 +322,7 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
 
     const preparedResponse = await fetch(`${origin}/api/owner/assistant/availability`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "availability-openai-owner-001" },
       body: JSON.stringify({ provider: "openai", command, approvedCommandHash: openAiPreview.commandHash })
     });
     assert.equal(preparedResponse.status, 200);
@@ -360,7 +362,7 @@ test("assistant availability stays mock-first, provider-reviewed, and separately
     const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/availability`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "availability-xai-owner-001" },
       body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
     });
     assert.equal(xaiPrepared.status, 200);
@@ -470,6 +472,7 @@ test("ledger assistant requires exact provider review and separate owner confirm
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async (input, init) => {
       const payload = JSON.parse(String(init?.body)) as {
         input: Array<{ content?: string }>;
@@ -628,7 +631,7 @@ test("ledger assistant requires exact provider review and separate owner confirm
 
     const preparedResponse = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "ledger-openai-owner-001" },
       body: JSON.stringify({ provider: "openai", command, approvedCommandHash: preview.commandHash })
     });
     assert.equal(preparedResponse.status, 200);
@@ -671,7 +674,7 @@ test("ledger assistant requires exact provider review and separate owner confirm
     const xaiPreview = await xaiPreviewResponse.json() as { commandHash: string };
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/ledger-entry`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "ledger-xai-owner-001" },
       body: JSON.stringify({ provider: "xai", command, approvedCommandHash: xaiPreview.commandHash })
     });
     assert.equal(xaiPrepared.status, 200);
@@ -783,6 +786,7 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async (input, init) => {
       providerCalls += 1;
       providerUrl = String(input);
@@ -883,7 +887,7 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const refreshedPreview = await refreshedPreviewResponse.json() as typeof preview;
     const answerResponse = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-openai-owner-001" },
       body: JSON.stringify({ provider: "xai", question, approvedFactsHash: refreshedPreview.factsHash })
     });
     assert.equal(answerResponse.status, 200);
@@ -930,7 +934,7 @@ test("owner assistant previews exact tenant facts, confirms one provider call, a
     const openAiPreview = await openAiPreviewResponse.json() as typeof preview;
     const openAiAnswer = await fetch(`${origin}/api/owner/assistant/query`, {
       method: "POST",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { cookie, "content-type": "application/json", "idempotency-key": "assistant-openai-owner-002" },
       body: JSON.stringify({ provider: "openai", question, approvedFactsHash: openAiPreview.factsHash })
     });
     assert.equal(openAiAnswer.status, 200);
@@ -960,7 +964,8 @@ test("owner assistant live requests stay behind the shared disabled flag", async
   });
   const providerInput = createOwnerAssistantProviderInput("en", createOwnerAssistantFacts("services", []));
   await assert.rejects(
-    () => generator.answerOwnerAssistant("openai", providerInput),
+    () => generator.answerOwnerAssistant("openai", providerInput,
+      syntheticAiCallContext("owner_assistant", "assistant-invalid-answer-0001")),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "live_disabled"
   );
   assert.equal(calls, 0);
@@ -970,6 +975,7 @@ test("owner assistant rejects AI commentary containing unverified numeric claims
   const generator = new MarketingCampaignGenerator({
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async () => new Response(JSON.stringify({ output_text: "Your revenue is 900 USD." }), {
       status: 200,
       headers: { "content-type": "application/json" }
@@ -977,7 +983,8 @@ test("owner assistant rejects AI commentary containing unverified numeric claims
   });
   const providerInput = createOwnerAssistantProviderInput("en", createOwnerAssistantFacts("services", []));
   await assert.rejects(
-    () => generator.answerOwnerAssistant("openai", providerInput),
+    () => generator.answerOwnerAssistant("openai", providerInput,
+      syntheticAiCallContext("owner_assistant", "assistant-invalid-answer-0002")),
     (error: unknown) => error instanceof Error && "code" in error && error.code === "provider_failed"
   );
 });
@@ -1009,6 +1016,7 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     liveRequestsEnabled: true,
     openAiApiKey: "synthetic-openai-key",
     xaiApiKey: "synthetic-xai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
     fetcher: async (url, init) => {
       const payload = JSON.parse(String(init?.body)) as {
         input: Array<{ content?: string }>;
@@ -1123,7 +1131,7 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const refreshedPreview = await refreshed.json() as typeof preview;
     const prepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "message-openai-owner-001" },
       body: JSON.stringify({ ...baseRequest, approvedFactsHash: refreshedPreview.factsHash })
     });
     assert.equal(prepared.status, 200);
@@ -1161,7 +1169,7 @@ test("customer message draft requires exact owner review, stays tenant-scoped, a
     const xaiPreview = await xaiPreviewResponse.json() as typeof preview;
     const xaiPrepared = await fetch(`${origin}/api/owner/assistant/message-draft`, {
       method: "POST",
-      headers: { cookie: ownerCookie, "content-type": "application/json" },
+      headers: { cookie: ownerCookie, "content-type": "application/json", "idempotency-key": "message-xai-owner-001" },
       body: JSON.stringify({ ...xaiRequest, approvedFactsHash: xaiPreview.factsHash })
     });
     assert.equal(xaiPrepared.status, 200);

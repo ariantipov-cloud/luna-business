@@ -129,6 +129,19 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /createMarketingCardModel/);
     assert.match(scriptText, /watchForm\(assistantMessageForm\)/);
 
+    const idempotencyScript = await fetch(`${origin}/ai-idempotency.js`);
+    assert.equal(idempotencyScript.status, 200);
+    assert.equal(idempotencyScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const idempotencyScriptText = await idempotencyScript.text();
+    assert.match(idempotencyScriptText, /sessionStorage/);
+    assert.match(idempotencyScriptText, /luna\.ai-request\./);
+    assert.doesNotMatch(idempotencyScriptText, /localStorage/);
+    assert.doesNotMatch(idempotencyScriptText, /setItem\([^,]+,\s*(?:body|token|cookie|prompt)/i);
+    const apiErrorsScript = await fetch(`${origin}/api-errors.js`);
+    assert.equal(apiErrorsScript.status, 200);
+    assert.equal(apiErrorsScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    assert.match(await apiErrorsScript.text(), /ai_spend_limits_not_configured/);
+
     const assistantScript = await fetch(`${origin}/assistant-dashboard.js`);
     assert.equal(assistantScript.status, 200);
     assert.match(assistantScript.headers.get("content-type") ?? "", /^text\/javascript/);

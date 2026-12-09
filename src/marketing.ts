@@ -1,5 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
+  AiUsageBudgetGuard,
+  AiUsageError,
+  type AiUsageBudgetController,
+  type AiUsageFeature,
+  type AiUsageRepository,
+  type AiUsageReservation,
+  type AiUsageWorkspaceSummary
+} from "./ai-usage.ts";
+import {
   parseBusinessChatAiSuggestion,
   createMockOwnerCustomerMessageDraft,
   parseOwnerCustomerMessageDraft,
@@ -111,13 +120,22 @@ export interface MarketingCampaignListOptions {
 
 export interface MarketingProviderStatus {
   liveRequestsEnabled: boolean;
+  costGuardConfigured: boolean;
   providers: {
-    openai: { configured: boolean; model: string };
-    xai: { configured: boolean; model: string };
+    openai: { configured: boolean; model: string; costGuardConfigured: boolean };
+    xai: { configured: boolean; model: string; costGuardConfigured: boolean };
   };
 }
 
-type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provider_failed";
+type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provider_failed" |
+  "cost_guard_not_configured" | "budget_exceeded" | "duplicate_request" | "usage_unavailable" |
+  "idempotency_key_required";
+
+export interface MarketingAiCallContext {
+  workspaceId: string;
+  idempotencyKey: string;
+  feature: AiUsageFeature;
+}
 
 export class MarketingProviderError extends Error {
   readonly code: MarketingErrorCode;
@@ -439,6 +457,7 @@ export interface MarketingGeneratorOptions {
   xaiApiKey?: string;
   openAiModel?: string;
   xaiModel?: string;
+  usageBudgetGuard?: AiUsageBudgetController;
   fetcher?: typeof fetch;
 }
 
@@ -456,41 +475,76 @@ export class MarketingCampaignGenerator {
   }
 
   status(): MarketingProviderStatus {
+    const openAiBudgetConfigured = this.options.usageBudgetGuard?.configuredFor("openai", this.openAiModel) === true;
+    const xaiBudgetConfigured = this.options.usageBudgetGuard?.configuredFor("xai", this.xaiModel) === true;
     return {
       liveRequestsEnabled: this.options.liveRequestsEnabled,
+      costGuardConfigured: openAiBudgetConfigured && xaiBudgetConfigured,
       providers: {
-        openai: { configured: Boolean(this.options.openAiApiKey?.trim()), model: this.openAiModel },
-        xai: { configured: Boolean(this.options.xaiApiKey?.trim()), model: this.xaiModel }
+        openai: {
+          configured: Boolean(this.options.openAiApiKey?.trim()),
+          model: this.openAiModel,
+          costGuardConfigured: openAiBudgetConfigured
+        },
+        xai: {
+          configured: Boolean(this.options.xaiApiKey?.trim()),
+          model: this.xaiModel,
+          costGuardConfigured: xaiBudgetConfigured
+        }
       }
     };
+  }
+
+  async usageSummary(workspaceId: string): Promise<AiUsageWorkspaceSummary> {
+    const periodStart = `${new Date().toISOString().slice(0, 7)}-01`;
+    if (this.options.usageBudgetGuard === undefined) {
+      return {
+        configured: false,
+        periodStart,
+        monthlyLimitUsd: null,
+        spentUsd: null,
+        reservedUsd: null,
+        requestCount: 0
+      };
+    }
+    return this.options.usageBudgetGuard.workspaceSummary(workspaceId);
   }
 
   async generate(
     provider: MarketingProvider,
     brief: MarketingBrief,
-    examples: readonly MarketingCampaignExample[] = []
+    examples: readonly MarketingCampaignExample[] = [],
+    context?: MarketingAiCallContext
   ): Promise<string> {
     if (provider === "mock") return createMockDraft(brief);
     const payload = await this.requestLive(provider, SYSTEM_PROMPT, {
       brief,
       styleExamples: examples.slice(0, 2).map((example) => example.draft.slice(0, 3_000))
-    }, 1_200);
+    }, 1_200, context);
     const draft = responseText(payload);
     if (draft === undefined) throw new MarketingProviderError("provider_failed");
     return draft;
   }
 
-  async suggestIdeas(provider: MarketingProvider, facts: MarketingStrategyFacts): Promise<MarketingStrategyIdea[]> {
+  async suggestIdeas(
+    provider: MarketingProvider,
+    facts: MarketingStrategyFacts,
+    context?: MarketingAiCallContext
+  ): Promise<MarketingStrategyIdea[]> {
     if (provider === "mock") return createMockMarketingIdeas(facts);
-    const payload = await this.requestLive(provider, STRATEGY_PROMPT, { business: facts }, 700);
+    const payload = await this.requestLive(provider, STRATEGY_PROMPT, { business: facts }, 700, context);
     const text = responseText(payload);
     const ideas = text === undefined ? undefined : parseMarketingStrategyIdeas(text);
     if (ideas === undefined) throw new MarketingProviderError("provider_failed");
     return ideas;
   }
 
-  async answerOwnerAssistant(provider: "openai" | "xai", input: OwnerAssistantProviderInput): Promise<string> {
-    const payload = await this.requestLive(provider, OWNER_ASSISTANT_PROMPT, input, 700);
+  async answerOwnerAssistant(
+    provider: "openai" | "xai",
+    input: OwnerAssistantProviderInput,
+    context?: MarketingAiCallContext
+  ): Promise<string> {
+    const payload = await this.requestLive(provider, OWNER_ASSISTANT_PROMPT, input, 700, context);
     const answer = responseText(payload);
     if (answer === undefined || answer.length > 1_500 || /[0-9$€£¥₹₽%]/u.test(answer)) {
       throw new MarketingProviderError("provider_failed");
@@ -498,15 +552,23 @@ export class MarketingCampaignGenerator {
     return answer;
   }
 
-  async proposeOwnerAvailabilityWindow(provider: "openai" | "xai", input: OwnerAvailabilityProviderInput): Promise<string> {
-    const payload = await this.requestLive(provider, OWNER_AVAILABILITY_PROMPT, input, 400);
+  async proposeOwnerAvailabilityWindow(
+    provider: "openai" | "xai",
+    input: OwnerAvailabilityProviderInput,
+    context?: MarketingAiCallContext
+  ): Promise<string> {
+    const payload = await this.requestLive(provider, OWNER_AVAILABILITY_PROMPT, input, 400, context);
     const response = responseText(payload);
     if (response === undefined || response.length > 1_000) throw new MarketingProviderError("provider_failed");
     return response;
   }
 
-  async proposeOwnerLedgerEntry(provider: "openai" | "xai", input: OwnerLedgerEntryProviderInput): Promise<string> {
-    const payload = await this.requestLive(provider, OWNER_LEDGER_ENTRY_PROMPT, input, 400);
+  async proposeOwnerLedgerEntry(
+    provider: "openai" | "xai",
+    input: OwnerLedgerEntryProviderInput,
+    context?: MarketingAiCallContext
+  ): Promise<string> {
+    const payload = await this.requestLive(provider, OWNER_LEDGER_ENTRY_PROMPT, input, 400, context);
     const response = responseText(payload);
     if (response === undefined || response.length > 1_200) throw new MarketingProviderError("provider_failed");
     return response;
@@ -514,10 +576,11 @@ export class MarketingCampaignGenerator {
 
   async draftOwnerCustomerMessage(
     provider: MarketingProvider,
-    input: OwnerCustomerMessageProviderInput
+    input: OwnerCustomerMessageProviderInput,
+    context?: MarketingAiCallContext
   ): Promise<string> {
     if (provider === "mock") return createMockOwnerCustomerMessageDraft(input);
-    const payload = await this.requestLive(provider, OWNER_CUSTOMER_MESSAGE_PROMPT, input, 450);
+    const payload = await this.requestLive(provider, OWNER_CUSTOMER_MESSAGE_PROMPT, input, 450, context);
     const text = responseText(payload);
     const draft = text === undefined ? undefined : parseOwnerCustomerMessageDraft(text);
     if (draft === undefined) throw new MarketingProviderError("provider_failed");
@@ -526,9 +589,10 @@ export class MarketingCampaignGenerator {
 
   async extractBusinessChatFacts(
     provider: "openai" | "xai",
-    input: BusinessChatAiProviderInput
+    input: BusinessChatAiProviderInput,
+    context?: MarketingAiCallContext
   ): Promise<BusinessChatAiSuggestion> {
-    const payload = await this.requestLive(provider, BUSINESS_CHAT_EXTRACTION_PROMPT, input, 300);
+    const payload = await this.requestLive(provider, BUSINESS_CHAT_EXTRACTION_PROMPT, input, 300, context);
     const text = responseText(payload);
     const suggestion = text === undefined ? undefined : parseBusinessChatAiSuggestion(text);
     if (suggestion === undefined) throw new MarketingProviderError("provider_failed");
@@ -539,13 +603,42 @@ export class MarketingCampaignGenerator {
     provider: "openai" | "xai",
     systemPrompt: string,
     input: unknown,
-    maxOutputTokens: number
+    maxOutputTokens: number,
+    context?: MarketingAiCallContext
   ): Promise<unknown> {
     if (!this.options.liveRequestsEnabled) throw new MarketingProviderError("live_disabled");
     const settings = provider === "openai"
       ? { apiKey: this.options.openAiApiKey, model: this.openAiModel, endpoint: "https://api.openai.com/v1/responses" }
       : { apiKey: this.options.xaiApiKey, model: this.xaiModel, endpoint: "https://api.x.ai/v1/responses" };
     if (!settings.apiKey?.trim()) throw new MarketingProviderError("provider_not_configured");
+
+    const usageBudgetGuard = this.options.usageBudgetGuard;
+    if (usageBudgetGuard === undefined || !usageBudgetGuard.configuredFor(provider, settings.model)) {
+      throw new MarketingProviderError("cost_guard_not_configured");
+    }
+    if (context === undefined) throw new MarketingProviderError("idempotency_key_required");
+
+    const requestBody = JSON.stringify({
+      model: settings.model,
+      input: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: JSON.stringify(input) }
+      ],
+      max_output_tokens: maxOutputTokens,
+      store: false
+    });
+    let reservation: AiUsageReservation;
+    try {
+      reservation = await usageBudgetGuard.reserve({
+        ...context,
+        provider,
+        model: settings.model,
+        requestBody,
+        maxOutputTokens
+      });
+    } catch (error) {
+      throw marketingUsageError(error);
+    }
 
     let response: Response;
     try {
@@ -555,39 +648,82 @@ export class MarketingCampaignGenerator {
           authorization: `Bearer ${settings.apiKey}`,
           "content-type": "application/json"
         },
-        body: JSON.stringify({
-          model: settings.model,
-          input: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: JSON.stringify(input) }
-          ],
-          max_output_tokens: maxOutputTokens,
-          store: false
-        }),
+        body: requestBody,
         signal: AbortSignal.timeout(25_000)
       });
     } catch {
+      try {
+        await usageBudgetGuard.markUncertain(reservation);
+      } catch (error) {
+        throw marketingUsageError(error);
+      }
       throw new MarketingProviderError("provider_failed");
     }
-    if (!response.ok) throw new MarketingProviderError("provider_failed");
+
+    let payload: unknown;
     try {
-      return await response.json() as unknown;
+      payload = await response.json() as unknown;
     } catch {
+      try {
+        await usageBudgetGuard.markUncertain(reservation);
+      } catch (error) {
+        throw marketingUsageError(error);
+      }
       throw new MarketingProviderError("provider_failed");
     }
+    if (!response.ok) {
+      try {
+        await usageBudgetGuard.markUncertain(reservation);
+      } catch (error) {
+        throw marketingUsageError(error);
+      }
+      throw new MarketingProviderError("provider_failed");
+    }
+    const usage = providerTokenUsage(payload);
+    try {
+      if (usage === undefined) await usageBudgetGuard.markUncertain(reservation);
+      else await usageBudgetGuard.complete(reservation, usage);
+    } catch (error) {
+      throw marketingUsageError(error);
+    }
+    return payload;
   }
+}
+
+function providerTokenUsage(payload: unknown): { inputTokens: number; outputTokens: number } | undefined {
+  if (!isRecord(payload) || !isRecord(payload.usage)) return undefined;
+  const inputTokens = payload.usage.input_tokens;
+  const outputTokens = payload.usage.output_tokens;
+  if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens) ||
+      (inputTokens as number) < 0 || (outputTokens as number) < 0) return undefined;
+  return { inputTokens: inputTokens as number, outputTokens: outputTokens as number };
+}
+
+function marketingUsageError(error: unknown): MarketingProviderError {
+  if (!(error instanceof AiUsageError)) return new MarketingProviderError("usage_unavailable");
+  if (error.code === "not_configured") return new MarketingProviderError("cost_guard_not_configured");
+  if (error.code === "budget_exceeded") return new MarketingProviderError("budget_exceeded");
+  if (error.code === "duplicate_request") return new MarketingProviderError("duplicate_request");
+  if (error.code === "invalid_idempotency_key") return new MarketingProviderError("idempotency_key_required");
+  return new MarketingProviderError("usage_unavailable");
 }
 
 export function createMarketingCampaignGeneratorFromEnvironment(
   environment: Record<string, string | undefined> = process.env,
-  fetcher?: typeof fetch
+  fetcher?: typeof fetch,
+  usageRepository?: AiUsageRepository
 ): MarketingCampaignGenerator {
+  const openAiModel = environment.OPENAI_MODEL?.trim() || "gpt-6-luna";
+  const xaiModel = environment.XAI_MODEL?.trim() || "grok-4.7";
   return new MarketingCampaignGenerator({
     liveRequestsEnabled: environment.AI_LIVE_REQUESTS_ENABLED === "true",
     ...(environment.OPENAI_API_KEY === undefined ? {} : { openAiApiKey: environment.OPENAI_API_KEY }),
     ...(environment.XAI_API_KEY === undefined ? {} : { xaiApiKey: environment.XAI_API_KEY }),
-    ...(environment.OPENAI_MODEL === undefined ? {} : { openAiModel: environment.OPENAI_MODEL }),
-    ...(environment.XAI_MODEL === undefined ? {} : { xaiModel: environment.XAI_MODEL }),
+    openAiModel,
+    xaiModel,
+    ...(usageRepository === undefined ? {} : {
+      usageBudgetGuard: new AiUsageBudgetGuard(usageRepository, environment, { openai: openAiModel, xai: xaiModel })
+    }),
     ...(fetcher === undefined ? {} : { fetcher })
   });
 }

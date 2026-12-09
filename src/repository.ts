@@ -1,4 +1,5 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import type { AiUsageRepository } from "./ai-usage.ts";
 import type {
   BusinessChatAiConsentRecord,
   BusinessChatAiSuggestionInput,
@@ -175,7 +176,7 @@ export interface TenantRepositorySession extends
   ProcessedUpdateRepository,
   OwnerSessionRepository {}
 
-export interface TenantRepository extends TenantRepositorySession {
+export interface TenantRepository extends TenantRepositorySession, AiUsageRepository {
   transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T>;
   confirmBookingRequest(
     workspaceId: string,

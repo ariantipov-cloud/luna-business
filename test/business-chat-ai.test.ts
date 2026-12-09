@@ -9,6 +9,7 @@ import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
 import type { SqlClient, SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
+import { syntheticAiUsageController } from "./ai-usage-fixtures.ts";
 import {
   SYNTHETIC_BOT_TOKEN,
   SYNTHETIC_CONNECTION_ID,
@@ -72,6 +73,7 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
       liveRequestsEnabled: true,
       openAiApiKey: "synthetic-openai-key",
       xaiApiKey: "synthetic-xai-key",
+      usageBudgetGuard: syntheticAiUsageController(),
       fetcher: async () => {
         providerCalls += 1;
         throw new Error("Disabled chat AI must not make provider calls");
@@ -91,9 +93,10 @@ test("business-chat AI stays disabled unless its dedicated flag is enabled", asy
     const status = await fetch(origin + "/api/owner/business-chat-ai/status", { headers: owner });
     assert.deepEqual(await status.json(), {
       enabled: false,
+      costGuardConfigured: true,
       providers: {
-        openai: { configured: true, enabled: false },
-        xai: { configured: true, enabled: false }
+        openai: { configured: true, costGuardConfigured: true, enabled: false },
+        xai: { configured: true, costGuardConfigured: true, enabled: false }
       }
     });
     const notice = await fetch(origin + "/api/owner/business-chat-ai/consent-notice", {
@@ -125,6 +128,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       liveRequestsEnabled: true,
       openAiApiKey: "synthetic-openai-key",
       xaiApiKey: "synthetic-xai-key",
+      usageBudgetGuard: syntheticAiUsageController(),
       fetcher: async (url, init = {}) => {
         providerCalls += 1;
         providerUrls.push(String(url));
@@ -171,9 +175,10 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.equal(status.status, 200);
     assert.deepEqual(await status.json(), {
       enabled: true,
+      costGuardConfigured: true,
       providers: {
-        openai: { configured: true, enabled: true },
-        xai: { configured: true, enabled: true }
+        openai: { configured: true, costGuardConfigured: true, enabled: true },
+        xai: { configured: true, costGuardConfigured: true, enabled: true }
       }
     });
 
@@ -250,6 +255,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
       "rollback must be blocked while business-chat AI data remains");
 

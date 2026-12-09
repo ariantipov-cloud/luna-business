@@ -1,4 +1,9 @@
 import { randomBytes } from "node:crypto";
+import type {
+  AiUsageReservationInput,
+  AiUsageReservationResult,
+  AiUsageWorkspacePeriod
+} from "./ai-usage.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type {
   AppointmentCalendarRecord,
@@ -106,6 +111,22 @@ interface ConnectionRecord {
   enabled: boolean;
 }
 
+interface MemoryAiUsagePeriod {
+  policyHash: string;
+  monthlyLimitMicroUsd: string;
+  spentMicroUsd: string;
+  reservedMicroUsd: string;
+  requestCount: number;
+}
+
+interface MemoryAiUsageEvent {
+  workspaceId: string;
+  periodStart: string;
+  idempotencyKeyHash: string;
+  reservedMicroUsd: string;
+  status: "reserved" | "completed" | "uncertain";
+}
+
 interface MemoryState {
   workspaces: Set<string>;
   publicSlugByWorkspace: Map<string, string>;
@@ -125,6 +146,9 @@ interface MemoryState {
   businessChatAiConsents: Map<string, BusinessChatAiConsentRecord>;
   businessChatAiSuggestions: Map<string, BusinessChatAiSuggestionRecord>;
   nextBusinessChatAiSuggestionId: number;
+  aiUsageGlobalMonths: Map<string, MemoryAiUsagePeriod>;
+  aiUsageWorkspaceMonths: Map<string, MemoryAiUsagePeriod>;
+  aiUsageEvents: Map<string, MemoryAiUsageEvent>;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -170,7 +194,10 @@ function emptyState(): MemoryState {
     marketingCampaigns: new Map(),
     businessChatAiConsents: new Map(),
     businessChatAiSuggestions: new Map(),
-    nextBusinessChatAiSuggestionId: 1
+    nextBusinessChatAiSuggestionId: 1,
+    aiUsageGlobalMonths: new Map(),
+    aiUsageWorkspaceMonths: new Map(),
+    aiUsageEvents: new Map()
   };
 }
 
@@ -197,7 +224,10 @@ function cloneState(state: MemoryState): MemoryState {
     }])),
     businessChatAiConsents: new Map([...state.businessChatAiConsents].map(([key, record]) => [key, { ...record }])),
     businessChatAiSuggestions: new Map([...state.businessChatAiSuggestions].map(([key, record]) => [key, { ...record }])),
-    nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId
+    nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId,
+    aiUsageGlobalMonths: new Map([...state.aiUsageGlobalMonths].map(([key, period]) => [key, { ...period }])),
+    aiUsageWorkspaceMonths: new Map([...state.aiUsageWorkspaceMonths].map(([key, period]) => [key, { ...period }])),
+    aiUsageEvents: new Map([...state.aiUsageEvents].map(([key, event]) => [key, { ...event }]))
   };
 }
 
@@ -1059,6 +1089,109 @@ export class MemoryTenantRepository implements TenantRepository {
     if (session === undefined || session.revokedAtSeconds !== undefined) return false;
     session.revokedAtSeconds = revokedAtSeconds;
     return true;
+  }
+
+  async reserveAiUsage(input: AiUsageReservationInput): Promise<AiUsageReservationResult> {
+    if (!this.state.workspaces.has(input.workspaceId)) throw new Error("AI usage workspace is missing");
+    if ([...this.state.aiUsageEvents.values()].some((event) =>
+      event.workspaceId === input.workspaceId && event.idempotencyKeyHash === input.idempotencyKeyHash
+    )) return "duplicate";
+
+    let global = this.state.aiUsageGlobalMonths.get(input.periodStart);
+    if (global === undefined) {
+      global = {
+        policyHash: input.policyHash,
+        monthlyLimitMicroUsd: input.globalMonthlyLimitMicroUsd,
+        spentMicroUsd: "0",
+        reservedMicroUsd: "0",
+        requestCount: 0
+      };
+      this.state.aiUsageGlobalMonths.set(input.periodStart, global);
+    }
+    if (global.policyHash !== input.policyHash || global.monthlyLimitMicroUsd !== input.globalMonthlyLimitMicroUsd) {
+      return "policy_changed";
+    }
+
+    const workspaceKey = `${input.workspaceId}\n${input.periodStart}`;
+    let workspace = this.state.aiUsageWorkspaceMonths.get(workspaceKey);
+    if (workspace === undefined) {
+      workspace = {
+        policyHash: input.policyHash,
+        monthlyLimitMicroUsd: input.workspaceMonthlyLimitMicroUsd,
+        spentMicroUsd: "0",
+        reservedMicroUsd: "0",
+        requestCount: 0
+      };
+      this.state.aiUsageWorkspaceMonths.set(workspaceKey, workspace);
+    }
+    if (workspace.policyHash !== input.policyHash ||
+        workspace.monthlyLimitMicroUsd !== input.workspaceMonthlyLimitMicroUsd) return "policy_changed";
+
+    const reserved = BigInt(input.reservedMicroUsd);
+    if (BigInt(global.spentMicroUsd) + BigInt(global.reservedMicroUsd) + reserved >
+        BigInt(input.globalMonthlyLimitMicroUsd) ||
+        BigInt(workspace.spentMicroUsd) + BigInt(workspace.reservedMicroUsd) + reserved >
+        BigInt(input.workspaceMonthlyLimitMicroUsd)) return "budget_exceeded";
+
+    this.state.aiUsageEvents.set(input.requestId, {
+      workspaceId: input.workspaceId,
+      periodStart: input.periodStart,
+      idempotencyKeyHash: input.idempotencyKeyHash,
+      reservedMicroUsd: input.reservedMicroUsd,
+      status: "reserved"
+    });
+    global.reservedMicroUsd = (BigInt(global.reservedMicroUsd) + reserved).toString();
+    global.requestCount += 1;
+    workspace.reservedMicroUsd = (BigInt(workspace.reservedMicroUsd) + reserved).toString();
+    workspace.requestCount += 1;
+    return "reserved";
+  }
+
+  async settleAiUsage(input: {
+    requestId: string;
+    actualMicroUsd: string;
+    inputTokens: number;
+    outputTokens: number;
+    finalizedAt: string;
+  }): Promise<void> {
+    const event = this.state.aiUsageEvents.get(input.requestId);
+    if (event === undefined) throw new Error("AI usage reservation is missing");
+    if (event.status !== "reserved") return;
+    const global = this.state.aiUsageGlobalMonths.get(event.periodStart);
+    const workspace = this.state.aiUsageWorkspaceMonths.get(`${event.workspaceId}\n${event.periodStart}`);
+    if (global === undefined || workspace === undefined) throw new Error("AI usage counters are missing");
+    global.reservedMicroUsd = (BigInt(global.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    global.spentMicroUsd = (BigInt(global.spentMicroUsd) + BigInt(input.actualMicroUsd)).toString();
+    workspace.reservedMicroUsd = (BigInt(workspace.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    workspace.spentMicroUsd = (BigInt(workspace.spentMicroUsd) + BigInt(input.actualMicroUsd)).toString();
+    event.status = "completed";
+  }
+
+  async markAiUsageUncertain(requestId: string, _finalizedAt: string): Promise<void> {
+    const event = this.state.aiUsageEvents.get(requestId);
+    if (event === undefined) throw new Error("AI usage reservation is missing");
+    if (event.status !== "reserved") return;
+    const global = this.state.aiUsageGlobalMonths.get(event.periodStart);
+    const workspace = this.state.aiUsageWorkspaceMonths.get(`${event.workspaceId}\n${event.periodStart}`);
+    if (global === undefined || workspace === undefined) throw new Error("AI usage counters are missing");
+    global.reservedMicroUsd = (BigInt(global.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    global.spentMicroUsd = (BigInt(global.spentMicroUsd) + BigInt(event.reservedMicroUsd)).toString();
+    workspace.reservedMicroUsd = (BigInt(workspace.reservedMicroUsd) - BigInt(event.reservedMicroUsd)).toString();
+    workspace.spentMicroUsd = (BigInt(workspace.spentMicroUsd) + BigInt(event.reservedMicroUsd)).toString();
+    event.status = "uncertain";
+  }
+
+  async workspaceAiUsageForPeriod(workspaceId: string, periodStart: string): Promise<AiUsageWorkspacePeriod> {
+    if (!this.state.workspaces.has(workspaceId)) throw new Error("AI usage workspace is missing");
+    const period = this.state.aiUsageWorkspaceMonths.get(`${workspaceId}\n${periodStart}`);
+    return period === undefined
+      ? { periodStart, spentMicroUsd: "0", reservedMicroUsd: "0", requestCount: 0 }
+      : {
+        periodStart,
+        spentMicroUsd: period.spentMicroUsd,
+        reservedMicroUsd: period.reservedMicroUsd,
+        requestCount: period.requestCount
+      };
   }
 
   /** Serializes local transactions and restores all maps when storage work fails. */

@@ -1,5 +1,8 @@
 # LUNA Business — Product concept v1.2
 Personal business office for independent service professionals. One configurable platform, separate workspaces, owner dashboard and public booking page. Pilot with a real solo service provider; validate demand locally before scaling.
+
+LUNA is a temporary technical name. Final product naming, visual identity, and
+commercial branding are owner decisions for a later product stage.
 ## Scope
 - Smart CRM: selected work chats, new messages only, extract service requests, agreed prices and booking status, not personality or private relationships. Consent and Telegram terms are hard gates; do not disclose chat data to third-party AI providers without the required client authorization.
 - Calendar: working hours, breaks, days off, duration, booking conflicts, reschedule/cancel.
@@ -16,7 +19,17 @@ Personal business office for independent service professionals. One configurable
 - Each workspace may eventually have its own presentation configuration: screen composition and layout, navigation, visible functions, images, logo, colors, typography, and terminology.
 - Presentation settings belong to the workspace and must be loaded through the signed-in workspace context. They must never change another workspace's interface or data.
 - Keep presentation choices declarative and separate from business logic. Do not execute workspace-supplied code, HTML, or CSS. Use shared components and safe presentation tokens/layout descriptions.
+- Save presentation changes as versions, allow an owner to preview before publishing, and support rollback. Keep configurations compatible with shared-core updates; a hidden module is never an authorization check.
 - This is an architectural requirement, not current visual-design scope. Do not build a visual constructor or individual workspace designs until a later approved product phase.
+
+## Commercial platform foundations
+
+- Treat a person's account identity separately from a workspace. Preserve Telegram as one authentication method; keep business rules independent of Telegram so a future web client can use the same services and APIs.
+- Resolve every request to an authorized workspace on the server. Future membership supports several people per workspace and several workspaces per person, with explicit platform-owner, workspace-owner, staff, and client permissions.
+- Keep booking instants in UTC and add a workspace IANA time zone before recurring local-time schedules or reminders. Locale, currency, and date formats are workspace settings; financial summaries never combine currencies.
+- Use one server-side entitlement service for trial, manual access, suspension, expiry, and future verified-payment renewals. Payment adapters report confirmed events into that service; they do not grant access independently.
+- Before paid AI use, reserve against global and workspace limits, account for provider/model token usage and estimated cost, and make repeat requests idempotent. AI outages must not disable ordinary CRM and booking operations.
+- Product-wide data lifecycle, payment integrity, backups, restore, operations, security, and commercial-launch gates are maintained in [ARCHITECTURE.md](ARCHITECTURE.md), which is the detailed evidence and planning record for these requirements.
 
 ## Platform administration
 

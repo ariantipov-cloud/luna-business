@@ -1,92 +1,108 @@
-# LUNA commercial architecture requirements and audit
+# LUNA commercial architecture review
 
-Status: planning and preliminary code audit, 2026-12-09. This document records
-cross-cutting commercial requirements without scheduling their full
-implementation in the current AI mission. Workspace presentation, Super Admin,
-and access administration requirements already recorded in
-[PRODUCT.md](PRODUCT.md) remain authoritative and are referenced below rather
-than copied.
+**Snapshot:** local working tree, 2026-12-09. This is an evidence-based
+architecture audit, not a production certification. The AI spend gate and
+request-idempotency handling are implemented in the local working tree and
+pass the repository's automated checks; they have not been connected to live
+provider billing. Automated repository tests use synthetic data and do not
+prove production behavior.
 
-The audit describes the repository as it exists locally, including the
-committed Mission 028 implementation. Automated local tests use synthetic
-data; this is not evidence of production readiness.
+The product decisions for workspace-specific applications and Super Admin are
+defined once in [PRODUCT.md](PRODUCT.md). This document adds the broader
+commercial requirements, code evidence, present gaps, estimates, and release
+gates without duplicating those product decisions. A visual builder, staff
+CRM, payment service, custom mobile apps, and additional paid infrastructure
+are intentionally deferred.
 
 ## Status and estimate scale
 
-- **Implemented:** code and automated evidence exist for the stated scope.
-- **Architecture planned:** the product requirement and direction are recorded,
-  but the feature is not implemented.
-- **Small change:** the foundation exists and a bounded design/code change is
-  needed before the relevant release gate.
-- **Substantial change:** current identity, data, or operational assumptions
-  need a broader redesign before the relevant release gate.
-- **Safe later:** implementation can wait until its stated product stage, as
-  long as the listed boundary is kept now.
+- **Implemented:** the stated scope exists in code and has local automated
+  evidence; it is not necessarily production-verified.
+- **Planned:** the requirement is recorded, but the feature is absent.
+- **Small change:** the existing design can be extended in a bounded way.
+- **Substantial change:** current identity, storage, or operating assumptions
+  need a broader redesign before that feature or release gate.
+- **Safe later:** implementation can wait until the named stage if the listed
+  boundary is respected now.
 
-Engineering estimates are rough one-engineer effort, including implementation
-and automated checks but excluding product decisions, external account setup,
-legal review, and live-user validation: **S** = 1–3 days, **M** = 4–10 days,
-**L** = 2–6 weeks. They are planning ranges, not delivery commitments.
+Rough effort for one engineer, including implementation and automated checks:
+**S** = 1–3 days, **M** = 4–10 days, **L** = 2–6 weeks. Estimates exclude
+product decisions, legal review, provider/account setup, user research, and
+production validation. Deferral cost is relative, not a financial forecast.
 
-## Preliminary repository audit
+## Evidence-based status matrix
 
-| Requirement area | Current evidence and status | Work estimate | Cost of deferring |
-| --- | --- | --- | --- |
-| Tenant-scoped business data, files, settings, AI context, and jobs | **Implemented for current business records; small change per new tenant-owned record.** PostgreSQL tables carry workspace_id; repository APIs take the workspace from the authenticated owner session, and PGlite tests cover cross-workspace reads and writes. Business-chat consent and suggestions are scoped by workspace/connection/chat hash. No file store or durable job system exists. Evidence: src/repository.ts, src/postgres-repository.ts, migrations/0001–0010, test/postgres-repository.test.ts, test/business-chat-ai.test.ts. | S per new data type; L for a broad isolation audit and adversarial suite. | Medium: any new unscoped table, cache, file, or worker can leak data. Pass a trusted workspace context through every new boundary now. Full file/job mechanisms are **safe later** until those features are approved. |
-| User identity separate from workspace identity; many-to-many membership | **Substantial change needed.** telegram_owner_bindings uses telegram_user_id as primary key and the owner session contains one workspaceId (migrations/0001_tenant_persistence.up.sql, migrations/0002_owner_sessions.up.sql, src/repository.ts). One Telegram user can have only one workspace; multiple Telegram IDs can map to a workspace, but there is no explicit membership or role model and the app bootstraps one workspace per owner. | L. | High after teams or multi-workspace owners exist: ownership backfill, session redesign, and authorization bugs. Define account and membership boundaries before adding team access or web login. |
-| Roles for platform owner, specialist owner, client, and staff | **Architecture planned for Super Admin; substantial change needed for reusable roles.** Current authorization checks owner sessions rather than reusable membership roles (src/app.ts, src/repository.ts). No platform role or staff membership tables exist. | M–L. | High if role checks are scattered through routes. Add a central authorization boundary before any second staff role or cross-workspace operation. |
-| Telegram initData, sessions, recovery, and channel-independent domain | **Implemented for current Telegram owner flow; small-to-medium change needed for recovery and channel adapter.** HMAC/freshness validation and hashed server-side session tokens have synthetic negative tests (src/telegram/init-data.ts, src/app.ts, test/init-data.test.ts, test/app.test.ts). Account recovery and identity changes are absent. Catalog, booking, ledger, and AI logic live in modules, but HTTP session bootstrap and much owner routing are Telegram-specific (src/app.ts). There is no web identity provider. | M for safe recovery and a shared principal/workspace boundary. | Medium now; high if recovery or web login is improvised. Keep Telegram identity as an authentication method, not the business identity. **Safe later** until a second login channel or recovery flow is approved. |
-| Workspace presentation and shared application core | **Architecture planned in PRODUCT.md; safe later before custom interfaces are sold.** Current owner UI is one static shared dashboard (public/owner-dashboard.html, public/owner-dashboard.js); there is no workspace presentation configuration, module visibility system, versioning, preview, or rollback. There are no per-specialist app copies. | M for versioned safe configuration/shared renderer; L for a complete builder. | Medium: adding isolated configuration later is safe; embedding tenant-specific conditionals in each screen first makes compatible shared updates expensive. A builder is deliberately deferred. |
-| Locale, currency, and time zones | **Small change needed before local-time scheduling; remaining localization is safe later.** Currency is stored per ledger entry and never combined (src/ledger.ts, migrations/0007_manual_ledger.up.sql). Appointment instants use PostgreSQL timestamps plus a numeric UTC offset (migrations/0005_appointments.up.sql); there is no IANA time-zone identifier or workspace locale preference. | M before recurring hours or scheduled local-time reminders. | High around daylight-saving transitions: an offset alone cannot reliably reconstruct recurring local business hours. Keep instants in UTC and add an IANA zone before those features. |
-| Super Admin, specialist/workspace control, UI access, and audit history | **Architecture planned in PRODUCT.md; substantial change needed; safe later while controlled pilot access is manual and limited.** There is no platform role, cross-workspace admin API, subscription record, feature entitlement, or admin audit log in src/app.ts, src/repository.ts, or migrations/0001–0010. | L for secure first admin and audit surface; more as billing/payment scope is approved. | High if support staff need to edit database rows directly. Do not create ad hoc cross-tenant endpoints. |
-| Manual access, trials, expiry, payment adapters, shared entitlements, and billing history | **Architecture planned in PRODUCT.md; substantial change needed; safe later until commercial access is sold.** No access-grant, subscription, payment-event, renewal, or refund model exists in migrations/0001–0010. Existing ledger entries (src/ledger.ts, migrations/0007_manual_ledger.up.sql) are owner-entered accounting records, not payment events. | M–L after account/subscription model is approved. | High if payment webhooks become the source of access truth. Define one entitlement service first; manual and verified-payment renewals must use it. |
-| Provider adapters, AI privacy, consent, and spending limits | **Partially implemented; small extension needed before any paid production traffic.** OpenAI and xAI adapters are selectable; live calls have a global gate, bounded output, timeout, and store=false (src/marketing.ts). Sensitive actions have owner confirmations (src/app.ts, src/assistant.ts). Mission 028 (committed) adds per-chat opt-in for Telegram extraction and a separate feature gate (src/business-chat.ts, src/updates.ts, migrations/0010_business_chat_ai.up.sql, test/business-chat-ai.test.ts). There is no usage ledger, workspace/global budget enforcement, or idempotent cost record. | M–L for usage ledger and hard budgets; S to maintain adapter contracts. | High: without attribution and pre-call limits, spend cannot be reliably contained. Keep all live switches off until workspace/global limits and cost ceilings are enforced. |
-| AI outage, retries, and independent CRM | **Partial; safe to defer generalized retries until scheduled/automatic AI is approved.** Core CRM routes do not require AI. The chat path creates a pending record before one provider request and does not automatically retry that paid call (src/updates.ts, src/app.ts). Provider errors become unavailable suggestions (src/marketing.ts). There is no general job retry/backoff policy. | S–M. | Low for current manual one-call flows; high if automatic workflows or scheduled AI are later introduced without idempotency and budget checks. |
-| Scheduled work and Telegram delivery | **Safe later until customer-facing scheduled actions are approved.** Retention cleanup uses an in-process hourly timer (src/server.ts); there is no durable queue, reminder scheduler, send adapter, or delivery receipt in src/repository.ts. The product currently has no automatic Telegram messages. | M–L when a scheduled feature is approved. | High if reminders are implemented with timers: restart can lose work and concurrent replicas can duplicate sends. Add durable jobs/outbox before that feature. |
-| Booking concurrency | **Partially implemented; small change plus production validation needed before broader booking load.** Appointment confirmation is transactional (src/postgres-repository.ts), and local tests cover availability conflicts (test/appointments.test.ts, test/postgres-repository.test.ts); production load/concurrency testing has not been run. | S–M for database-level race tests and a load check. | High before real concurrent booking volume; do not rely only on UI checks or a single process. |
-| Files, export, restore, deletion, retention, and recovery | **Partial for specific retained data; substantial change needed before file storage or broad commercial use.** There is no user file store or export flow. Specific booking, follow-up, and Mission 028 consent data have retention/deletion paths (src/booking-requests.ts, src/business-chat.ts, migrations/0004–0010, test/booking-requests.test.ts, test/follow-up-consent.test.ts, test/business-chat-ai.test.ts); this is not a workspace-wide export or recovery policy. | M–L before accepting substantial client history or files. | High if no restore/export plan exists when users depend on stored records. Keep files out of scope until quotas, scanning, ownership, backup, export, and deletion are designed together. |
-| Environments, secrets, migrations, backup, and rollback | **Partially architected; small-to-medium operational work needed before production use.** Migrations are versioned and local PGlite tests exercise rollback (src/migrations.ts, scripts/migrate.ts, test/postgres-repository.test.ts); tests and fixtures use synthetic data. A production-grade backup/restore drill and expand/contract migration policy are not evidenced in this repository. | M for operational runbooks and restore rehearsal; ongoing per migration. | High: a destructive schema rollback can lose production writes. Prefer compatible expand/contract changes and tested restore over assuming every migration is safely reversible. |
-| Health, logs, monitoring, support status, resource accounting, and load tests | **Partial/absent; small-to-medium change for pilot operations and substantial validation before commercial promises.** /health exists (src/app.ts, test/app.test.ts). There is no evidenced alerting, structured operational metrics, cost dashboard, support-status endpoint, or load-test suite. Cleanup errors log only a generic message (src/server.ts). | M for minimum monitoring and cost/status views; L for production load/security exercises. | Medium before pilot, high before commercial uptime promises. Never expose tokens, prompts, or client content in diagnostics. |
+| Area | Current status and repository evidence | Estimate | Cost of deferring | Release gate |
+| --- | --- | --- | --- | --- |
+| Workspace isolation for business records, settings, and AI context | **Implemented for current records; small change for each new record type.** PostgreSQL tables carry `workspace_id`; authenticated routes resolve workspace from the server-side owner session. Tests cover cross-workspace access and the consented chat suggestion flow. The local AI-usage ledger is also workspace-scoped and stores no prompts. Evidence: [repository contracts](../src/repository.ts), [PostgreSQL implementation](../src/postgres-repository.ts), migrations `0001`–`0011`, `postgres-repository.test.ts`, `business-chat-ai.test.ts`, and `ai-usage.test.ts`. No file store, durable worker, or broad adversarial isolation suite exists. | S per new data type; L for a full adversarial audit | Medium: a new unscoped table, cache, file, or worker can leak data. Pass an authenticated workspace context through every new boundary. | Now for every new persistence/API boundary; full isolation suite before commercial onboarding. |
+| User identity versus workspace identity; many-to-many membership | **Substantial change needed.** `telegram_owner_bindings` uses Telegram user ID as its key, and an owner session names one workspace. One person cannot select among multiple workspaces; there is no explicit membership relation. Evidence: migrations `0001`–`0002`, `repository.ts`, `app.ts`. | L | High after teams or multi-workspace owners exist: backfill, session redesign, and permission bugs become harder to reverse. | Before multiple users per workspace, multiple workspaces per user, or another login channel. |
+| Super Admin, workspace roles, and authority boundaries | **Planned; substantial change needed.** Current authorization is owner-session based. There is no platform-owner role, staff membership, client account role, cross-workspace admin API, or administrative audit log. `PRODUCT.md` defines the required separate Super Admin and manual access controls. | L for first secure admin surface; M–L for reusable role model | High if support work begins with direct database edits or ad hoc cross-tenant routes. | Before platform support staff or customer-facing account administration. |
+| Telegram login, recovery, and channel-independent business logic | **Partially implemented; small-to-medium change for recovery and adapters.** Mini App `initData` signature/freshness validation and hashed server sessions have negative tests. Booking, catalog, ledger, and AI logic are modules, but login bootstrap and much owner routing are Telegram-specific. There is no recovery flow or web identity provider. Evidence: `src/telegram/init-data.ts`, `src/app.ts`, `test/init-data.test.ts`, `test/app.test.ts`. | M | Medium now, high if access recovery or web login is improvised around Telegram IDs. | Define a stable internal account/workspace principal before recovery or a second client channel. |
+| Shared core and individually configured interfaces | **Architecture planned; safe later before custom interfaces are offered.** One static owner dashboard and shared API exist; workspace layout, navigation, visible modules, terminology, imagery, fonts, version history, preview, and rollback are not implemented. There are no per-specialist application copies. `PRODUCT.md` requires a workspace-scoped declarative configuration, preview, and rollback. | M for a safe versioned configuration and shared renderer; L for a full visual builder | Medium: isolated settings are easy to add later; scattered workspace-specific conditionals in shared screens are expensive. | Before selling custom interfaces or adding workspace-specific module visibility. Builder and designs are deferred. |
+| Locale, currency, and time zones | **Small change needed before recurring local-time behavior; other localization is safe later.** Ledger amounts keep a currency and summaries do not combine currencies. Appointment instants are timestamped with a numeric offset; there is no workspace IANA time zone or locale setting. Evidence: `src/ledger.ts`, migrations `0005` and `0007`. | M before recurring local schedules or reminders | High around daylight-saving transitions if a fixed offset is treated as a region time zone. | Add IANA zone and explicit DST rules before recurring local-time schedules; keep stored instants in UTC. |
+| Entitlements, trials, suspension, expiry, and subscriptions | **Planned; substantial change needed.** No shared access-grant/entitlement service, trial, expiry task, or subscription history exists. The manual ledger is not an access or payment system. The requirement is documented in `PRODUCT.md`. | M–L after commercial account decisions | High if UI gates or payment webhooks become independent sources of access truth. Suspension must preserve workspace data. | Before granting or selling time-limited access. Manual grants and payment renewals must use one server-side service. |
+| Payment adapters and transaction history | **Planned; safe later until a price/payment method is approved.** No provider webhook, server-verified payment event, duplicate-event key, refund/cancellation history, or separation of one-time interface setup from recurring subscription is implemented. | M–L per first approved integration | High if access is granted from an unverified client notification or duplicate webhook. | Before accepting payments. Verify events server-side and make renewals idempotent through the entitlement service. Prices remain owner decisions. |
+| AI provider boundary, privacy, consent, and spending limits | **Pre-call spend gate and tab-scoped retry identity are implemented and locally tested; production billing validation remains absent.** OpenAI and xAI are selectable, calls use bounded outputs, timeouts, and `store:false`; business-chat extraction requires per-chat opt-in and its own feature flag. Owner changes still require separate confirmation. The local ledger adds pre-call global/workspace reservations, exact-model configured rates, hashed idempotency keys, token usage records, conservative uncertain-call accounting, and a per-workspace usage summary. Evidence: `src/marketing.ts`, `src/business-chat.ts`, `src/app.ts`, migration `0011_ai_usage_budget`, `public/ai-idempotency.js`, `test/business-chat-ai.test.ts`, `test/ai-usage.test.ts`, and `test/ai-idempotency.test.ts`. Monthly caps in `.env.example` are blank, the global live flag defaults off, and no real API call has been made. Costs are estimates from provider-reported token counts and configured rates, not provider-invoice reconciliation. Global admin views, individualized workspace caps, and provider billing reconciliation are absent. | S for protected configuration/runbook; M for release-grade reporting and production validation | High: without a pre-call reservation and attributable events, spend can exceed the estimate without warning. | Before any paid live traffic. Keep calls off until prices match exact deployed models and an owner-approved budget is configured. |
+| AI outage handling, retries, and CRM independence | **Partially implemented.** Core CRM and booking do not require AI; present manual AI flows make one provider request and do not retry automatically. Failed or ambiguous paid calls retain their maximum reservation. There is no automatic provider fallback, generalized retry policy, or durable AI job processor. | S–M when automated AI is approved | Low for owner-triggered drafts; high if scheduled or automatic workflows repeat expensive actions. | Before background/automatic AI. Add bounded retries and idempotency before any provider fallback; retain manual confirmation for consequential changes. |
+| Booking concurrency | **Implemented locally; production/load validation remains.** Appointment confirmation is transactional and repository tests cover competing overlapping confirmations. Evidence: `src/postgres-repository.ts`, `test/appointments.test.ts`, `test/postgres-repository.test.ts`. | S–M for broader database race/load checks | High before meaningful concurrent traffic if correctness depends on client-side availability alone. | Load/concurrency check before broad onboarding. Keep final conflict checks in the database transaction. |
+| Durable reminders, background tasks, and Telegram delivery | **Safe later until customer-facing scheduled actions are approved.** Retention cleanup uses an in-process hourly timer. No durable queue/outbox, reminder schedule, delivery receipt, or duplicate-notification guard exists; there is no auto-message product behavior. Evidence: `src/server.ts`, `src/repository.ts`. | M–L when notification feature is approved | High if a process restart loses a reminder or multiple replicas send duplicates. | Before reminders or outbound messaging. Persist jobs/outbox, delivery state, retry bounds, idempotency, and cancellation. |
+| Files, quotas, export, restore, deletion, and retention | **Partial; substantial change needed before files or broad commercial use.** Specific booking, follow-up, and business-chat records have withdrawal, retention, or deletion paths. No user file store, quota, workspace-wide export, complete deletion workflow, or restore procedure is implemented. Evidence: `src/booking-requests.ts`, `src/business-chat.ts`, migrations `0004`–`0010`. | M–L before client history or files become business-critical | High once users rely on unexportable records or undeletable files. | Before accepting substantial long-lived data or any file. Design access, quotas, scanning, export, retention, deletion, and backup together. |
+| Environments, secrets, migrations, backup, and rollback | **Partially implemented; production operations remain.** Versioned migrations and rollback checks run in PGlite with synthetic data. Secrets are environment-provided and absent from `.env.example`; the local runner has a pattern-based secret scan, but the GitHub CI workflow does not. Separate development/test/production isolation, tested production backups, restore drills, and expand/contract migration procedure are not evidenced. Migration `0011` deliberately refuses rollback after usage events exist. | M for environment/runbook and restore drill; ongoing per migration | High: destructive rollback or missing backup can lose real client history. | Before real customer data. Separate environments, rehearse restore, and use compatible forward migrations for populated production schemas. |
+| Health, logs, monitoring, cost visibility, and load tests | **Partial/absent.** `/health` exists. The AI owner view can show a workspace's estimated spend when configured; no Super Admin aggregate cost view, infrastructure monitoring/alerts, customer-safe operational status, or load/security test suite is evidenced. Logs must not contain secrets, prompts, or client content. Evidence: `src/app.ts`, `src/server.ts`, `public/owner-dashboard.js`. | M for minimum operational visibility; L for production exercises | Medium before pilot, high before uptime or scale commitments. | Before commercial availability: metrics/alerts, privacy-safe diagnostics, aggregate cost controls, load and recovery checks. |
+| Product usability, branding, and real-device verification | **Not established by repository tests.** The dashboard has responsive CSS and UI checks, but no completed real-device user evaluation or final brand approval is evidenced. Branding is intentionally temporary. | M for a focused device/pilot pass | Medium: confusing onboarding and mobile workflows reduce adoption. | Before commercial launch and final branding approval. |
 
-## Decisions to carry into the next architecture stages
+## Critical decisions before the current architecture is considered stable
 
-These decisions constrain future implementations and should be settled before
-the corresponding subsystem is expanded:
+These are the boundaries that should shape the current modular foundation now;
+they do not require implementing every future subsystem today:
 
-1. **Before multi-user workspaces or web login:** introduce an internal account
-   identity and workspace-membership relation with explicit roles. Keep
-   Telegram user IDs as one authentication identity, not as the workspace key.
-   Route and background-job authorization must resolve a trusted workspace
-   context server-side.
-2. **Before recurring local-time calendar features:** store an IANA time-zone
-   identifier alongside UTC instants and define daylight-saving behavior.
-3. **Before enabling paid AI for real users:** implement per-workspace and
-   global usage accounting, hard request/token limits, a cost ceiling, and
-   duplicate-call protection. Keep the feature and global live switches off
-   until the owner sets the limit.
-4. **Before configurable modules or interface customization:** version a
-   declarative workspace configuration and render it through shared approved
-   components. Separate presentation visibility from server-side entitlement
-   checks; hiding a button must never grant or revoke API permissions.
-5. **Before Super Admin and subscriptions:** define a single entitlement
-   service and append-only administrative/payment event history. Manual grants,
-   suspension, restoration, expiry, and verified payment renewals must flow
-   through that service. Suspension preserves workspace data.
-6. **Before scheduled client notifications:** add durable jobs/outbox records,
-   per-workspace idempotency, delivery state, bounded retry policy, and
-   cancellation semantics. No in-process timer may be the only record of a
-   customer-facing task.
+1. Keep an authenticated internal workspace context on every tenant-owned
+   record and job. Never accept a client-supplied workspace selector as proof
+   of access.
+2. Treat Telegram IDs as login identities, not as the permanent account or
+   workspace key. Keep domain services independent of Telegram before adding
+   multi-user, recovery, or web login.
+3. Keep workspace presentation declarative and versionable, and separate
+   visible modules from server-side entitlement checks. Do not execute
+   workspace-supplied code or create app copies.
+4. Store time instants in UTC and add a workspace IANA zone before recurring
+   local-time schedules.
+5. Keep paid AI off unless a durable reservation is recorded before the call,
+   the selected provider/model has an exact configured price, and global plus
+   workspace budgets allow a conservative estimate for the bounded request.
+   Never store prompts in the usage ledger. No provider retry or automatic
+   fallback without idempotency.
+6. Define one entitlement service before implementing Super Admin, trials,
+   subscription expiry, or payment webhooks. Manual and verified-payment
+   access changes must share it; suspension preserves data.
+7. Add durable jobs/outbox records before scheduled customer notifications.
 
-## Commercial-readiness gate
+## Separate commercial-launch gates
 
-After the current AI mission and before broad commercial onboarding, perform a
-full evidence-based audit against this document. For each requirement, record
-one of: implemented and tested, implemented but unverified, planned, or absent;
-link the exact code/tests; estimate the remaining work; identify the cost of
-deferring it; and assign a release gate. The audit should include tenant
-isolation for every persistent type and worker, recovery/backup restoration,
-payment-event idempotency, AI budget enforcement, real-device usability,
-load/concurrency checks, and a privacy-safe operations review.
+Before accepting broad commercial use, close and verify these items with
+synthetic, test, or real-device methods appropriate to the risk:
 
-The goal is to make only decisions that prevent expensive rework now, then
-implement each subsystem when its user need and release stage justify it.
+- Multi-user identity, role authorization, account recovery, and tenant
+  isolation across every record type, API, file, and worker.
+- Super Admin protection and an append-only log for grants, renewals,
+  suspensions, restoration, module changes, and support access.
+- One entitlement path for trials, manual access, expiry, and future verified
+  payment events; idempotent payment/refund history before money is accepted.
+- Provider-specific consent and privacy review; hard global/workspace AI
+  limits, exact model pricing, usage accounting, and alerting before paid AI.
+- Database concurrency and load tests, durable reminder delivery if approved,
+  and evidence that AI outages do not interrupt core CRM operations.
+- Separate environments, secret-safe logs, migration procedure, database/file
+  backups, a restore rehearsal, workspace export, and managed deletion.
+- Real-device usability, product onboarding, support status, final branding,
+  and owner-approved commercial prices/terms.
+
+## Review cadence
+
+Recheck the evidence when a listed subsystem is scheduled and once more before
+commercial onboarding. For each item, record exact code/tests, distinguish
+automated evidence from production/user validation, update the deferral cost,
+and identify its release gate. A working-tree test pass is not a deployment or
+commercial-readiness claim. Keep this review focused: defer the visual builder,
+multi-staff CRM, custom mobile applications, complex analytics, and paid
+infrastructure until an approved need requires them.

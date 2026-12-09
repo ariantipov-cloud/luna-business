@@ -7,6 +7,12 @@ import {
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
 import { createAssistantDashboard } from "./assistant-dashboard.js";
+import {
+  createAiIdempotencyManager,
+  fetchAiRequestWithIdempotency,
+  isAiRequestPath
+} from "./ai-idempotency.js";
+import { ApiError, aiFailureMessage, apiErrorFromResponse } from "./api-errors.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -85,6 +91,7 @@ let currentMarketingVisualBrief = null;
 const selectedMarketingExampleIds = new Set();
 const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
+const aiIdempotency = createAiIdempotencyManager();
 const ownerAssistant = createAssistantDashboard({
   requestJson,
   requireActiveSession,
@@ -97,13 +104,6 @@ const ownerAssistant = createAssistantDashboard({
     await loadLedger();
   }
 });
-
-class ApiError extends Error {
-  constructor(status) {
-    super(`HTTP ${status}`);
-    this.status = status;
-  }
-}
 
 function setNotice(message, kind = "info") {
   notice.textContent = message;
@@ -152,14 +152,33 @@ async function api(path, options = {}) {
 
   const headers = new Headers(options.headers || {});
   if (options.body !== undefined) headers.set("content-type", "application/json");
-  const response = await fetch(`${target.pathname}${target.search}`, {
+  const method = (options.method ?? "GET").toUpperCase();
+  const generatedAiKey = method === "POST" && isAiRequestPath(target.pathname) &&
+    !headers.has("idempotency-key");
+  const requestInput = `${target.pathname}${target.search}`;
+  const requestInit = {
     ...options,
     headers,
     credentials: "same-origin",
     cache: "no-store"
-  });
+  };
+  let response;
+  try {
+    response = generatedAiKey
+      ? await fetchAiRequestWithIdempotency({
+        manager: aiIdempotency,
+        fetcher: fetch,
+        input: requestInput,
+        init: requestInit,
+        pathname: target.pathname,
+        body: String(options.body ?? "")
+      })
+      : await fetch(requestInput, requestInit);
+  } catch (error) {
+    throw error;
+  }
   if (response.status === 401) markSessionExpired();
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) throw await apiErrorFromResponse(response);
   return response;
 }
 
@@ -171,6 +190,11 @@ async function requestJson(path, options) {
 function showApiFailure(action, error) {
   if (error instanceof ApiError && error.status === 401) {
     markSessionExpired();
+    return;
+  }
+  const aiMessage = error instanceof ApiError ? aiFailureMessage(error.code) : undefined;
+  if (aiMessage !== undefined) {
+    setNotice(aiMessage, "error");
     return;
   }
   const detail = error instanceof ApiError ? ` (HTTP ${error.status})` : "";
@@ -572,19 +596,31 @@ function renderMarketingProviderStatus() {
   if (!(providerSelect instanceof HTMLSelectElement) || marketingStatus === null) return;
   const openai = providerSelect.querySelector("option[value='openai']");
   const xai = providerSelect.querySelector("option[value='xai']");
-  openai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.openai.configured;
-  xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.xai.configured;
+  openai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.costGuardConfigured ||
+    !marketingStatus.providers.openai.configured || !marketingStatus.providers.openai.costGuardConfigured;
+  xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.costGuardConfigured ||
+    !marketingStatus.providers.xai.configured || !marketingStatus.providers.xai.costGuardConfigured;
 
   if (!marketingStatus.liveRequestsEnabled) {
     marketingProviderStatus.textContent = "Preview mode is active. Live AI requests are disabled; no provider credits can be spent.";
+  } else if (!marketingStatus.costGuardConfigured) {
+    marketingProviderStatus.textContent = "Live AI is blocked until monthly spend limits and prices for both selected models are configured.";
   } else {
     const available = [
-      marketingStatus.providers.openai.configured ? "OpenAI" : "",
-      marketingStatus.providers.xai.configured ? "Grok" : ""
+      marketingStatus.providers.openai.configured && marketingStatus.providers.openai.costGuardConfigured ? "OpenAI" : "",
+      marketingStatus.providers.xai.configured && marketingStatus.providers.xai.costGuardConfigured ? "Grok" : ""
     ].filter(Boolean);
     marketingProviderStatus.textContent = available.length > 0
       ? `Live generation is enabled for ${available.join(" and ")}. A selected request uses that provider's API credits.`
       : "Live generation is enabled, but no provider API keys are configured.";
+  }
+  const usage = marketingStatus.usage;
+  if (usage?.configured === true && typeof usage.spentUsd === "string" &&
+      typeof usage.reservedUsd === "string" && typeof usage.monthlyLimitUsd === "string") {
+    marketingProviderStatus.textContent +=
+      ` Estimated workspace API use this month: $${usage.spentUsd} charged, $${usage.reservedUsd} reserved, of $${usage.monthlyLimitUsd}.`;
+  } else if (usage?.unavailable === true) {
+    marketingProviderStatus.textContent += " AI usage totals are temporarily unavailable; new paid requests will be blocked.";
   }
   updateMarketingProviderHint();
 }
@@ -994,7 +1030,7 @@ async function suggestMarketingIdeas() {
       : `Ideas created by ${result.provider === "openai" ? "OpenAI" : "Grok"}. Review before applying.`;
     setNotice(result.provider === "mock" ? "Campaign ideas are ready to review." : "AI campaign ideas are ready to review.", "success");
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
+    if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       marketingIdeasStatus.textContent = "The profile or selected services changed after review. Try again.";
       setNotice("Campaign facts changed after review. Check the profile and try again.", "error");
     } else {
@@ -1110,7 +1146,7 @@ async function createMarketingDraft(event) {
         ? `Campaign draft created using ${result.exampleCount} selected style example${result.exampleCount === 1 ? "" : "s"}.`
         : "Campaign draft created.", "success");
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
+    if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       setNotice("The selected prices or calendar periods changed after review. Check the current campaign details and confirm again.", "error");
     } else {
       showApiFailure("Creating the campaign draft", error);
@@ -1383,7 +1419,9 @@ function renderBusinessChatAiStatus() {
     providers.openai?.configured ? "OpenAI" : "",
     providers.xai?.configured ? "xAI (Grok)" : ""
   ].filter(Boolean);
-  businessChatAiStatusLabel.textContent = enabledNames.length > 0
+  businessChatAiStatusLabel.textContent = businessChatAiStatus?.costGuardConfigured !== true
+    ? "AI chat analysis is blocked until monthly spend limits and prices for both selected models are configured. No client messages will be sent to an AI provider."
+    : enabledNames.length > 0
     ? `AI chat analysis is enabled for: ${enabledNames.join(", ")}. A client opt-in is still required for each chat.`
     : configuredNames.length > 0
       ? "AI chat analysis is currently switched off. No client messages will be sent to an AI provider."

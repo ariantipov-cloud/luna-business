@@ -30,7 +30,7 @@ if (repository !== undefined) {
 const server = createAppServer({
   webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   botUsername: process.env.TELEGRAM_BOT_USERNAME ?? "example_business_bot",
-  marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(),
+  marketingGenerator: createMarketingCampaignGeneratorFromEnvironment(process.env, undefined, repository),
   businessChatAiLiveRequestsEnabled: process.env.AI_CHAT_LIVE_REQUESTS_ENABLED === "true",
   ...(repository === undefined ? {} : { repository }),
   ...(botToken === undefined ? {} : { botToken }),
