@@ -42,6 +42,16 @@ An edit that arrives after a provider request has already begun cannot retract
 data already transmitted. Checks immediately before dispatch narrow, but cannot
 eliminate, that timing window; tests and documentation must not claim otherwise.
 
+Mixed-version rollout is not protected: an older instance can acknowledge an
+edit or deletion without recording a source-order row, so a newer instance may
+later process an obsolete original. Before enabling inbound AI on a deployment,
+disable that flow and drain all old instances; verify the migration and the new
+version are active throughout the deployment, then re-enable only after the
+documented Telegram pending-update retention interval has passed or queued old
+events have been safely handled. Old pending suggestions have no source-order
+row and the new pre-dispatch check rejects them. This is a deployment prerequisite,
+not evidence that a rollout has been performed or approved.
+
 The source-order table stores only workspace, connection, keyed chat hash,
 message number, invalidation state and expiry; it never stores message text.
 The existing privacy cleanup deletes entries after 48 hours, twice Telegram's
