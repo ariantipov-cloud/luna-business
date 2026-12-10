@@ -1,7 +1,8 @@
 # Mission 068 — Deterministic owner-attention summary
 
-Status: local implementation and verification complete; CI and Development
-verification remain pending the normal branch update.
+Status: complete; local checks, GitHub CI, and the automatic Development
+deployment were verified. The draft PR remains unmerged; Production was not
+changed.
 
 ## Scope
 
@@ -49,10 +50,14 @@ recommendation lifecycle work.
 The focused owner-attention, dashboard, and Telegram-diagnostic suites passed
 14/14. The complete repository suite passed 164/164. Lint, TypeScript
 typecheck, browser JavaScript syntax, repository secret scan, and `git diff
---check` passed. All automated fixtures are synthetic. No live Telegram message,
-paid AI request, or Production operation was made. There is no migration or
-new service. CI and Development status will be added only after the normal
-branch update is independently verified.
+--check` passed. All automated fixtures are synthetic. No live Telegram
+message, paid AI request, or Production operation was made. External AI spend
+for this mission was $0. There is no migration or new service. GitHub CI run
+`48525059209` passed for commit `77781bcfa1d88ff6862e1cbddde8c7932991d013`.
+Railway Development deployment `04c79cc6-f770-4068-aff3-770fd8e1169a`
+succeeded for that commit; the API and PostgreSQL were online with no pending
+work, and `/health` and `/owner` returned HTTP 200. PR #19 remains draft and
+unmerged.
 
 ## Rollback
 

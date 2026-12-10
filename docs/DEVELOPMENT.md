@@ -302,8 +302,11 @@ authenticated owner session. It refreshes when the dashboard loads, regains
 focus, or returns to the foreground, and after the relevant owner actions. The
 focused tests passed 14/14 and the full suite 164/164; lint, typecheck, browser
 syntax, secret scan, and diff-check passed. The counts do not constitute a
-general proactive recommendation lifecycle. CI and Development verification
-remain pending the normal branch update.
+general proactive recommendation lifecycle. GitHub CI run `48525059209` and
+Railway Development deployment `04c79cc6-f770-4068-aff3-770fd8e1169a` both
+succeeded for commit `77781bcfa1d88ff6862e1cbddde8c7932991d013`. API and
+PostgreSQL were online with no pending work; `/health` and `/owner` returned
+HTTP 200. No paid AI request or Production change was made.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
