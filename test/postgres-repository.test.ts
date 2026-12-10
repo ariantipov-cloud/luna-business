@@ -48,7 +48,7 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       "0011_ai_usage_budget",
       "0012_business_chat_update_order",
       "0013_business_chat_consent_v3",
-      "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
@@ -135,6 +135,9 @@ test("PostgreSQL stores bounded opaque Telegram Business connection IDs safely",
       ), /check constraint|violates check/i);
     }
 
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -142,7 +145,7 @@ test("PostgreSQL stores bounded opaque Telegram Business connection IDs safely",
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
       "rollback must not reintroduce the old ID format while opaque IDs are stored");
     assert.equal(await repository.tenantForEnabledConnection(connectionId), SYNTHETIC_TENANT_ID);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"]);
   } finally {
     await pool.end();
   }
@@ -280,6 +283,8 @@ test("marketing profiles, campaign history and feedback persist within their wor
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignB.campaignId), false);
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignA.campaignId), true);
     assert.deepEqual(await repository.listMarketingCampaigns(workspaceA, { limit: 25, offset: 0 }), []);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -299,7 +304,7 @@ test("marketing profiles, campaign history and feedback persist within their wor
       "SELECT to_regclass('public.marketing_brand_profiles') AS table_name"
     )).rows[0]?.table_name, null);
     assert.equal(await repository.workspaceExists(workspaceA), true);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"]);
     assert.equal((await repository.getMarketingBrandProfile(workspaceA))?.businessName, "");
   } finally {
     await pool.end();
@@ -312,6 +317,8 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
   const publicSlug = `ws-${"e".repeat(32)}`;
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -371,7 +378,7 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
     );
 
     assert.deepEqual(await runMigrations(pool, "up"), [
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
     const pendingRequest = (await repository.listPendingBookingRequests(workspaceId))[0];
     assert.equal(pendingRequest?.requestId, pending.requestId);
@@ -494,6 +501,8 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -514,7 +523,7 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
     await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
     const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
       "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
@@ -599,6 +608,8 @@ test("migration rollback removes only the latest migration and supports reapply"
       priceMinor: 2_500,
       currency: "USD"
     }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -628,8 +639,10 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -654,8 +667,10 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.notEqual(tables.rows[0]?.table_name, null);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments",
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -689,7 +704,7 @@ test("migration rollback removes only the latest migration and supports reapply"
       "0008_marketing_workspace",
       "0009_booking_follow_up_consent",
       "0010_business_chat_ai",
-      "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
+      "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"
     ]);
   } finally {
     await pool.end();

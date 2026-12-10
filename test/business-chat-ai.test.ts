@@ -205,7 +205,9 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
   const { pool } = createPostgresHarness();
   let providerCalls = 0;
   let revokeDuringNextReservation = false;
+  let editDuringNextReservation = false;
   let deliverOptOutDuringReservation: (() => Promise<Response>) | undefined;
+  let deliverEditDuringReservation: (() => Promise<Response>) | undefined;
   const providerUrls: string[] = [];
   const providerBodies: Array<Record<string, unknown>> = [];
   const repository = createPostgresTenantRepository(pool);
@@ -218,6 +220,11 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       if (deliverOptOutDuringReservation === undefined) throw new Error("Opt-out fixture is not ready");
       const response = await deliverOptOutDuringReservation();
       assert.equal(response.status, 200);
+    }
+    if (editDuringNextReservation) {
+      editDuringNextReservation = false;
+      if (deliverEditDuringReservation === undefined) throw new Error("Edit fixture is not ready");
+      assert.equal((await deliverEditDuringReservation()).status, 200);
     }
     return reservation;
   };
@@ -349,7 +356,11 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
         text
       }
     });
-    deliverOptOutDuringReservation = () => deliver(clientMessage(100_609, 79, "#LUNA_AI_STOP"));
+    deliverOptOutDuringReservation = () => deliver(clientMessage(100_612, 81, "#LUNA_AI_STOP"));
+    deliverEditDuringReservation = () => {
+      const edited = clientMessage(100_609, 78, "Synthetic corrected inquiry");
+      return deliver({ update_id: edited.update_id, edited_business_message: edited.business_message });
+    };
     const ownerOptIn = clientMessage(100_500, 50, "#LUNA_AI_YES_GROK");
     ownerOptIn.business_message.from.id = Number(SYNTHETIC_OWNER_ID);
     assert.equal((await deliver(ownerOptIn)).status, 200);
@@ -403,6 +414,11 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
+    await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
+      "rollback must not silently discard source invalidations");
+    await repository.expireBusinessChatAiData(NOW_SECONDS + 172_800);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
+
     assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
@@ -411,7 +427,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
       "rollback must preserve the consent ordering watermark while business-chat records exist");
-    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes", "0020_business_chat_source_order"]);
 
     assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
     assert.equal(providerCalls, 1, "Telegram update retries must not create another paid call");
@@ -500,7 +516,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     });
     assert.ok(inFlightSuggestionId !== undefined);
     assert.equal(await repository.markBusinessChatAiSuggestionsStaleByMessages(
-      SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, raceChatHash, [61]
+      SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, raceChatHash, [61], NOW_SECONDS
     ), 1);
     assert.equal(await repository.completeBusinessChatAiSuggestion(
       SYNTHETIC_TENANT_ID,
@@ -549,10 +565,14 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.equal((await deliver(clientMessage(100_606, 76, "#LUNA_AI_YES_GROK"))).status, 200);
     assert.equal((await deliver(clientMessage(100_607, 77, "A message after the renewed opt-in"))).status, 200);
     assert.equal(providerCalls, 7);
+    editDuringNextReservation = true;
+    assert.equal((await deliver(clientMessage(100_608, 78, "Synthetic message edited during reservation"))).status, 200);
+    assert.equal(providerCalls, 7, "an edit during reservation must stop the provider call");
+    assert.equal(usageBudgetGuard.cancelled.length, 1);
     revokeDuringNextReservation = true;
-    assert.equal((await deliver(clientMessage(100_608, 78, "A message revoked during spend reservation"))).status, 200);
+    assert.equal((await deliver(clientMessage(100_610, 80, "A message revoked during spend reservation"))).status, 200);
     assert.equal(providerCalls, 7, "an opt-out during reservation must stop the provider call");
-    assert.equal(usageBudgetGuard.cancelled.length, 1, "the cancelled provider request releases its spend reservation");
+    assert.equal(usageBudgetGuard.cancelled.length, 2, "cancelled provider requests release their spend reservations");
     assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
       suggestions: []
     });

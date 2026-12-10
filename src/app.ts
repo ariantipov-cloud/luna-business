@@ -2470,6 +2470,7 @@ export function createAppServer(options: AppOptions): Server {
                   );
                   return latestConsent?.provider === provider &&
                     sourceMessageId > latestConsent.grantedMessageId &&
+                    await repository.isBusinessChatAiSuggestionCurrent(outcome.tenantId, suggestionId) &&
                     businessChatAiStatus().providers[provider].enabled;
                 }
               });

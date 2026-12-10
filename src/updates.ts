@@ -210,6 +210,10 @@ export async function processTelegramUpdate(
             } else if (!options.aiReadyProviders.includes(consent.provider)) {
               businessMessageDiagnostic = { result: "provider_unavailable" };
             } else if (chatEvent.messageId > consent.grantedMessageId) {
+              const sourceCurrent = await transaction.claimBusinessChatAiMessage(
+                tenantId, details.connectionId, chatHash, chatEvent.messageId, options.nowSeconds
+              );
+              if (!sourceCurrent) return { status: "accepted", eventType: details.eventType, tenantId, updateId };
               const sourceFingerprint = fingerprintBusinessChatAiMessage(
                 tenantId, details.connectionId, chatHash, chatEvent.messageId, chatEvent.text,
                 options.chatHashSecret
@@ -256,11 +260,11 @@ export async function processTelegramUpdate(
         }
       } else if (chatHash !== undefined && chatEvent.type === "edited") {
         await transaction.markBusinessChatAiSuggestionsStaleByMessages(
-          tenantId, details.connectionId, chatHash, [chatEvent.messageId]
+          tenantId, details.connectionId, chatHash, [chatEvent.messageId], options.nowSeconds
         );
       } else if (chatHash !== undefined && chatEvent.type === "deleted") {
         await transaction.markBusinessChatAiSuggestionsStaleByMessages(
-          tenantId, details.connectionId, chatHash, chatEvent.messageIds
+          tenantId, details.connectionId, chatHash, chatEvent.messageIds, options.nowSeconds
         );
       }
     }

@@ -181,6 +181,9 @@ export interface BusinessConnectionMappingRepository {
 }
 
 export interface BusinessChatAiRepository {
+  claimBusinessChatAiMessage(workspaceId: string, connectionId: string, chatHash: string,
+    messageId: number, nowSeconds: number): Promise<boolean>;
+  isBusinessChatAiSuggestionCurrent(workspaceId: string, suggestionId: string): Promise<boolean>;
   claimBusinessChatAiConsentCommand(
     workspaceId: string,
     connectionId: string,
@@ -213,7 +216,8 @@ export interface BusinessChatAiRepository {
     workspaceId: string,
     connectionId: string,
     chatHash: string,
-    messageIds: number[]
+    messageIds: number[],
+    nowSeconds: number
   ): Promise<number>;
   expireBusinessChatAiData(nowSeconds: number): Promise<number>;
 }
