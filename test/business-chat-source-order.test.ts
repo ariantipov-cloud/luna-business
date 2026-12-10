@@ -49,6 +49,10 @@ for (const storage of ["memory", "pglite"] as const) {
         SYNTHETIC_CONNECTION_ID, hash, 88, future), true);
       assert.equal(await repository.markBusinessChatAiSuggestionsStaleByMessages(SYNTHETIC_TENANT_ID,
         SYNTHETIC_CONNECTION_ID, hash, [89], future), 0);
+      const otherHash = hashBusinessChatId(SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, chat.id + 20,
+        SYNTHETIC_WEBHOOK_SECRET);
+      assert.equal(await repository.claimBusinessChatAiConsentCommand(SYNTHETIC_TENANT_ID,
+        SYNTHETIC_CONNECTION_ID, otherHash, 90, future), true);
     }
     await processTelegramUpdate(message(200_000, 50, "#LUNA_AI_YES_OPENAI"), repository, options);
     const obsolete = message(200_001, 51, "Synthetic obsolete request");

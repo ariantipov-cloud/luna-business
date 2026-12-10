@@ -1691,7 +1691,7 @@ export class PostgresTenantRepository implements TenantRepository {
     const result = await this.queryable.query<{ last_message_id: string }>(
       `INSERT INTO business_chat_ai_consent_commands
          (workspace_id, connection_id, chat_hash, last_message_id, expires_at)
-       SELECT $1, $2, $3, $4, to_timestamp($5 + 172800)
+       SELECT $1, $2, $3, $4, to_timestamp($5::double precision + 172800)
        FROM business_connections
        WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash) DO UPDATE
