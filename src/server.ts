@@ -39,6 +39,9 @@ const server = createAppServer({
   onTelegramBusinessConnectionDiagnostic: ({ result }) => {
     process.stdout.write(`${JSON.stringify({ event: "telegram_business_connection", result })}\n`);
   },
+  onTelegramBusinessMessageDiagnostic: ({ result }) => {
+    process.stdout.write(`${JSON.stringify({ event: "telegram_business_message", result })}\n`);
+  },
   businessChatAiLiveRequestsEnabled: process.env.AI_CHAT_LIVE_REQUESTS_ENABLED === "true",
   ...(repository === undefined ? {} : { repository }),
   ...(botToken === undefined ? {} : { botToken }),

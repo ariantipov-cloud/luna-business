@@ -73,7 +73,11 @@ import {
 } from "./telegram/webhook-control.ts";
 import { MemoryTenantRepository } from "./memory-repository.ts";
 import type { OwnerSession, TenantRepository } from "./repository.ts";
-import { processTelegramUpdate, type TelegramBusinessConnectionDiagnostic } from "./updates.ts";
+import {
+  processTelegramUpdate,
+  type TelegramBusinessConnectionDiagnostic,
+  type TelegramBusinessMessageDiagnostic
+} from "./updates.ts";
 import { buildOwnerAttentionSummary } from "./owner-attention.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -131,6 +135,7 @@ export interface AppOptions {
   repository?: TenantRepository;
   marketingGenerator?: MarketingCampaignGenerator;
   onTelegramBusinessConnectionDiagnostic?: (diagnostic: TelegramBusinessConnectionDiagnostic) => void;
+  onTelegramBusinessMessageDiagnostic?: (diagnostic: TelegramBusinessMessageDiagnostic) => void;
   businessChatAiLiveRequestsEnabled?: boolean;
   nowSeconds?: () => number;
   secureCookies?: boolean;
@@ -2309,6 +2314,7 @@ export function createAppServer(options: AppOptions): Server {
           return;
         }
         if (outcome.status === "accepted" && outcome.aiMessage !== undefined) {
+          let businessMessageDiagnostic = outcome.businessMessageDiagnostic;
           const { connectionId, chatHash, suggestionId, sourceMessageId, provider, messageText } = outcome.aiMessage;
           try {
             const currentConsent = await repository.activeBusinessChatAiConsent(
@@ -2319,6 +2325,7 @@ export function createAppServer(options: AppOptions): Server {
                 sourceMessageId <= currentConsent.grantedMessageId || input === undefined ||
                 !businessChatAiStatus().providers[provider].enabled) {
               await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
+              businessMessageDiagnostic = { result: "suggestion_unavailable" };
             } else {
               const result = await marketingGenerator.extractBusinessChatFacts(provider, input, {
                 workspaceId: outcome.tenantId,
@@ -2333,9 +2340,15 @@ export function createAppServer(options: AppOptions): Server {
                     businessChatAiStatus().providers[provider].enabled;
                 }
               });
-              await repository.completeBusinessChatAiSuggestion(
+              const completed = await repository.completeBusinessChatAiSuggestion(
                 outcome.tenantId, suggestionId, nowSeconds(), result
               );
+              businessMessageDiagnostic = {
+                result: completed ? "suggestion_ready" : "suggestion_unavailable"
+              };
+              if (!completed) {
+                await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
+              }
             }
           } catch {
             try {
@@ -2343,6 +2356,20 @@ export function createAppServer(options: AppOptions): Server {
             } catch {
               // The stale pending record is marked unavailable by the privacy cleanup job.
             }
+            businessMessageDiagnostic = { result: "suggestion_unavailable" };
+          }
+          if (businessMessageDiagnostic !== undefined) {
+            try {
+              options.onTelegramBusinessMessageDiagnostic?.(businessMessageDiagnostic);
+            } catch {
+              // Diagnostic logging must not change Telegram update acknowledgement.
+            }
+          }
+        } else if ("businessMessageDiagnostic" in outcome && outcome.businessMessageDiagnostic !== undefined) {
+          try {
+            options.onTelegramBusinessMessageDiagnostic?.(outcome.businessMessageDiagnostic);
+          } catch {
+            // Diagnostic logging must not change Telegram update acknowledgement.
           }
         }
         sendJson(response, 200, { ok: true });

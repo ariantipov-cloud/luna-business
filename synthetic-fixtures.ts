@@ -25,6 +25,7 @@ export const syntheticBusinessMessageUpdate = {
     date: 1_700_000_001,
     business_connection_id: SYNTHETIC_CONNECTION_ID,
     chat: { id: 900_000_001, type: "private" },
+    from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" },
     text: "SYNTHETIC FIXTURE ONLY: booking inquiry"
   }
 };

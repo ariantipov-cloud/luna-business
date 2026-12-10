@@ -17,6 +17,10 @@ async function boundRepository(): Promise<MemoryTenantRepository> {
   return repository;
 }
 
+function businessMessageDiagnostic(outcome: Awaited<ReturnType<typeof processTelegramUpdate>>) {
+  return "businessMessageDiagnostic" in outcome ? outcome.businessMessageDiagnostic : undefined;
+}
+
 test("routes only metadata to the workspace bound to the Telegram owner", async () => {
   const repository = await boundRepository();
 
@@ -27,12 +31,17 @@ test("routes only metadata to the workspace bound to the Telegram owner", async 
     updateId: 100_001,
     connectionDiagnostic: { result: "enabled" }
   });
-  const message = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository);
+  const message = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository, {
+    nowSeconds: 1_800_000_000,
+    chatHashSecret: "synthetic-diagnostic-secret",
+    aiReadyProviders: []
+  });
   assert.deepEqual(message, {
     status: "accepted",
     eventType: "business_message",
     tenantId: SYNTHETIC_TENANT_ID,
-    updateId: 100_002
+    updateId: 100_002,
+    businessMessageDiagnostic: { result: "provider_unavailable" }
   });
   assert.equal(JSON.stringify(message).includes("SYNTHETIC FIXTURE ONLY"), false);
 });
@@ -55,11 +64,16 @@ test("routes bounded opaque Business connection IDs without normalizing them", a
       business_connection_id: connectionId
     }
   };
-  assert.deepEqual(await processTelegramUpdate(messageUpdate, repository), {
+  assert.deepEqual(await processTelegramUpdate(messageUpdate, repository, {
+    nowSeconds: 1_800_000_000,
+    chatHashSecret: "synthetic-diagnostic-secret",
+    aiReadyProviders: []
+  }), {
     status: "accepted",
     eventType: "business_message",
     tenantId: SYNTHETIC_TENANT_ID,
-    updateId: 100_041
+    updateId: 100_041,
+    businessMessageDiagnostic: { result: "provider_unavailable" }
   });
   assert.equal(await repository.tenantForEnabledConnection(connectionId), SYNTHETIC_TENANT_ID);
 });
@@ -87,6 +101,42 @@ test("does not retain update IDs for unmapped events and deduplicates accepted r
   await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
   assert.equal((await processTelegramUpdate(retry, repository)).status, "accepted");
   assert.deepEqual(await processTelegramUpdate(retry, repository), { status: "duplicate", updateId: 100_030 });
+});
+
+test("reports only redacted outcomes for unmapped and duplicate Business messages", async () => {
+  const repository = new MemoryTenantRepository();
+  const options = {
+    nowSeconds: 1_800_000_000,
+    chatHashSecret: "synthetic-diagnostic-secret",
+    aiReadyProviders: [] as const
+  };
+  const unmapped = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository, options);
+  assert.deepEqual(unmapped, {
+    status: "ignored",
+    businessMessageDiagnostic: { result: "unmapped_or_disabled" }
+  });
+
+  await repository.createWorkspace(SYNTHETIC_TENANT_ID);
+  await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
+  await processTelegramUpdate(syntheticConnectionUpdate, repository, options);
+  const providerReadyOptions = { ...options, aiReadyProviders: ["openai"] as const };
+  const first = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository, providerReadyOptions);
+  assert.deepEqual(businessMessageDiagnostic(first), { result: "consent_required" });
+  const duplicate = await processTelegramUpdate(syntheticBusinessMessageUpdate, repository, providerReadyOptions);
+  assert.deepEqual(duplicate, {
+    status: "duplicate",
+    updateId: 100_002,
+    businessMessageDiagnostic: { result: "duplicate" }
+  });
+
+  const diagnosticsJson = JSON.stringify([
+    businessMessageDiagnostic(unmapped),
+    businessMessageDiagnostic(first),
+    businessMessageDiagnostic(duplicate)
+  ]);
+  assert.equal(diagnosticsJson.includes(SYNTHETIC_TENANT_ID), false);
+  assert.equal(diagnosticsJson.includes(SYNTHETIC_CONNECTION_ID), false);
+  assert.equal(diagnosticsJson.includes("SYNTHETIC FIXTURE ONLY"), false);
 });
 
 test("a connection cannot be reassigned across workspaces", async () => {

@@ -17,6 +17,7 @@ export type UpdateOutcome =
       tenantId: string;
       updateId: number;
       connectionDiagnostic?: TelegramBusinessConnectionDiagnostic;
+      businessMessageDiagnostic?: TelegramBusinessMessageDiagnostic;
       aiMessage?: {
         connectionId: string;
         chatHash: string;
@@ -26,12 +27,21 @@ export type UpdateOutcome =
         messageText: string;
       };
     }
-  | { status: "duplicate"; updateId: number }
-  | { status: "ignored"; connectionDiagnostic?: TelegramBusinessConnectionDiagnostic }
+  | { status: "duplicate"; updateId: number; businessMessageDiagnostic?: TelegramBusinessMessageDiagnostic }
+  | {
+      status: "ignored";
+      connectionDiagnostic?: TelegramBusinessConnectionDiagnostic;
+      businessMessageDiagnostic?: TelegramBusinessMessageDiagnostic;
+    }
   | { status: "invalid" };
 
 export type TelegramBusinessConnectionDiagnostic = {
   result: "enabled" | "disabled" | "unmapped" | "stale";
+};
+
+export type TelegramBusinessMessageDiagnostic = {
+  result: "received" | "unmapped_or_disabled" | "duplicate" | "consent_required" |
+    "provider_unavailable" | "suggestion_ready" | "suggestion_unavailable";
 };
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -112,7 +122,11 @@ export async function processTelegramUpdate(
   const chatEvent = parseTelegramBusinessChatEvent(rawUpdate);
   return repository.transaction(async (transaction) => {
     if (!await transaction.claimProcessedUpdate(updateId, details.eventType, details.connectionId)) {
-      return { status: "duplicate", updateId };
+      return {
+        status: "duplicate",
+        updateId,
+        ...(details.eventType === "business_message" ? { businessMessageDiagnostic: { result: "duplicate" } } : {})
+      };
     }
 
     let tenantId: string | undefined;
@@ -138,11 +152,19 @@ export async function processTelegramUpdate(
 
     if (tenantId === undefined) {
       await transaction.forgetProcessedUpdate(updateId);
-      return connectionDiagnostic === undefined
-        ? { status: "ignored" }
-        : { status: "ignored", connectionDiagnostic };
+      const businessMessageDiagnostic = details.eventType === "business_message" &&
+          chatEvent?.type === "new" && chatEvent.senderId !== undefined && !chatEvent.senderIsBot &&
+          chatEvent.text !== undefined
+        ? { result: "unmapped_or_disabled" as const }
+        : undefined;
+      return {
+        status: "ignored",
+        ...(connectionDiagnostic === undefined ? {} : { connectionDiagnostic }),
+        ...(businessMessageDiagnostic === undefined ? {} : { businessMessageDiagnostic })
+      };
     }
 
+    let businessMessageDiagnostic: TelegramBusinessMessageDiagnostic | undefined;
     if (chatEvent !== undefined && chatEvent.connectionId === details.connectionId) {
       const chatHash = options.chatHashSecret.length === 0 ? undefined
         : hashBusinessChatId(tenantId, details.connectionId, chatEvent.chatId, options.chatHashSecret);
@@ -151,6 +173,7 @@ export async function processTelegramUpdate(
           chatEvent.text !== undefined && chatEvent.text.length <= 4_000) {
         const ownerId = await transaction.ownerForEnabledConnection(details.connectionId);
         if (ownerId !== undefined && String(chatEvent.senderId) !== ownerId) {
+          businessMessageDiagnostic = { result: "received" };
           const command = parseBusinessChatAiConsentCommand(chatEvent.text);
           if (command?.type === "opt_in") {
             const expiresAt = businessChatAiConsentExpiry(options.nowSeconds);
@@ -175,12 +198,17 @@ export async function processTelegramUpdate(
             if (isCurrentCommand) {
               await transaction.revokeBusinessChatAiConsent(tenantId, details.connectionId, chatHash);
             }
-          } else if (options.aiReadyProviders.length > 0) {
+          } else if (options.aiReadyProviders.length === 0) {
+            businessMessageDiagnostic = { result: "provider_unavailable" };
+          } else {
             const consent = await transaction.activeBusinessChatAiConsent(
               tenantId, details.connectionId, chatHash, options.nowSeconds
             );
-            if (consent !== undefined && chatEvent.messageId > consent.grantedMessageId &&
-                options.aiReadyProviders.includes(consent.provider)) {
+            if (consent === undefined) {
+              businessMessageDiagnostic = { result: "consent_required" };
+            } else if (!options.aiReadyProviders.includes(consent.provider)) {
+              businessMessageDiagnostic = { result: "provider_unavailable" };
+            } else if (chatEvent.messageId > consent.grantedMessageId) {
               const suggestionId = await transaction.createPendingBusinessChatAiSuggestion(tenantId, {
                 connectionId: details.connectionId,
                 chatHash,
@@ -196,6 +224,7 @@ export async function processTelegramUpdate(
                   eventType: details.eventType,
                   tenantId,
                   updateId,
+                  businessMessageDiagnostic,
                   aiMessage: {
                     connectionId: details.connectionId,
                     chatHash,
@@ -225,7 +254,8 @@ export async function processTelegramUpdate(
       eventType: details.eventType,
       tenantId,
       updateId,
-      ...(connectionDiagnostic === undefined ? {} : { connectionDiagnostic })
+      ...(connectionDiagnostic === undefined ? {} : { connectionDiagnostic }),
+      ...(businessMessageDiagnostic === undefined ? {} : { businessMessageDiagnostic })
     };
   });
 }

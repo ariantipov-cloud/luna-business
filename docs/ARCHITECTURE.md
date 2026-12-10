@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 068. This is an evidence-based audit, not a production
+2026-12-10 through Mission 069. This is an evidence-based audit, not a production
 certification.
 Mission 063 removes an undocumented ASCII/64-character assumption from
 Telegram Business connection IDs. Application validation now treats them as
@@ -50,12 +50,17 @@ updates. The owner screenshot shows only one selected test chat, mark-as-read
 enabled, and reply disabled; the earlier dashboard advice that mark-as-read
 was required for AI suggestions was mistaken. The latest owner refresh says
 the workspace link exists, but the same screen reports that it could not verify
-the saved connection or remote permissions; no settings were changed. The last
-retrieved Railway log snapshot showed no webhook POST after 2026-12-10
-03:04:47Z, which does not establish whether later events arrived. A new
-synthetic message event is still needed to prove current update delivery. No
-client message was read or sent and no provider call occurred during the
-read-only diagnosis. See [Mission 067](MISSION-067.md).
+the saved connection or remote permissions; no settings were changed, and
+another reconnect is unnecessary. Read-only Railway HTTP logs for 2026-12-09
+show ten POSTs to `/telegram/webhook`, all HTTP 200, including eight between
+15:46 and 15:49 UTC. This confirms requests reached the webhook endpoint, but
+proxy logs omit update type and body. The owner dashboard fetched suggestions
+after that window, but access logs do not include their contents. The available
+DNS sample does not prove whether an AI request occurred or what it cost.
+Mission 069 adds fixed, privacy-safe message outcome categories for a new
+controlled check; historical updates cannot be classified. No reconnect or
+permission change is indicated. See [Mission 067](MISSION-067.md) and
+[Mission 069](MISSION-069.md).
 
 Mission 068 adds a deterministic attention summary from current workspace
 records to the owner dashboard. It uses no AI call or external worker and
@@ -63,6 +68,14 @@ returns counts only. This is a first visible daily-priority surface, but it
 does not generate or refresh recommendations from domain events: there is
 still no durable domain-event queue, general recommendation lifecycle, or
 owner-notification delivery. See [Mission 068](MISSION-068.md).
+
+Mission 069 adds a transient runtime result category for incoming Telegram
+Business messages: received, unmapped/disabled, duplicate, consent required,
+provider unavailable, suggestion ready, or suggestion unavailable. It logs no
+content, identity, workspace/chat ID, update ID, provider, or model. This helps
+classify future webhook tests without retaining message data; it does not
+classify historical requests or prove the live AI call's cost. See
+[Mission 069](MISSION-069.md).
 
 ## Channel-independent client CRM
 
@@ -155,7 +168,7 @@ below are superseded by the live Mission 067 result above.
 
 | Proactive capability | Current evidence and gap | Effort | Cost of deferral | Timing |
 | --- | --- | --- | --- | --- |
-| Durable workspace events and background work | **Not implemented generally.** Telegram update deduplication exists, but domain writes do not enqueue reusable events. The privacy cleanup timer is process-local and is not a durable scheduler. Evidence: `src/updates.ts`, `src/server.ts`, `src/repository.ts`, `migrations/0001_tenant_persistence.up.sql`. | M (4–10 engineer days) for an initial transactional outbox, leases, bounded retries, and same-process worker | High once multiple proactive workflows exist: events can be lost on restart, repeated, or each implemented with different retry rules. | Before multiple scheduled or proactive workflows; no extra service is required initially. |
+| Durable workspace events and background work | **Not implemented generally.** Telegram update deduplication and redacted message-result diagnostics exist, but domain writes do not enqueue reusable events. The privacy cleanup timer is process-local and is not a durable scheduler. Evidence: `src/updates.ts`, `src/server.ts`, `src/repository.ts`, `migrations/0001_tenant_persistence.up.sql`. | M (4–10 engineer days) for an initial transactional outbox, leases, bounded retries, and same-process worker | High once multiple proactive workflows exist: events can be lost on restart, repeated, or each implemented with different retry rules. | Before multiple scheduled or proactive workflows; no extra service is required initially. |
 | Shared permissioned business context | **Partially implemented per feature.** Existing AI endpoints compose narrow task-specific facts, but there is no shared read-only selector for client history, notes, schedule, services, finance, and marketing. Source-agnostic client cards and notes are not yet implemented. Evidence: `src/marketing.ts`, `src/assistant.ts`, `src/business-chat.ts`, `src/repository.ts`, `docs/DEVELOPMENT.md`. | M (4–10 days) for initial interfaces and policy-bound context selection; additional effort per new record type | Medium to high: each workflow may grow inconsistent privacy rules or send stale/incomplete context. | Before the first cross-module recommendation; keep source allowlists and consent checks explicit. |
 | Recommendation lifecycle and intelligent home summary | **Partially implemented.** Mission 068 adds a deterministic, count-only owner summary; consented Telegram Business messages can create owner-reviewed suggestions when mapping, consent, provider, and spend gates pass. There is still no general recommendation feed, source fingerprint, stale/withdrawn state, or lifecycle deduplication across domains. Evidence: `src/owner-attention.ts`, `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`, `public/owner-dashboard.js`. | M (4–10 days) for one event-backed lifecycle and two bounded field scenarios | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
 | Reliable owner notifications | **Not implemented.** No notification sender, durable queue, preferences, idempotent delivery state, or retry policy is present. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0015`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
@@ -164,15 +177,18 @@ below are superseded by the live Mission 067 result above.
 
 - **Now:** preserve the modular monolith and PostgreSQL; do not add a paid queue
   or another service. Mission 068 establishes a deterministic owner summary,
-  while Mission 067's fresh Business-message delivery proof remains open. Before
+  and Mission 069 distinguishes future webhook delivery from AI processing.
+  The historical test window confirms HTTP delivery but not update type or AI
+  outcome. Before
   multiple proactive workflows or scheduled actions, add workspace-scoped
   durable event/job state and recommendation freshness/deduplication in the
   existing database; use allowlisted context and process with a recoverable
   worker in the existing service.
 - **Before the field pilot:** the owner should confirm the recommended first
   scenario pair. The recommended first pair remains the daily attention summary
-  and consented new-message recommendation/draft; the latter needs verified
-  event delivery in the synthetic chat. This is a product-scope check, not a
+  and consented new-message recommendation/draft; the latter needs one fresh
+  synthetic event after Mission 069's Development deployment. This is a
+  product-scope check, not a
   reason to add a paid queue or broaden the implementation now.
 - **Later:** choose notification categories and delivery wording, add Instagram
   or VK adapters, and decide whether a separate worker or queue is justified
@@ -374,7 +390,7 @@ production validation. Deferral cost is relative, not a financial forecast.
 | Durable owner reminders, background tasks, and Telegram delivery | **Not implemented.** Retention cleanup uses an in-process hourly timer. There is no `sendMessage` method, durable queue/outbox, owner notification preference store, notification event key, delivery receipt, or duplicate-notification guard. Follow-up contacts are displayed for owner review and no customer message is sent automatically. Evidence: `src/server.ts`, `src/repository.ts`, `src/telegram/webhook-control.ts`, `public/owner-dashboard.html`; migrations `0001`–`0015` contain no notification queue/preferences. | M–L for durable owner-only delivery and preference UI | High if a restart loses scheduled events, a retry duplicates a notification, or owner alerts are confused with client messages. | Before owner notifications ship. Obtain owner bot-message permission; persist workspace-scoped preferences and events, then add idempotent enqueue/delivery, bounded retry, failure state, and minimum payloads. This requirement does not authorize automatic client messaging. |
 | Files, quotas, export, restore, deletion, and retention | **Partial; substantial change needed before files or broad commercial use.** Specific booking, follow-up, and business-chat records have withdrawal, retention, or deletion paths. No user file store, quota, workspace-wide export, complete deletion workflow, reversible deletion for important records, or restore procedure is implemented. Several owner operations issue permanent SQL `DELETE`s. Evidence: `src/booking-requests.ts`, `src/business-chat.ts`, `src/postgres-repository.ts`, migrations `0004`–`0010`. | M–L before client history or files become business-critical | High once users rely on unexportable records or an accidental permanent delete cannot be undone. | Before accepting substantial long-lived data or any file. Design quotas, scanning, export, retention, reversible deletion, final deletion, and backup together. |
 | Environments, secrets, migrations, backup, and rollback | **Partially implemented; production operations remain.** Versioned migrations and rollback checks run in PGlite with synthetic data. Secrets are environment-provided and `.env.example` contains placeholders only. The local runner and GitHub CI run a pattern-based scan of repository files for common credentials; the scan reports file and category, never the value, and does not inspect external text or Git history. Separate development/test/production isolation, tested production backups, restore drills, and expand/contract migration procedure are not evidenced. Migration `0011` deliberately refuses rollback after usage events exist. | M for environment/runbook and restore drill; ongoing per migration | High: destructive rollback or missing backup can lose real client history. | Before real customer data. Separate environments, rehearse restore, and use compatible forward migrations for populated production schemas. |
-| Health, logs, monitoring, cost visibility, and load tests | **Partial.** `/health` is a liveness check only; there is no dispatcher-safe operational summary. The AI owner view can show a workspace's estimated spend when configured; no Super Admin aggregate cost view, infrastructure monitoring/alerts, or load/security test suite is evidenced. Mission 055 adds a one-line result category for Business connection updates (`enabled`, `disabled`, `unmapped`, `stale`) without identifiers, message text, or AI results. Ordinary Business messages are not logged. Evidence: `src/app.ts`, `src/server.ts`, `src/updates.ts`, `public/owner-dashboard.js`. | S for the bounded diagnostic; M for minimum operational visibility; L for production exercises | Medium before pilot, high before uptime or scale commitments. | Before commercial availability: metrics/alerts, a redacted technical status view, privacy-safe diagnostics, aggregate cost controls, load and recovery checks. |
+| Health, logs, monitoring, cost visibility, and load tests | **Partial.** `/health` is a liveness check only; there is no dispatcher-safe operational summary. The AI owner view can show a workspace's estimated spend when configured; no Super Admin aggregate cost view, infrastructure monitoring/alerts, or load/security test suite is evidenced. Missions 055 and 069 add fixed result categories for connection and incoming-message processing without identifiers, message text, provider, or model. Logs still reveal event timing; no message content or ID is retained. Evidence: `src/app.ts`, `src/server.ts`, `src/updates.ts`, `public/owner-dashboard.js`. | S for the bounded diagnostic; M for minimum operational visibility; L for production exercises | Medium before pilot, high before uptime or scale commitments. | Before commercial availability: metrics/alerts, a redacted technical status view, privacy-safe diagnostics, aggregate cost controls, load and recovery checks. |
 | Product usability, branding, and real-device verification | **Not established by repository tests.** The dashboard has responsive CSS and UI checks, but no completed real-device user evaluation or final brand approval is evidenced. Branding is intentionally temporary. | M for a focused device/pilot pass | Medium: confusing onboarding and mobile workflows reduce adoption. | Before commercial launch and final branding approval. |
 
 ## Critical decisions before the current architecture is considered stable

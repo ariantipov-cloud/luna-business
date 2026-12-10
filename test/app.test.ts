@@ -21,6 +21,7 @@ test("serves health and validates webhook, initData, and booking routes locally"
     botToken: SYNTHETIC_BOT_TOKEN,
     botUsername: "example_business_bot",
     repository,
+    onTelegramBusinessMessageDiagnostic: () => { throw new Error("synthetic diagnostic failure"); },
     nowSeconds: () => 1_800_000_000
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

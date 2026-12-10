@@ -531,10 +531,12 @@ test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () =
     AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST: "0.05"
   }, { openai: "gpt-6-luna", xai: "grok-4.7" });
   const providerCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const messageDiagnostics: Array<{ result: string }> = [];
   const server = createAppServer({
     webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
     botUsername: "synthetic_openai_business_chat_bot",
     repository,
+    onTelegramBusinessMessageDiagnostic: (diagnostic) => messageDiagnostics.push(diagnostic),
     businessChatAiLiveRequestsEnabled: true,
     marketingGenerator: new MarketingCampaignGenerator({
       liveRequestsEnabled: true,
@@ -601,6 +603,15 @@ test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () =
     assert.equal((await deliver(clientMessage(300_002, 80, "#LUNA_AI_YES_OPENAI"))).status, 200);
     assert.equal(providerCalls.length, 0, "consent alone must not call an AI provider");
     assert.equal((await deliver(clientMessage(300_003, 81, "SYNTHETIC ONLY: I want to book a consultation."))).status, 200);
+    assert.deepEqual(messageDiagnostics, [
+      { result: "received" },
+      { result: "suggestion_ready" }
+    ]);
+    const diagnosticsJson = JSON.stringify(messageDiagnostics);
+    assert.equal(diagnosticsJson.includes(SYNTHETIC_TENANT_ID), false);
+    assert.equal(diagnosticsJson.includes(SYNTHETIC_CONNECTION_ID), false);
+    assert.equal(diagnosticsJson.includes("Synthetic Client"), false);
+    assert.equal(diagnosticsJson.includes("SYNTHETIC ONLY"), false);
 
     assert.equal(providerCalls.length, 1);
     assert.equal(providerCalls[0]?.url, "https://api.openai.com/v1/responses");

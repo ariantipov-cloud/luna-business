@@ -286,11 +286,15 @@ synthetic chat, mark-as-read enabled, and reply disabled. The Bot API defines
 prerequisite for receiving `business_message` updates; the previous dashboard
 gate was incorrect. The latest owner status refresh reports the workspace link
 exists but could not verify the saved connection or remote permissions; no
-settings were changed, and another reconnect is unnecessary. The last retrieved
-Railway log snapshot has no `/telegram/webhook` POST after 2026-12-10
-03:04:47Z, which says nothing about later events. A new synthetic event is the
-remaining delivery check, after confirming its consent and spend reservation.
-No new AI request was made by this diagnostic.
+settings were changed, and another reconnect is unnecessary. Read-only Railway
+HTTP logs for 2026-12-09 show ten `/telegram/webhook` POST requests with HTTP
+200, including eight between 15:46 and 15:49 UTC. Proxy logs omit update types
+and bodies, so they do not prove that a `business_message` was processed. The
+owner dashboard requested the suggestions list afterward, but its response
+content is not in access logs. A DNS sample for the same window does not
+establish whether a paid AI request occurred; actual spend remains unverified.
+Mission 069 adds safe outcome categories for a fresh test. No setting change or
+reconnect is needed.
 
 ## Mission 068 — Deterministic owner-attention summary
 
@@ -307,6 +311,22 @@ Railway Development deployment `04c79cc6-f770-4068-aff3-770fd8e1169a` both
 succeeded for commit `77781bcfa1d88ff6862e1cbddde8c7932991d013`. API and
 PostgreSQL were online with no pending work; `/health` and `/owner` returned
 HTTP 200. No paid AI request or Production change was made.
+
+## Mission 069 — Privacy-safe Telegram Business message diagnostics
+
+[Mission 069](MISSION-069.md) adds one transient structured result for a new
+Telegram Business client message: `received`, `unmapped_or_disabled`,
+`duplicate`, `consent_required`, `provider_unavailable`, `suggestion_ready`, or
+`suggestion_unavailable`. The diagnostic contains only the fixed result
+category; it excludes message text, client label, Telegram/workspace/chat/update
+IDs, provider, and model. It is emitted after processing and cannot change the
+webhook acknowledgement. The purpose is to distinguish future HTTP delivery
+from message mapping, consent/provider gates, and AI handling without retaining
+message data. The historical December 9 POSTs cannot be
+reclassified by this change. The focused suites passed 18/18 and the full
+local suite passed 165/165; lint, TypeScript typecheck, browser syntax, and
+secret scan passed. No live Telegram message or paid provider request was made
+for local verification. GitHub CI and Development deployment are pending.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
