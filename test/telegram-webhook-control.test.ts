@@ -203,6 +203,62 @@ test("getBusinessConnection verifies the saved ID, owner, enabled state and read
   await assert.rejects(mismatchedIdController.businessConnection("synthetic:business/requested-id", OWNER_ID));
 });
 
+test("getBusinessConnection treats omitted optional BusinessBotRights fields as disabled", async () => {
+  const readOnlyController = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async () => telegramResponse({
+      id: "synthetic:business/read-only-connection",
+      user: { id: Number(OWNER_ID) },
+      is_enabled: true,
+      rights: { can_read_messages: true }
+    })
+  });
+
+  assert.deepEqual(
+    await readOnlyController.businessConnection("synthetic:business/read-only-connection", OWNER_ID),
+    {
+      connectionMatches: true,
+      remoteOwnerMatchesSession: true,
+      enabled: true,
+      canReadMessages: true,
+      canReply: false
+    }
+  );
+
+  const omittedRightsController = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async () => telegramResponse({
+      id: "synthetic:business-no-rights-connection",
+      user: { id: Number(OWNER_ID) },
+      is_enabled: true
+    })
+  });
+
+  assert.deepEqual(
+    await omittedRightsController.businessConnection("synthetic:business-no-rights-connection", OWNER_ID),
+    {
+      connectionMatches: true,
+      remoteOwnerMatchesSession: true,
+      enabled: true,
+      canReadMessages: false,
+      canReply: false
+    }
+  );
+
+  const malformedRightsController = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async () => telegramResponse({
+      id: "synthetic:business/malformed-rights-connection",
+      user: { id: Number(OWNER_ID) },
+      is_enabled: true,
+      rights: { can_read_messages: "true" }
+    })
+  });
+  await assert.rejects(
+    malformedRightsController.businessConnection("synthetic:business/malformed-rights-connection", OWNER_ID)
+  );
+});
+
 async function createOwnerServer(fetcher: typeof fetch, initialSecret = WEBHOOK_SECRET) {
   const repository = new MemoryTenantRepository();
   assert.equal(await repository.createWorkspace(WORKSPACE_ID), true);

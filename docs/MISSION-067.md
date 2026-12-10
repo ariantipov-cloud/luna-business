@@ -1,7 +1,9 @@
 # Mission 067 — Verify Telegram Business connection state
 
-Status: implementation and synthetic checks complete; live Telegram permission
-verification is pending a read-only owner refresh after the Development deploy.
+Status: live owner refresh confirmed the saved account mapping, but Telegram
+permission lookup returned a generic verification failure. A follow-up fix now
+accepts Telegram's documented optional `BusinessBotRights` fields; one read-only
+owner refresh after the Development deploy must confirm the live result.
 
 ## Scope
 
@@ -18,7 +20,10 @@ On explicit “Refresh status”, the diagnostic must:
 3. Call Telegram Bot API `getBusinessConnection` with only the saved opaque
    connection ID and verify the returned connection ID and owner ID.
 4. Report stored/remote enabled state and the `can_read_messages` and
-   `can_reply` permissions without exposing either Telegram ID.
+   `can_reply` permissions without exposing either Telegram ID. Telegram
+   documents `BusinessBotRights` fields as optional true-only values; omitted
+   rights or fields must be treated as disabled, while malformed values fail
+   closed.
 5. Keep credentials and Telegram error bodies out of API responses and logs.
 
 The diagnostic is read-only: it must not change the webhook or Business
@@ -36,21 +41,26 @@ call an AI provider. The client opt-in and live AI test remain separate gates.
   IDs or Telegram response data.
 - The UI performs the lookup only when the owner explicitly refreshes status.
 - Synthetic tests cover the positive path, missing mapping, identity mismatch,
-  disabled state, read/reply permission values, ID mismatch, and sanitized API
-  failure.
+  disabled state, read/reply permission values, ID mismatch, sanitized API
+  failure, and Telegram responses that omit disabled rights fields.
 - No paid AI request, customer message, Production change, or NEXUS operation.
 
 ## Verification
 
-Focused controller, route, and UI formatter checks passed 30/30 using only
-synthetic Telegram identities, connection IDs, and Bot API responses. The full
-local suite passed 157/157; lint, typecheck, browser syntax, secret scan, and
-diff check passed. These checks do not prove the live Development Telegram
-rights; that requires the
-owner to open the updated dashboard and press “Refresh status” once. The
-dashboard was previously verified to report a persisted Business connection
-for the authenticated workspace. No client message or AI-provider request was
-made as part of this mission.
+The initial controller, route, and UI formatter checks passed 30/30 using only
+synthetic Telegram identities, connection IDs, and Bot API responses. After the
+optional-rights fix, focused controller tests passed 26/26 and the full local
+suite passed 158/158; lint, typecheck, browser syntax, secret scan, and diff
+check passed. The first live Development refresh confirmed the webhook and
+persisted workspace mapping, but not Telegram's remote connection/rights. Code
+review found that the parser required explicit boolean values even though the
+official Bot API documents the rights fields as optional; the follow-up test
+uses a synthetic read-only response with only `can_read_messages: true`. The
+fixed parser is not yet live-verified. No client message or AI-provider request
+was made as part of this mission.
+
+Official schema reference: [Telegram Bot API — BusinessBotRights and
+BusinessConnection](https://core.telegram.org/bots/api#businessbotrights).
 
 ## Rollback
 

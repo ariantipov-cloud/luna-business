@@ -39,10 +39,12 @@ saved connection, compares its Telegram owner to the authenticated Mini App
 owner, and calls Bot API `getBusinessConnection` only after that match. LUNA
 checks returned connection ID, owner, enabled state, read-message permission,
 and reply permission without returning Telegram IDs or changing settings.
-No provider/customer messages are sent. Focused tests passed 30/30; actual
-Development rights verification remains pending the next owner refresh after
-deployment. The full local suite passed 157/157, with lint, typecheck, browser
-syntax, secret scan, and diff checks passing. See [Mission 067](MISSION-067.md).
+The first live owner refresh confirmed the saved mapping but could not verify
+remote permissions. Follow-up code now honors Telegram's optional true-only
+BusinessBotRights fields: omitted rights are disabled, malformed values still
+fail closed. Synthetic checks cover the read-only shape; live verification is
+pending a refresh after the Development deploy. No provider/customer messages
+are sent. See [Mission 067](MISSION-067.md).
 
 ## Channel-independent client CRM
 

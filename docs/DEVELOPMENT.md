@@ -234,11 +234,15 @@ compares the stored owner with the authenticated Mini App owner, then calls
 Telegram `getBusinessConnection` only when that comparison succeeds. The
 result checks the returned connection ID, Telegram owner, `is_enabled`,
 `can_read_messages`, and `can_reply`, while the UI and API never expose IDs.
-No record or owner mismatch skips the Telegram lookup. Focused tests passed
-30/30; the full suite passed 157/157. Lint, typecheck, browser syntax, secret
-scan, and diff check also passed. Live Development verification is pending the
-next owner “Refresh status” after this branch deploys. No client message or AI
-request is part of the diagnostic.
+No record or owner mismatch skips the Telegram lookup. The initial checks
+passed 30/30; after the optional-rights fix, focused controller tests passed
+26/26 and the full suite passed 158/158. The first live owner refresh confirmed
+the saved mapping but returned a generic failure for the remote lookup.
+Telegram documents BusinessBotRights as optional true-only fields, so the
+follow-up now treats omitted rights as disabled and still rejects malformed
+values. Synthetic regression tests pass; live Development rights verification
+is pending one refresh after the automatic Development deploy. No client
+message or AI request is part of the diagnostic.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 

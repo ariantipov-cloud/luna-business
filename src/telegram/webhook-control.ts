@@ -223,20 +223,26 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
         typeof connection.user !== "object" || connection.user === null || Array.isArray(connection.user) ||
         typeof (connection.user as Record<string, unknown>).id !== "number" ||
         !Number.isSafeInteger((connection.user as Record<string, unknown>).id) ||
-        typeof connection.rights !== "object" || connection.rights === null || Array.isArray(connection.rights)) {
+        (connection.rights !== undefined &&
+          (typeof connection.rights !== "object" || connection.rights === null || Array.isArray(connection.rights)))) {
       throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
     const userId = (connection.user as Record<string, unknown>).id as number;
-    const rights = connection.rights as Record<string, unknown>;
-    if (typeof rights.can_read_messages !== "boolean" || typeof rights.can_reply !== "boolean") {
+    const rights = connection.rights as Record<string, unknown> | undefined;
+    const canReadMessages = rights?.can_read_messages;
+    const canReply = rights?.can_reply;
+    if ((canReadMessages !== undefined && typeof canReadMessages !== "boolean") ||
+        (canReply !== undefined && typeof canReply !== "boolean")) {
       throw new TelegramWebhookApiError("telegram_api_invalid_response");
     }
     return {
       connectionMatches: true,
       remoteOwnerMatchesSession: String(userId) === expectedTelegramUserId,
       enabled: connection.is_enabled,
-      canReadMessages: rights.can_read_messages,
-      canReply: rights.can_reply
+      // Bot API fields in BusinessBotRights are optional and only true values
+      // may be present. An omitted field therefore means the permission is off.
+      canReadMessages: canReadMessages === true,
+      canReply: canReply === true
     };
   }
 
