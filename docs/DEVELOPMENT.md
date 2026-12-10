@@ -426,5 +426,9 @@ cross-domain recommendation feed or proactive CRM event processing.
 
 Focused Telegram Business tests passed 5/5 and the full suite passed 171/171.
 Lint, TypeScript typecheck, browser syntax, secret scan, and `git diff --check`
-passed. GitHub CI and Development rollout are pending. No paid AI or Telegram
-request was made.
+passed. GitHub Actions CI #131 passed for commit
+`f2144c7b5f1d19d859edd8c1d419fada735ff64b`. Railway Development deployment
+`e7bc43cf-70fa-4333-8cc7-3a219b15a642` succeeded; API and PostgreSQL are
+online with no pending work or failures, and `/health` and `/owner` returned
+HTTP 200. PR #19 remains open, draft, and unmerged. No paid AI or Telegram
+request was made; Production and NEXUS were not touched.
