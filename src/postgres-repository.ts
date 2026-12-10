@@ -1795,8 +1795,13 @@ export class PostgresTenantRepository implements TenantRepository {
   async isBusinessChatAiSuggestionCurrent(workspaceId: string, suggestionId: string): Promise<boolean> {
     if (!/^[1-9][0-9]{0,18}$/.test(suggestionId)) return false;
     const result = await this.queryable.query(
-      `SELECT 1 FROM business_chat_ai_suggestions WHERE workspace_id = $1 AND suggestion_id = $2
-       AND status = 'pending' AND source_state = 'current'`, [workspaceId, suggestionId]
+      `SELECT 1 FROM business_chat_ai_suggestions AS suggestion
+       JOIN business_chat_ai_message_order AS source
+         ON source.workspace_id = suggestion.workspace_id AND source.connection_id = suggestion.connection_id
+         AND source.chat_hash = suggestion.chat_hash AND source.message_id = suggestion.source_message_id
+       WHERE suggestion.workspace_id = $1 AND suggestion.suggestion_id = $2
+         AND suggestion.status = 'pending' AND suggestion.source_state = 'current' AND source.invalidated = FALSE
+       FOR UPDATE OF source`, [workspaceId, suggestionId]
     );
     return result.rows.length === 1;
   }

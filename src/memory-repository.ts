@@ -1221,7 +1221,10 @@ export class MemoryTenantRepository implements TenantRepository {
   async isBusinessChatAiSuggestionCurrent(workspaceId: string, suggestionId: string): Promise<boolean> {
     const suggestion = this.state.businessChatAiSuggestions.get(suggestionId);
     return suggestion !== undefined && suggestion.sourceState === "current" && suggestion.status === "pending" &&
-      this.state.connectionById.get(suggestion.connectionId)?.workspaceId === workspaceId;
+      this.state.connectionById.get(suggestion.connectionId)?.workspaceId === workspaceId &&
+      this.state.businessChatAiMessageOrder.get(JSON.stringify([
+        workspaceId, suggestion.connectionId, suggestion.chatHash, suggestion.sourceMessageId
+      ]))?.invalidated === false;
   }
 
   async createPendingBusinessChatAiSuggestion(

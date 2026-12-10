@@ -54,13 +54,14 @@ upsert before pending suggestion creation or redaction. PGlite and in-memory
 tests cover edit/delete arriving before the original, workspace/chat isolation,
 expiry, and a mock-provider edit during reservation. A separate local,
 checksum-verified PostgreSQL 16.16 cluster with two independent connections
-passed four transaction-race checks covering invalidation before creation and
-creation before invalidation. The temporary server was stopped afterward. This
+passed transaction-race checks covering invalidation before creation,
+creation before invalidation, and a pre-dispatch check waiting for an in-flight
+invalidation. The temporary server was stopped afterward. This
 does not establish production behavior or live Telegram delivery. Existing
 production, Development and provider state is unchanged.
 
-Local verification: 182/182 tests, lint, typecheck, browser-script checks,
-secret scan, and diff whitespace check passed on synthetic data. The additional
-real-PostgreSQL concurrency harness passed and its own lint/typecheck passed.
-No real Telegram or AI calls were made. Do not deploy or publish this change
-without the required review and authorization.
+Local verification after strengthening the pre-dispatch check: 182/182 tests,
+lint, typecheck, browser-script checks, secret scan, diff whitespace check, and
+the real-PostgreSQL concurrency harness passed on synthetic data. No real
+Telegram or AI calls were made. Do not deploy or publish this change without
+the required review and authorization.

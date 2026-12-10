@@ -19,7 +19,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535 || !/^[A-F0-9]{48}$/.
   throw new Error("Invalid synthetic local PostgreSQL configuration");
 }
 const pool = new pg.Pool({ host: "127.0.0.1", port, user: "luna_test", password,
-  database: "luna_synthetic_079", max: 4 });
+  database: "luna_synthetic_079b", max: 4 });
 const sqlPool = pool as unknown as SqlPool;
 const repository = createPostgresTenantRepository(sqlPool);
 const nowSeconds = 1_800_000_000;
@@ -87,7 +87,30 @@ try {
     assert.equal(suggestions[0]?.sourceState, "stale");
     assert.equal(suggestions[0]?.serviceRequest, null);
     }
-    process.stdout.write("Real PostgreSQL: four source-order transaction races PASS.\n");
+    // A pre-dispatch check must wait for an invalidation that is already in progress.
+    await first.query("BEGIN");
+    assert.equal(await firstRepo.claimBusinessChatAiMessage(SYNTHETIC_TENANT_ID,
+      SYNTHETIC_CONNECTION_ID, chatHash, 55, nowSeconds), true);
+    const fingerprint = fingerprintBusinessChatAiMessage(SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID,
+      chatHash, 55, "Synthetic pending message", SYNTHETIC_WEBHOOK_SECRET);
+    assert.ok(fingerprint);
+    const pendingId = await firstRepo.createPendingBusinessChatAiSuggestion(SYNTHETIC_TENANT_ID, {
+      connectionId: SYNTHETIC_CONNECTION_ID, chatHash, sourceMessageId: 55, sourceFingerprint: fingerprint,
+      provider: "openai", clientLabel: "Synthetic Client", createdAtSeconds: nowSeconds, expiresAt: consent.expiresAt
+    });
+    assert.ok(pendingId);
+    await first.query("COMMIT");
+    await second.query("BEGIN");
+    await secondRepo.markBusinessChatAiSuggestionsStaleByMessages(SYNTHETIC_TENANT_ID,
+      SYNTHETIC_CONNECTION_ID, chatHash, [55], nowSeconds);
+    finished = false;
+    const blockedCheck = firstRepo.isBusinessChatAiSuggestionCurrent(SYNTHETIC_TENANT_ID, pendingId)
+      .finally(() => { finished = true; });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(finished, false, "pre-dispatch check must wait for in-progress invalidation");
+    await second.query("COMMIT");
+    assert.equal(await blockedCheck, false);
+    process.stdout.write("Real PostgreSQL: source-order and pre-dispatch transaction races PASS.\n");
   } finally {
     await first.query("ROLLBACK").catch(() => undefined);
     await second.query("ROLLBACK").catch(() => undefined);
