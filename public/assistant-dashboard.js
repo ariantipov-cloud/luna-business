@@ -3,6 +3,210 @@ import { aiFailureMessage } from "./api-errors.js";
 import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
+const VOICE_HIDDEN_STATUS = "Dictation stopped because this page was hidden. Text already in the field is unchanged.";
+
+export function createVoiceInputController({
+  language: voiceLanguage,
+  getRecognition,
+  canStart = () => true,
+  isPageVisible = () => true,
+  visibilityTarget,
+  onStateChange = () => {}
+}) {
+  let activeRecognition = null;
+  let activeControls = null;
+  let voiceStarting = false;
+  let voiceError = false;
+  let attemptId = 0;
+
+  function inProgress() {
+    return voiceStarting || activeRecognition !== null;
+  }
+
+  function stop(statusText) {
+    const recognition = activeRecognition;
+    const stoppedControls = activeControls;
+    attemptId += 1;
+    activeRecognition = null;
+    activeControls = null;
+    voiceStarting = false;
+    voiceLanguage.disabled = false;
+    if (statusText && stoppedControls !== null) stoppedControls.status.textContent = statusText;
+    if (recognition !== null) {
+      try {
+        recognition.abort();
+      } catch {
+        // The recognition service may already have stopped.
+      }
+    }
+    onStateChange();
+  }
+
+  function isCurrentAttempt(currentAttemptId) {
+    if (currentAttemptId !== attemptId) return false;
+    if (!isPageVisible()) {
+      stop(VOICE_HIDDEN_STATUS);
+      return false;
+    }
+    return true;
+  }
+
+  function finishSetup(currentAttemptId) {
+    if (!isCurrentAttempt(currentAttemptId)) return false;
+    voiceStarting = false;
+    activeControls = null;
+    voiceLanguage.disabled = false;
+    onStateChange();
+    return true;
+  }
+
+  async function start(controls, beforeStart = () => {}) {
+    if (!isPageVisible()) {
+      controls.status.textContent = VOICE_HIDDEN_STATUS;
+      return false;
+    }
+    if (!canStart() || inProgress()) return false;
+    const Recognition = getRecognition();
+    if (Recognition === undefined) {
+      controls.status.textContent = `This browser does not support on-device dictation. Type your ${controls.label} instead.`;
+      controls.button.disabled = true;
+      return false;
+    }
+
+    beforeStart();
+    const currentAttemptId = ++attemptId;
+    activeControls = controls;
+    voiceStarting = true;
+    onStateChange();
+    voiceLanguage.disabled = true;
+    controls.status.textContent = "Checking on-device speech recognition for this language…";
+    const language = voiceLanguage.value;
+    try {
+      const availability = await Recognition.available({ langs: [language], processLocally: true });
+      if (!isCurrentAttempt(currentAttemptId)) return false;
+      if (availability === "downloadable") {
+        if (typeof Recognition.install !== "function") {
+          controls.status.textContent = `The on-device language pack is not installed, and this browser cannot install it. Type your ${controls.label} instead.`;
+          finishSetup(currentAttemptId);
+          return false;
+        }
+        controls.status.textContent = "Downloading the on-device language pack. Try dictation again when it is ready.";
+        const installed = await Recognition.install({ langs: [language], processLocally: true });
+        if (!isCurrentAttempt(currentAttemptId)) return false;
+        if (installed) {
+          controls.status.textContent = "The language pack is ready on this device. Tap the dictation button again.";
+        } else {
+          controls.status.textContent = `The on-device language pack could not be installed. Type your ${controls.label} instead.`;
+        }
+        finishSetup(currentAttemptId);
+        return false;
+      }
+      if (availability === "downloading") {
+        controls.status.textContent = "The on-device language pack is still downloading. Try again when it is ready.";
+        finishSetup(currentAttemptId);
+        return false;
+      }
+      if (availability !== "available") {
+        controls.status.textContent = "On-device dictation is not available for this language on this device.";
+        finishSetup(currentAttemptId);
+        return false;
+      }
+
+      const recognition = new Recognition();
+      if (!("processLocally" in recognition)) {
+        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
+        finishSetup(currentAttemptId);
+        return false;
+      }
+      recognition.processLocally = true;
+      if (recognition.processLocally !== true) {
+        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
+        finishSetup(currentAttemptId);
+        return false;
+      }
+      recognition.lang = language;
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      voiceError = false;
+      activeRecognition = recognition;
+
+      function isCurrentRecognition() {
+        return currentAttemptId === attemptId && activeRecognition === recognition && isCurrentAttempt(currentAttemptId);
+      }
+
+      recognition.addEventListener("result", (event) => {
+        if (!isCurrentRecognition()) return;
+        const transcript = Array.from(event.results ?? [])
+          .filter((item) => item.isFinal)
+          .map((item) => item[0]?.transcript ?? "")
+          .join(" ")
+          .trim();
+        if (transcript.length === 0) {
+          controls.status.textContent = `No speech was recognized. Try again or type your ${controls.label}.`;
+          return;
+        }
+        const existing = controls.input.value.trim();
+        const combined = [existing, transcript].filter(Boolean).join(" ");
+        if (combined.length > 500) {
+          controls.status.textContent = `The recognized text is too long for one ${controls.label}. Shorten it or type a shorter command.`;
+          return;
+        }
+        controls.input.value = combined;
+        controls.input.dispatchEvent(new Event("input", { bubbles: true }));
+        controls.input.focus();
+        controls.status.textContent = controls.kind === "question"
+          ? "Dictation added to the question. Review and edit it before choosing Preview answer."
+          : controls.kind === "schedule"
+            ? "Dictation added to the schedule command. Review and edit it before choosing Review schedule command."
+            : "Dictation added to the ledger command. Review and edit it before choosing Review ledger command.";
+      });
+      recognition.addEventListener("error", (event) => {
+        if (!isCurrentRecognition()) return;
+        voiceError = true;
+        activeRecognition = null;
+        activeControls = null;
+        voiceStarting = false;
+        voiceLanguage.disabled = false;
+        onStateChange();
+        controls.status.textContent = event.error === "not-allowed"
+          ? `Microphone permission was not granted. You can type your ${controls.label} instead.`
+          : "On-device dictation stopped. Check microphone permission or language availability, then try again.";
+      });
+      recognition.addEventListener("end", () => {
+        if (!isCurrentRecognition()) return;
+        activeRecognition = null;
+        activeControls = null;
+        voiceStarting = false;
+        voiceLanguage.disabled = false;
+        onStateChange();
+        if (!voiceError && controls.status.textContent.startsWith("Listening")) {
+          controls.status.textContent = `Dictation ended. Review the ${controls.label} before continuing.`;
+        }
+      });
+      voiceStarting = false;
+      onStateChange();
+      controls.status.textContent = `Listening on this device. Say the ${controls.label}, then review the transcript.`;
+      recognition.start();
+      return true;
+    } catch {
+      if (!isCurrentAttempt(currentAttemptId)) return false;
+      activeRecognition = null;
+      activeControls = null;
+      voiceStarting = false;
+      voiceLanguage.disabled = false;
+      onStateChange();
+      controls.status.textContent = "On-device dictation could not start. Check microphone permission and try again.";
+      return false;
+    }
+  }
+
+  visibilityTarget?.addEventListener("visibilitychange", () => {
+    if (!isPageVisible()) stop(VOICE_HIDDEN_STATUS);
+  });
+
+  return { inProgress, start, stop };
+}
 
 function validUsageQuote(quote, provider) {
   return quote?.provider === provider && typeof quote.model === "string" && quote.model.length > 0 &&
@@ -198,9 +402,6 @@ export function createAssistantDashboard({
   let pendingMessageReview = null;
   let messageGeneration = 0;
   let preparedCustomerMessage = "";
-  let activeRecognition = null;
-  let voiceStarting = false;
-  let voiceError = false;
   let assistantBusy = false;
 
   function onDeviceRecognitionConstructor() {
@@ -212,7 +413,7 @@ export function createAssistantDashboard({
   }
 
   function voiceInProgress() {
-    return voiceStarting || activeRecognition !== null;
+    return voiceController.inProgress();
   }
 
   function updateVoiceButtons() {
@@ -225,146 +426,21 @@ export function createAssistantDashboard({
     updateLedgerEntryButtons();
   }
 
-  function stopVoiceInput() {
-    const recognition = activeRecognition;
-    activeRecognition = null;
-    voiceStarting = false;
-    voiceLanguage.disabled = false;
-    if (recognition !== null) {
-      try {
-        recognition.abort();
-      } catch {
-        // The recognition service may already have stopped.
-      }
-    }
-    updateVoiceButtons();
-  }
+  const voiceController = createVoiceInputController({
+    language: voiceLanguage,
+    getRecognition: onDeviceRecognitionConstructor,
+    canStart: () => requireActiveSession() && !assistantBusy && !availabilityBusy && !ledgerEntryBusy,
+    isPageVisible: () => document.visibilityState !== "hidden",
+    visibilityTarget: document,
+    onStateChange: updateVoiceButtons
+  });
 
-  function finishVoiceSetup() {
-    voiceStarting = false;
-    voiceLanguage.disabled = false;
-    updateVoiceButtons();
+  function stopVoiceInput() {
+    voiceController.stop();
   }
 
   async function startVoiceInput(controls, beforeStart = () => {}) {
-    if (!requireActiveSession() || voiceInProgress() || assistantBusy || availabilityBusy || ledgerEntryBusy) return;
-    const Recognition = onDeviceRecognitionConstructor();
-    if (Recognition === undefined) {
-      controls.status.textContent = `This browser does not support on-device dictation. Type your ${controls.label} instead.`;
-      controls.button.disabled = true;
-      return;
-    }
-
-    beforeStart();
-    voiceStarting = true;
-    updateVoiceButtons();
-    voiceLanguage.disabled = true;
-    controls.status.textContent = "Checking on-device speech recognition for this language…";
-    const language = voiceLanguage.value;
-    try {
-      const availability = await Recognition.available({ langs: [language], processLocally: true });
-      if (!voiceStarting) return;
-      if (availability === "downloadable") {
-        if (typeof Recognition.install !== "function") {
-          controls.status.textContent = `The on-device language pack is not installed, and this browser cannot install it. Type your ${controls.label} instead.`;
-          finishVoiceSetup();
-          return;
-        }
-        controls.status.textContent = "Downloading the on-device language pack. Try dictation again when it is ready.";
-        const installed = await Recognition.install({ langs: [language], processLocally: true });
-        if (!voiceStarting) return;
-        if (installed) {
-          controls.status.textContent = "The language pack is ready on this device. Tap the dictation button again.";
-        } else {
-          controls.status.textContent = `The on-device language pack could not be installed. Type your ${controls.label} instead.`;
-        }
-        finishVoiceSetup();
-        return;
-      }
-      if (availability === "downloading") {
-        controls.status.textContent = "The on-device language pack is still downloading. Try again when it is ready.";
-        finishVoiceSetup();
-        return;
-      }
-      if (availability !== "available") {
-        controls.status.textContent = "On-device dictation is not available for this language on this device.";
-        finishVoiceSetup();
-        return;
-      }
-
-      const recognition = new Recognition();
-      if (!("processLocally" in recognition)) {
-        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
-        finishVoiceSetup();
-        return;
-      }
-      recognition.processLocally = true;
-      if (recognition.processLocally !== true) {
-        controls.status.textContent = `This browser cannot guarantee on-device dictation. Type your ${controls.label} instead.`;
-        finishVoiceSetup();
-        return;
-      }
-      recognition.lang = language;
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.maxAlternatives = 1;
-      voiceError = false;
-      activeRecognition = recognition;
-      recognition.addEventListener("result", (event) => {
-        const transcript = Array.from(event.results ?? [])
-          .filter((item) => item.isFinal)
-          .map((item) => item[0]?.transcript ?? "")
-          .join(" ")
-          .trim();
-        if (transcript.length === 0) {
-          controls.status.textContent = `No speech was recognized. Try again or type your ${controls.label}.`;
-          return;
-        }
-        const existing = controls.input.value.trim();
-        const combined = [existing, transcript].filter(Boolean).join(" ");
-        if (combined.length > 500) {
-          controls.status.textContent = `The recognized text is too long for one ${controls.label}. Shorten it or type a shorter command.`;
-          return;
-        }
-        controls.input.value = combined;
-        controls.input.dispatchEvent(new Event("input", { bubbles: true }));
-        controls.input.focus();
-        controls.status.textContent = controls.kind === "question"
-          ? "Dictation added to the question. Review and edit it before choosing Preview answer."
-          : controls.kind === "schedule"
-            ? "Dictation added to the schedule command. Review and edit it before choosing Review schedule command."
-            : "Dictation added to the ledger command. Review and edit it before choosing Review ledger command.";
-      });
-      recognition.addEventListener("error", (event) => {
-        voiceError = true;
-        if (activeRecognition === recognition) activeRecognition = null;
-        voiceStarting = false;
-        voiceLanguage.disabled = false;
-        updateVoiceButtons();
-        controls.status.textContent = event.error === "not-allowed"
-          ? `Microphone permission was not granted. You can type your ${controls.label} instead.`
-          : "On-device dictation stopped. Check microphone permission or language availability, then try again.";
-      });
-      recognition.addEventListener("end", () => {
-        if (activeRecognition === recognition) activeRecognition = null;
-        voiceStarting = false;
-        voiceLanguage.disabled = false;
-        updateVoiceButtons();
-        if (!voiceError && controls.status.textContent.startsWith("Listening")) {
-          controls.status.textContent = `Dictation ended. Review the ${controls.label} before continuing.`;
-        }
-      });
-      voiceStarting = false;
-      updateVoiceButtons();
-      controls.status.textContent = `Listening on this device. Say the ${controls.label}, then review the transcript.`;
-      recognition.start();
-    } catch {
-      activeRecognition = null;
-      voiceStarting = false;
-      voiceLanguage.disabled = false;
-      updateVoiceButtons();
-      controls.status.textContent = "On-device dictation could not start. Check microphone permission and try again.";
-    }
+    return voiceController.start(controls, beforeStart);
   }
 
   function setBusy(busy) {
