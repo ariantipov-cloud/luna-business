@@ -143,6 +143,7 @@ interface MemoryAiUsageEvent {
   workspaceId: string;
   periodStart: string;
   idempotencyKeyHash: string;
+  createdAt: string;
   reservedMicroUsd: string;
   status: "reserved" | "completed" | "uncertain";
 }
@@ -1464,7 +1465,12 @@ export class MemoryTenantRepository implements TenantRepository {
   async reserveAiUsage(input: AiUsageReservationInput): Promise<AiUsageReservationResult> {
     if (!this.state.workspaces.has(input.workspaceId)) throw new Error("AI usage workspace is missing");
     if ([...this.state.aiUsageEvents.values()].some((event) =>
-      event.workspaceId === input.workspaceId && event.idempotencyKeyHash === input.idempotencyKeyHash
+      event.workspaceId === input.workspaceId && (
+        event.idempotencyKeyHash === input.idempotencyKeyHash ||
+        (input.legacyIdempotencyKeyHash !== undefined && input.legacyIdempotencyValidAfter !== undefined &&
+          event.idempotencyKeyHash === input.legacyIdempotencyKeyHash &&
+          event.createdAt >= input.legacyIdempotencyValidAfter)
+      )
     )) return "duplicate";
 
     let global = this.state.aiUsageGlobalMonths.get(input.periodStart);
@@ -1507,6 +1513,7 @@ export class MemoryTenantRepository implements TenantRepository {
       workspaceId: input.workspaceId,
       periodStart: input.periodStart,
       idempotencyKeyHash: input.idempotencyKeyHash,
+      createdAt: input.createdAt,
       reservedMicroUsd: input.reservedMicroUsd,
       status: "reserved"
     });

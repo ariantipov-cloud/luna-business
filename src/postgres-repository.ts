@@ -2088,9 +2088,13 @@ export class PostgresTenantRepository implements TenantRepository {
       const duplicate = await client.query<{ present: boolean }>(
         `SELECT EXISTS (
            SELECT 1 FROM ai_usage_events
-           WHERE workspace_id = $1 AND idempotency_key_hash = $2
+           WHERE workspace_id = $1 AND (
+             idempotency_key_hash = $2 OR
+             ($3::text IS NOT NULL AND idempotency_key_hash = $3 AND created_at >= $4::timestamptz)
+           )
          ) AS present`,
-        [input.workspaceId, input.idempotencyKeyHash]
+        [input.workspaceId, input.idempotencyKeyHash, input.legacyIdempotencyKeyHash ?? null,
+          input.legacyIdempotencyValidAfter ?? null]
       );
       if (firstValue(duplicate, "present") === true) {
         await client.query("COMMIT");

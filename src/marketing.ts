@@ -143,6 +143,7 @@ type MarketingErrorCode = "live_disabled" | "provider_not_configured" | "provide
 export interface MarketingAiCallContext {
   workspaceId: string;
   idempotencyKey: string;
+  legacyIdempotencyKey?: string;
   feature: AiUsageFeature;
   approvedUsageQuoteHash?: string;
   beforeProviderRequest?: () => Promise<boolean>;
@@ -709,6 +710,8 @@ export class MarketingCampaignGenerator {
       reservation = await usageBudgetGuard.reserve({
         workspaceId: context.workspaceId,
         idempotencyKey: context.idempotencyKey,
+        ...(context.legacyIdempotencyKey === undefined
+          ? {} : { legacyIdempotencyKey: context.legacyIdempotencyKey }),
         feature: context.feature,
         provider,
         model: settings.model,

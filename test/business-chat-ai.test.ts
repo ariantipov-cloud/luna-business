@@ -7,11 +7,13 @@ import { createPostgresTenantRepository } from "../src/database.ts";
 import { AiUsageBudgetGuard } from "../src/ai-usage.ts";
 import {
   BUSINESS_CHAT_AI_CONSENT_VERSION,
+  businessChatAiIdempotencyKey,
   businessChatAiConsentExpiry,
   businessChatAiConsentNotice,
   fingerprintBusinessChatAiMessage,
   hashBusinessChatId
 } from "../src/business-chat.ts";
+import { LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS } from "../src/ai-usage.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import { MarketingCampaignGenerator } from "../src/marketing.ts";
@@ -65,6 +67,19 @@ test("business-chat consent is explicit, provider-specific, hashed by tenant and
     hashBusinessChatId("workspace_a", "connection_a", 100, "synthetic-secret"),
     hashBusinessChatId("workspace_b", "connection_a", 100, "synthetic-secret")
   );
+  const chatHash = hashBusinessChatId("workspace_a", "connection_a", 100, "synthetic-secret");
+  const idempotencyKey = businessChatAiIdempotencyKey(chatHash, 17, "synthetic-secret");
+  assert.match(idempotencyKey ?? "", /^telegram:business-chat:v1:[a-f0-9]{64}$/u);
+  assert.equal(idempotencyKey, businessChatAiIdempotencyKey(chatHash, 17, "synthetic-secret"));
+  assert.notEqual(idempotencyKey, businessChatAiIdempotencyKey(chatHash, 18, "synthetic-secret"));
+  assert.notEqual(idempotencyKey, businessChatAiIdempotencyKey(
+    hashBusinessChatId("workspace_b", "connection_a", 100, "synthetic-secret"), 17, "synthetic-secret"
+  ));
+  assert.notEqual(idempotencyKey, businessChatAiIdempotencyKey(
+    hashBusinessChatId("workspace_a", "connection_b", 100, "synthetic-secret"), 17, "synthetic-secret"
+  ));
+  assert.doesNotMatch(idempotencyKey ?? "", /workspace_a|connection_a|100|17|synthetic-secret/u);
+  assert.equal(businessChatAiIdempotencyKey(chatHash, 17, ""), undefined);
   const expiry = businessChatAiConsentExpiry(NOW_SECONDS);
   assert.equal(Date.parse(expiry ?? "") - NOW_SECONDS * 1_000, 365 * 24 * 60 * 60 * 1_000);
   const messageFingerprint = fingerprintBusinessChatAiMessage(
@@ -209,7 +224,25 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
   const providerUrls: string[] = [];
   const providerBodies: Array<Record<string, unknown>> = [];
   const repository = createPostgresTenantRepository(pool);
-  const usageBudgetGuard = syntheticAiUsageController();
+  const usageBudgetGuard = new AiUsageBudgetGuard(repository, {
+    AI_GLOBAL_MONTHLY_BUDGET_USD: "10.000000",
+    AI_WORKSPACE_MONTHLY_BUDGET_USD: "10.000000",
+    AI_OPENAI_PRICING_MODEL: "gpt-6-luna",
+    AI_OPENAI_INPUT_USD_PER_MILLION_TOKENS: "0.10",
+    AI_OPENAI_OUTPUT_USD_PER_MILLION_TOKENS: "0.50",
+    AI_OPENAI_FIXED_FEE_USD_PER_REQUEST: "0",
+    AI_XAI_PRICING_MODEL: "grok-4.7",
+    AI_XAI_INPUT_USD_PER_MILLION_TOKENS: "2.00",
+    AI_XAI_OUTPUT_USD_PER_MILLION_TOKENS: "6.00",
+    AI_XAI_FIXED_FEE_USD_PER_REQUEST: "0",
+    AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST: "0.05"
+  }, { openai: "gpt-6-luna", xai: "grok-4.7" });
+  let cancelledReservations = 0;
+  const cancelUsage = usageBudgetGuard.cancel.bind(usageBudgetGuard);
+  usageBudgetGuard.cancel = async (reservation, now) => {
+    cancelledReservations += 1;
+    await cancelUsage(reservation, now);
+  };
   const reserveUsage = usageBudgetGuard.reserve.bind(usageBudgetGuard);
   usageBudgetGuard.reserve = async (call, now) => {
     const reservation = await reserveUsage(call, now);
@@ -303,6 +336,19 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     const deliver = async (update: unknown) => fetch(`${origin}/telegram/webhook`, {
       method: "POST", headers, body: JSON.stringify(update)
     });
+    const seedLegacyUsageEvent = async (updateId: number, ageSeconds: number) => {
+      const createdAt = new Date(Date.now() - ageSeconds * 1_000);
+      const reservation = await usageBudgetGuard.reserve({
+        workspaceId: SYNTHETIC_TENANT_ID,
+        idempotencyKey: `telegram:${updateId}`,
+        feature: "business_chat_extraction",
+        provider: "xai",
+        model: "grok-4.7",
+        requestBody: "synthetic legacy Telegram usage event",
+        maxOutputTokens: 300
+      }, createdAt);
+      await usageBudgetGuard.complete(reservation, { inputTokens: 24, outputTokens: 12 }, createdAt);
+    };
 
     const unmappedMessage = {
       update_id: 100_000,
@@ -349,7 +395,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
         text
       }
     });
-    deliverOptOutDuringReservation = () => deliver(clientMessage(100_609, 79, "#LUNA_AI_STOP"));
+    deliverOptOutDuringReservation = () => deliver(clientMessage(100_609, 81, "#LUNA_AI_STOP"));
     const ownerOptIn = clientMessage(100_500, 50, "#LUNA_AI_YES_GROK");
     ownerOptIn.business_message.from.id = Number(SYNTHETIC_OWNER_ID);
     assert.equal((await deliver(ownerOptIn)).status, 200);
@@ -530,13 +576,23 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.equal((await deliver(clientMessage(100_600, 70, "#LUNA_AI_YES_GROK"))).status, 200);
     assert.equal((await deliver(clientMessage(100_599, 69, "A delayed pre-consent message"))).status, 200);
     assert.equal(providerCalls, 5, "a delayed message older than the opt-in must never reach an AI provider");
+    const resetUpdateId = 100_017;
+    await seedLegacyUsageEvent(resetUpdateId, LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS + 2 * 24 * 60 * 60);
     await pool.query(
       `INSERT INTO processed_updates (update_id, event_type, connection_id, processed_at)
-       VALUES (17, 'business_message', $1, CURRENT_TIMESTAMP - INTERVAL '8 days')`,
-      [SYNTHETIC_CONNECTION_ID]
+       VALUES ($1, 'business_message', $2, CURRENT_TIMESTAMP - INTERVAL '8 days')`,
+      [resetUpdateId, SYNTHETIC_CONNECTION_ID]
     );
-    assert.equal((await deliver(clientMessage(17, 71, "A post-consent inquiry after Telegram update-ID reset"))).status, 200);
+    assert.equal((await deliver(clientMessage(resetUpdateId, 71,
+      "A post-consent inquiry after Telegram update-ID reset"))).status, 200);
     assert.equal(providerCalls, 6);
+    const resetSuggestion = (await repository.listBusinessChatAiSuggestions(SYNTHETIC_TENANT_ID, NOW_SECONDS))
+      .find((suggestion) => suggestion.sourceMessageId === 71);
+    assert.ok(resetSuggestion !== undefined);
+    assert.equal(await repository.removeBusinessChatAiSuggestion(SYNTHETIC_TENANT_ID, resetSuggestion.suggestionId), true);
+    assert.equal((await deliver(clientMessage(18, 71,
+      "A post-consent inquiry after Telegram update-ID reset"))).status, 200);
+    assert.equal(providerCalls, 6, "a message replayed with a different update ID must not create a second provider call");
 
     assert.equal((await deliver(clientMessage(100_604, 74, "#LUNA_AI_STOP"))).status, 200);
     assert.equal((await deliver(clientMessage(100_603, 72, "#LUNA_AI_YES_GROK"))).status, 200);
@@ -547,12 +603,33 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     });
 
     assert.equal((await deliver(clientMessage(100_606, 76, "#LUNA_AI_YES_GROK"))).status, 200);
-    assert.equal((await deliver(clientMessage(100_607, 77, "A message after the renewed opt-in"))).status, 200);
-    assert.equal(providerCalls, 7);
+    assert.equal((await deliver(clientMessage(17, 77, "A message with a short Telegram update ID"))).status, 200);
+    assert.equal(providerCalls, 7, "short valid update IDs must use the stable private key without a legacy alias");
+    const shortIdSuggestion = (await repository.listBusinessChatAiSuggestions(SYNTHETIC_TENANT_ID, NOW_SECONDS))
+      .find((suggestion) => suggestion.sourceMessageId === 77);
+    assert.ok(shortIdSuggestion !== undefined);
+    assert.equal(await repository.removeBusinessChatAiSuggestion(
+      SYNTHETIC_TENANT_ID, shortIdSuggestion.suggestionId
+    ), true);
+    assert.equal((await deliver(clientMessage(18, 77,
+      "A message with a short Telegram update ID"))).status, 200);
+    assert.equal(providerCalls, 7, "replaying a short-ID message with another update ID must remain idempotent");
+    const legacyReplayUpdateId = 100_610;
+    await seedLegacyUsageEvent(legacyReplayUpdateId, 3 * 24 * 60 * 60);
+    await pool.query(
+      `INSERT INTO processed_updates (update_id, event_type, connection_id, processed_at)
+       VALUES ($1, 'business_message', $2, CURRENT_TIMESTAMP - INTERVAL '3 days')`,
+      [legacyReplayUpdateId, SYNTHETIC_CONNECTION_ID]
+    );
+    assert.equal((await deliver(clientMessage(legacyReplayUpdateId, 78,
+      "A synthetic legacy event replay after update deduplication expiry"))).status, 200);
+    assert.equal(providerCalls, 7, "a recent legacy request key must fail closed after its update marker expires");
+    assert.equal((await deliver(clientMessage(100_607, 79, "A message after the renewed opt-in"))).status, 200);
+    assert.equal(providerCalls, 8);
     revokeDuringNextReservation = true;
-    assert.equal((await deliver(clientMessage(100_608, 78, "A message revoked during spend reservation"))).status, 200);
-    assert.equal(providerCalls, 7, "an opt-out during reservation must stop the provider call");
-    assert.equal(usageBudgetGuard.cancelled.length, 1, "the cancelled provider request releases its spend reservation");
+    assert.equal((await deliver(clientMessage(100_608, 80, "A message revoked during spend reservation"))).status, 200);
+    assert.equal(providerCalls, 8, "an opt-out during reservation must stop the provider call");
+    assert.equal(cancelledReservations, 1, "the cancelled provider request releases its spend reservation");
     assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
       suggestions: []
     });

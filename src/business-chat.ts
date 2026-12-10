@@ -132,6 +132,20 @@ export function hashBusinessChatId(
     .digest("hex");
 }
 
+/** Creates a private, stable identity for one Telegram Business message. */
+export function businessChatAiIdempotencyKey(
+  chatHash: string,
+  messageId: number,
+  hashSecret: string
+): string | undefined {
+  if (!/^[a-f0-9]{64}$/.test(chatHash) || !Number.isSafeInteger(messageId) || messageId < 1 ||
+      hashSecret.length === 0) return undefined;
+  const messageIdentity = createHmac("sha256", hashSecret)
+    .update(JSON.stringify({ purpose: "telegram-business-chat-ai-idempotency-v1", chatHash, messageId }))
+    .digest("hex");
+  return `telegram:business-chat:v1:${messageIdentity}`;
+}
+
 /** Stores a keyed fingerprint of an opted-in source message, never its text. */
 export function fingerprintBusinessChatAiMessage(
   workspaceId: string,
