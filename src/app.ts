@@ -1172,9 +1172,9 @@ export function createAppServer(options: AppOptions): Server {
       try {
         const suggestions = await repository.listBusinessChatAiSuggestions(access.session.workspaceId, nowSeconds());
         sendJson(response, 200, {
-          suggestions: suggestions.map(({ suggestionId, clientLabel, provider, status,
+          suggestions: suggestions.map(({ suggestionId, clientLabel, provider, status, sourceState,
             serviceRequest, agreedPrice, bookingStatus, createdAt, expiresAt }) => ({
-            suggestionId, clientLabel, provider, status,
+            suggestionId, clientLabel, provider, status, sourceState,
             serviceRequest, agreedPrice, bookingStatus, createdAt, expiresAt
           }))
         });

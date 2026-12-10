@@ -1658,15 +1658,18 @@ export class PostgresTenantRepository implements TenantRepository {
     input: BusinessChatAiSuggestionInput
   ): Promise<string | undefined> {
     if (!isValidTelegramBusinessConnectionId(input.connectionId) || !/^[a-f0-9]{64}$/.test(input.chatHash) ||
+        !/^[a-f0-9]{64}$/.test(input.sourceFingerprint) ||
         !["openai", "xai"].includes(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
         input.sourceMessageId < 1 ||
         !Number.isSafeInteger(input.createdAtSeconds)) return undefined;
     const result = await this.queryable.query<{ suggestion_id: string | number }>(
       `INSERT INTO business_chat_ai_suggestions
-         (workspace_id, connection_id, chat_hash, client_label, provider, source_message_id,
-          status, service_request, agreed_price, booking_status, created_at, expires_at)
-       SELECT $1, consent.connection_id, consent.chat_hash, consent.client_label, consent.provider, $5,
-              'pending', NULL, NULL, NULL, to_timestamp($6), consent.expires_at
+         (workspace_id, connection_id, chat_hash, source_fingerprint, source_state,
+          client_label, provider, source_message_id, status, service_request, agreed_price, booking_status,
+          created_at, expires_at)
+       SELECT $1, consent.connection_id, consent.chat_hash, $8, 'current',
+              consent.client_label, consent.provider, $5, 'pending', NULL, NULL, NULL,
+              to_timestamp($6), consent.expires_at
        FROM business_chat_ai_consents AS consent
        JOIN business_connections AS connection
          ON connection.workspace_id = consent.workspace_id AND connection.connection_id = consent.connection_id
@@ -1678,7 +1681,7 @@ export class PostgresTenantRepository implements TenantRepository {
        ON CONFLICT (workspace_id, connection_id, chat_hash, source_message_id) DO NOTHING
        RETURNING suggestion_id`,
       [workspaceId, input.connectionId, input.chatHash, input.provider, input.sourceMessageId, input.createdAtSeconds,
-        BUSINESS_CHAT_AI_CONSENT_VERSION]
+        BUSINESS_CHAT_AI_CONSENT_VERSION, input.sourceFingerprint]
     );
     const id = result.rows[0]?.suggestion_id;
     return id === undefined ? undefined : String(id);
@@ -1695,6 +1698,7 @@ export class PostgresTenantRepository implements TenantRepository {
       `UPDATE business_chat_ai_suggestions AS suggestion
        SET status = 'ready', service_request = $3, agreed_price = $4, booking_status = $5
        WHERE suggestion.workspace_id = $1 AND suggestion.suggestion_id = $2 AND suggestion.status = 'pending'
+         AND suggestion.source_state = 'current'
          AND suggestion.expires_at > to_timestamp($6)
          AND EXISTS (
            SELECT 1 FROM business_chat_ai_consents AS consent
@@ -1718,6 +1722,7 @@ export class PostgresTenantRepository implements TenantRepository {
       `UPDATE business_chat_ai_suggestions AS suggestion
        SET status = 'unavailable'
        WHERE suggestion.workspace_id = $1 AND suggestion.suggestion_id = $2 AND suggestion.status = 'pending'
+         AND suggestion.source_state = 'current'
          AND EXISTS (
            SELECT 1 FROM business_chat_ai_consents AS consent
            WHERE consent.workspace_id = suggestion.workspace_id
@@ -1741,6 +1746,8 @@ export class PostgresTenantRepository implements TenantRepository {
       suggestion_id: string | number;
       connection_id: string;
       chat_hash: string;
+      source_fingerprint: string | null;
+      source_state: "current" | "stale";
       client_label: string;
       provider: "openai" | "xai";
       source_message_id: string | number;
@@ -1752,6 +1759,7 @@ export class PostgresTenantRepository implements TenantRepository {
       expires_at: string;
     }>(
       `SELECT suggestion.suggestion_id, suggestion.connection_id, suggestion.chat_hash,
+              suggestion.source_fingerprint, suggestion.source_state,
               suggestion.client_label, suggestion.provider, suggestion.source_message_id,
               suggestion.status, suggestion.service_request, suggestion.agreed_price,
               suggestion.booking_status, suggestion.created_at::text AS created_at,
@@ -1769,6 +1777,8 @@ export class PostgresTenantRepository implements TenantRepository {
       suggestionId: String(row.suggestion_id),
       connectionId: row.connection_id,
       chatHash: row.chat_hash,
+      sourceFingerprint: row.source_fingerprint,
+      sourceState: row.source_state,
       clientLabel: row.client_label,
       provider: row.provider,
       sourceMessageId: Number(row.source_message_id),
@@ -1793,7 +1803,7 @@ export class PostgresTenantRepository implements TenantRepository {
     return result.rows.length === 1;
   }
 
-  async deleteBusinessChatAiSuggestionsByMessages(
+  async markBusinessChatAiSuggestionsStaleByMessages(
     workspaceId: string,
     connectionId: string,
     chatHash: string,
@@ -1802,9 +1812,12 @@ export class PostgresTenantRepository implements TenantRepository {
     if (!isValidTelegramBusinessConnectionId(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
         messageIds.length === 0 || !messageIds.every((id) => Number.isSafeInteger(id) && id > 0)) return 0;
     const result = await this.queryable.query(
-      `DELETE FROM business_chat_ai_suggestions
+      `UPDATE business_chat_ai_suggestions
+       SET source_state = 'stale', source_fingerprint = NULL, client_label = 'Telegram client',
+           status = 'unavailable', service_request = NULL, agreed_price = NULL, booking_status = NULL
        WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
          AND source_message_id = ANY($4::bigint[])
+         AND source_state = 'current'
        RETURNING suggestion_id`,
       [workspaceId, connectionId, chatHash, messageIds]
     );

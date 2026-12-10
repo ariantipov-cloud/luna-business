@@ -2,6 +2,7 @@ import type { TelegramEventType, TenantRepository } from "./repository.ts";
 import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 import {
   businessChatAiConsentExpiry,
+  fingerprintBusinessChatAiMessage,
   hashBusinessChatId,
   parseBusinessChatAiConsentCommand,
   parseTelegramBusinessChatEvent,
@@ -209,9 +210,24 @@ export async function processTelegramUpdate(
             } else if (!options.aiReadyProviders.includes(consent.provider)) {
               businessMessageDiagnostic = { result: "provider_unavailable" };
             } else if (chatEvent.messageId > consent.grantedMessageId) {
+              const sourceFingerprint = fingerprintBusinessChatAiMessage(
+                tenantId, details.connectionId, chatHash, chatEvent.messageId, chatEvent.text,
+                options.chatHashSecret
+              );
+              if (sourceFingerprint === undefined) {
+                businessMessageDiagnostic = { result: "suggestion_unavailable" };
+                return {
+                  status: "accepted",
+                  eventType: details.eventType,
+                  tenantId,
+                  updateId,
+                  businessMessageDiagnostic
+                };
+              }
               const suggestionId = await transaction.createPendingBusinessChatAiSuggestion(tenantId, {
                 connectionId: details.connectionId,
                 chatHash,
+                sourceFingerprint,
                 clientLabel: chatEvent.clientLabel,
                 provider: consent.provider,
                 sourceMessageId: chatEvent.messageId,
@@ -239,11 +255,11 @@ export async function processTelegramUpdate(
           }
         }
       } else if (chatHash !== undefined && chatEvent.type === "edited") {
-        await transaction.deleteBusinessChatAiSuggestionsByMessages(
+        await transaction.markBusinessChatAiSuggestionsStaleByMessages(
           tenantId, details.connectionId, chatHash, [chatEvent.messageId]
         );
       } else if (chatHash !== undefined && chatEvent.type === "deleted") {
-        await transaction.deleteBusinessChatAiSuggestionsByMessages(
+        await transaction.markBusinessChatAiSuggestionsStaleByMessages(
           tenantId, details.connectionId, chatHash, chatEvent.messageIds
         );
       }

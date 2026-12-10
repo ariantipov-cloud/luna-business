@@ -47,6 +47,8 @@ function aiSuggestion(status: BusinessChatAiSuggestionRecord["status"], suggesti
     suggestionId,
     connectionId: "synthetic-connection",
     chatHash: "a".repeat(64),
+    sourceFingerprint: null,
+    sourceState: "current",
     clientLabel: "Synthetic client",
     provider: "openai",
     sourceMessageId: 1,

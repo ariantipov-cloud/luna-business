@@ -9,6 +9,7 @@ import {
   BUSINESS_CHAT_AI_CONSENT_VERSION,
   businessChatAiConsentExpiry,
   businessChatAiConsentNotice,
+  fingerprintBusinessChatAiMessage,
   hashBusinessChatId
 } from "../src/business-chat.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
@@ -66,6 +67,20 @@ test("business-chat consent is explicit, provider-specific, hashed by tenant and
   );
   const expiry = businessChatAiConsentExpiry(NOW_SECONDS);
   assert.equal(Date.parse(expiry ?? "") - NOW_SECONDS * 1_000, 365 * 24 * 60 * 60 * 1_000);
+  const messageFingerprint = fingerprintBusinessChatAiMessage(
+    SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, "a".repeat(64), 17,
+    "Synthetic message text", SYNTHETIC_WEBHOOK_SECRET
+  );
+  assert.match(messageFingerprint ?? "", /^[a-f0-9]{64}$/u);
+  assert.notEqual(messageFingerprint, "Synthetic message text");
+  assert.notEqual(messageFingerprint, fingerprintBusinessChatAiMessage(
+    SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, "a".repeat(64), 17,
+    "Edited synthetic message text", SYNTHETIC_WEBHOOK_SECRET
+  ));
+  assert.notEqual(messageFingerprint, fingerprintBusinessChatAiMessage(
+    OTHER_WORKSPACE_ID, SYNTHETIC_CONNECTION_ID, "a".repeat(64), 17,
+    "Synthetic message text", SYNTHETIC_WEBHOOK_SECRET
+  ));
 });
 
 test("Telegram Business connection diagnostics expose only a fixed result category", async () => {
@@ -362,11 +377,13 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     const suggestionsResponse = await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner });
     assert.equal(suggestionsResponse.status, 200);
     const suggestions = (await suggestionsResponse.json() as { suggestions: Array<{
-      suggestionId: string; clientLabel: string; status: string; serviceRequest: string | null; agreedPrice: string | null;
+      suggestionId: string; clientLabel: string; status: string; sourceState: string;
+      serviceRequest: string | null; agreedPrice: string | null;
       bookingStatus: string | null; chatHash?: string; connectionId?: string;
     }> }).suggestions;
     assert.equal(suggestions.length, 1);
     assert.equal(suggestions[0]?.status, "ready");
+    assert.equal(suggestions[0]?.sourceState, "current");
     assert.equal(suggestions[0]?.serviceRequest, "Synthetic consultation");
     assert.equal(suggestions[0]?.agreedPrice, "USD 80");
     assert.equal(suggestions[0]?.bookingStatus, "inquiry");
@@ -386,12 +403,13 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
       "rollback must preserve the consent ordering watermark while business-chat records exist");
-    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness"]);
 
     assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
     assert.equal(providerCalls, 1, "Telegram update retries must not create another paid call");
@@ -418,10 +436,17 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       }
     });
     assert.equal(edited.status, 200);
-    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
-      suggestions: []
-    });
-
+    const afterEdit = await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json() as {
+      suggestions: Array<{ status: string; sourceState: string; clientLabel: string; serviceRequest: string | null;
+        agreedPrice: string | null; bookingStatus: string | null }>;
+    };
+    assert.equal(afterEdit.suggestions.length, 1);
+    assert.equal(afterEdit.suggestions[0]?.status, "unavailable");
+    assert.equal(afterEdit.suggestions[0]?.sourceState, "stale");
+    assert.equal(afterEdit.suggestions[0]?.clientLabel, "Telegram client");
+    assert.equal(afterEdit.suggestions[0]?.serviceRequest, null);
+    assert.equal(afterEdit.suggestions[0]?.agreedPrice, null);
+    assert.equal(afterEdit.suggestions[0]?.bookingStatus, null);
     assert.equal((await deliver(clientMessage(100_506, 56, "A third synthetic inquiry"))).status, 200);
     assert.equal(providerCalls, 3);
     assert.equal((await deliver({
@@ -432,9 +457,16 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
         message_ids: [56]
       }
     })).status, 200);
-    assert.deepEqual(await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json(), {
-      suggestions: []
-    });
+    const afterDelete = await (await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner })).json() as {
+      suggestions: Array<{ status: string; sourceState: string; clientLabel: string; serviceRequest: string | null;
+        agreedPrice: string | null; bookingStatus: string | null }>;
+    };
+    assert.equal(afterDelete.suggestions.length, 2);
+    assert.ok(afterDelete.suggestions.every((suggestion) => suggestion.status === "unavailable"));
+    assert.ok(afterDelete.suggestions.every((suggestion) => suggestion.sourceState === "stale"));
+    assert.ok(afterDelete.suggestions.every((suggestion) => suggestion.clientLabel === "Telegram client"));
+    assert.ok(afterDelete.suggestions.every((suggestion) => suggestion.serviceRequest === null &&
+      suggestion.agreedPrice === null && suggestion.bookingStatus === null));
 
     assert.equal((await deliver(clientMessage(100_508, 57, "A fourth synthetic inquiry"))).status, 200);
     assert.equal(providerCalls, 4);
@@ -454,6 +486,10 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     const inFlightSuggestionId = await repository.createPendingBusinessChatAiSuggestion(SYNTHETIC_TENANT_ID, {
       connectionId: SYNTHETIC_CONNECTION_ID,
       chatHash: raceChatHash,
+      sourceFingerprint: fingerprintBusinessChatAiMessage(
+        SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, raceChatHash, 61,
+        "Synthetic in-flight message", SYNTHETIC_WEBHOOK_SECRET
+      ) ?? "",
       clientLabel: consentBeforeRevocation.clientLabel,
       provider: consentBeforeRevocation.provider,
       sourceMessageId: 61,
@@ -461,6 +497,19 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       expiresAt: consentBeforeRevocation.expiresAt
     });
     assert.ok(inFlightSuggestionId !== undefined);
+    assert.equal(await repository.markBusinessChatAiSuggestionsStaleByMessages(
+      SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, raceChatHash, [61]
+    ), 1);
+    assert.equal(await repository.completeBusinessChatAiSuggestion(
+      SYNTHETIC_TENANT_ID,
+      inFlightSuggestionId,
+      NOW_SECONDS,
+      { serviceRequest: "Late synthetic result after edit", agreedPrice: null, bookingStatus: "inquiry" }
+    ), false, "a provider result for an edited message must not restore stale extracted facts");
+    const staleInFlight = (await repository.listBusinessChatAiSuggestions(SYNTHETIC_TENANT_ID, NOW_SECONDS))
+      .find((suggestion) => suggestion.suggestionId === inFlightSuggestionId);
+    assert.equal(staleInFlight?.sourceState, "stale");
+    assert.equal(staleInFlight?.serviceRequest, null);
     assert.equal((await deliver(clientMessage(100_509, 58, "#LUNA_AI_STOP"))).status, 200);
     assert.equal(await repository.completeBusinessChatAiSuggestion(
       SYNTHETIC_TENANT_ID,

@@ -21,6 +21,7 @@ export interface BusinessChatAiConsentRecord {
 export interface BusinessChatAiSuggestionInput {
   connectionId: string;
   chatHash: string;
+  sourceFingerprint: string;
   clientLabel: string;
   provider: BusinessChatAiProvider;
   sourceMessageId: number;
@@ -28,8 +29,10 @@ export interface BusinessChatAiSuggestionInput {
   expiresAt: string;
 }
 
-export interface BusinessChatAiSuggestionRecord extends BusinessChatAiSuggestionInput {
+export interface BusinessChatAiSuggestionRecord extends Omit<BusinessChatAiSuggestionInput, "sourceFingerprint"> {
   suggestionId: string;
+  sourceFingerprint: string | null;
+  sourceState: "current" | "stale";
   status: "pending" | "ready" | "unavailable";
   serviceRequest: string | null;
   agreedPrice: string | null;
@@ -126,6 +129,23 @@ export function hashBusinessChatId(
 ): string {
   return createHmac("sha256", hashSecret)
     .update(JSON.stringify({ workspaceId, connectionId, chatId }))
+    .digest("hex");
+}
+
+/** Stores a keyed fingerprint of an opted-in source message, never its text. */
+export function fingerprintBusinessChatAiMessage(
+  workspaceId: string,
+  connectionId: string,
+  chatHash: string,
+  messageId: number,
+  text: string,
+  hashSecret: string
+): string | undefined {
+  if (workspaceId.length === 0 || !isValidTelegramBusinessConnectionId(connectionId) ||
+      !/^[a-f0-9]{64}$/.test(chatHash) || !Number.isSafeInteger(messageId) || messageId < 1 ||
+      text.length === 0 || text.length > 4_000 || hashSecret.length === 0) return undefined;
+  return createHmac("sha256", hashSecret)
+    .update(JSON.stringify({ workspaceId, connectionId, chatHash, messageId, text }))
     .digest("hex");
 }
 

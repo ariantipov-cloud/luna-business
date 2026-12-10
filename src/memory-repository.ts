@@ -1144,6 +1144,7 @@ export class MemoryTenantRepository implements TenantRepository {
     input: BusinessChatAiSuggestionInput
   ): Promise<string | undefined> {
     if (!this.state.workspaces.has(workspaceId) || !BUSINESS_CHAT_HASH_PATTERN.test(input.chatHash) ||
+        !BUSINESS_CHAT_HASH_PATTERN.test(input.sourceFingerprint) ||
         !BUSINESS_CHAT_AI_PROVIDER_SET.has(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
         input.sourceMessageId < 1 ||
         !Number.isSafeInteger(input.createdAtSeconds) ||
@@ -1166,6 +1167,7 @@ export class MemoryTenantRepository implements TenantRepository {
     this.state.businessChatAiSuggestions.set(suggestionId, {
       ...input,
       suggestionId,
+      sourceState: "current",
       status: "pending",
       serviceRequest: null,
       agreedPrice: null,
@@ -1183,7 +1185,7 @@ export class MemoryTenantRepository implements TenantRepository {
   ): Promise<boolean> {
     if (!Number.isSafeInteger(nowSeconds)) return false;
     const current = this.state.businessChatAiSuggestions.get(suggestionId);
-    if (current === undefined || current.status !== "pending" ||
+    if (current === undefined || current.status !== "pending" || current.sourceState !== "current" ||
         this.state.connectionById.get(current.connectionId)?.workspaceId !== workspaceId ||
         Date.parse(current.expiresAt) <= nowSeconds * 1_000) return false;
     const consent = await this.activeBusinessChatAiConsent(
@@ -1197,7 +1199,7 @@ export class MemoryTenantRepository implements TenantRepository {
 
   async markBusinessChatAiSuggestionUnavailable(workspaceId: string, suggestionId: string): Promise<boolean> {
     const current = this.state.businessChatAiSuggestions.get(suggestionId);
-    if (current === undefined || current.status !== "pending" ||
+    if (current === undefined || current.status !== "pending" || current.sourceState !== "current" ||
         this.state.connectionById.get(current.connectionId)?.workspaceId !== workspaceId) return false;
     const consent = this.state.businessChatAiConsents.get(
       businessChatAiConsentKey(workspaceId, current.connectionId, current.chatHash)
@@ -1232,7 +1234,7 @@ export class MemoryTenantRepository implements TenantRepository {
     return this.state.businessChatAiSuggestions.delete(suggestionId);
   }
 
-  async deleteBusinessChatAiSuggestionsByMessages(
+  async markBusinessChatAiSuggestionsStaleByMessages(
     workspaceId: string,
     connectionId: string,
     chatHash: string,
@@ -1241,15 +1243,21 @@ export class MemoryTenantRepository implements TenantRepository {
     const connection = this.state.connectionById.get(connectionId);
     if (connection?.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return 0;
     const ids = new Set(messageIds);
-    let removed = 0;
-    for (const [suggestionId, suggestion] of this.state.businessChatAiSuggestions) {
+    let marked = 0;
+    for (const suggestion of this.state.businessChatAiSuggestions.values()) {
       if (suggestion.connectionId === connectionId && suggestion.chatHash === chatHash &&
-          ids.has(suggestion.sourceMessageId)) {
-        this.state.businessChatAiSuggestions.delete(suggestionId);
-        removed += 1;
+          ids.has(suggestion.sourceMessageId) && suggestion.sourceState === "current") {
+        suggestion.sourceState = "stale";
+        suggestion.sourceFingerprint = null;
+        suggestion.clientLabel = "Telegram client";
+        suggestion.status = "unavailable";
+        suggestion.serviceRequest = null;
+        suggestion.agreedPrice = null;
+        suggestion.bookingStatus = null;
+        marked += 1;
       }
     }
-    return removed;
+    return marked;
   }
 
   async expireBusinessChatAiData(nowSeconds: number): Promise<number> {

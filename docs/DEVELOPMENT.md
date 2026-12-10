@@ -31,9 +31,11 @@ monolith before considering another service:
    for the approved event scenario, with allowlisted workspace facts, explicit
    consent checks, and structured provenance. Never provide an unrestricted
    database dump or raw customer conversations by default.
-4. Store recommendations with source fingerprints, status, expiry, and
-   deduplication keys. Refresh or withdraw stale results when source facts
-   change, and render them in an owner-facing “today needs attention” summary.
+4. [Mission 072](MISSION-072.md) adds source freshness and withdrawal to the
+   existing opted-in Telegram Business suggestions: edits/deletions redact
+   stale extracted facts, and late provider results cannot restore them. The
+   generalized recommendation store for CRM/calendar events, cross-domain
+   refresh, and the “today needs attention” surface remains planned.
 5. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
    idempotent, bounded by exact pre-call cost reservations, and independent
    from ordinary CRM operations. Owner review remains required for actions.
@@ -409,3 +411,20 @@ stricter on-device API requirements make real-device tests essential. See
 [Telegram Mini Apps](https://core.telegram.org/bots/webapps),
 [MDN Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API),
 and [Can I Use: Speech Recognition](https://caniuse.com/speech-recognition).
+
+## Mission 072 — Telegram suggestion freshness
+
+[Mission 072](MISSION-072.md) binds existing opted-in Telegram Business AI
+suggestions to source messages using a workspace-keyed HMAC fingerprint. An
+edit or deletion marks only the matching suggestion stale, clears the
+fingerprint and extracted client facts, and replaces the client label with a
+generic one. The owner UI explains that the suggestion was withdrawn. Pending
+completion is restricted to current source rows, so a late provider result
+cannot restore cleared facts. Migration `0017_business_chat_recommendation_freshness`
+adds the state and database redaction constraint. This does not add the general
+cross-domain recommendation feed or proactive CRM event processing.
+
+Focused Telegram Business tests passed 5/5 and the full suite passed 171/171.
+Lint, TypeScript typecheck, browser syntax, secret scan, and `git diff --check`
+passed. GitHub CI and Development rollout are pending. No paid AI or Telegram
+request was made.

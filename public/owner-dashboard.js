@@ -1832,7 +1832,9 @@ function renderBusinessChatAiSuggestions() {
     card.className = "item-card";
     card.append(textElement("h4", suggestion.clientLabel));
     card.append(textElement("p", `${suggestion.provider === "openai" ? "OpenAI" : "xAI (Grok)"} · ${formatUtc(suggestion.createdAt)}`, "field-hint"));
-    if (suggestion.status === "pending") {
+    if (suggestion.sourceState === "stale") {
+      card.append(textElement("p", "The source message changed or was deleted. This suggestion was withdrawn."));
+    } else if (suggestion.status === "pending") {
       card.append(textElement("p", "Processing one new message…"));
     } else if (suggestion.status === "unavailable") {
       card.append(textElement("p", "The message could not be analyzed. It was not retried automatically."));

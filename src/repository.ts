@@ -193,7 +193,7 @@ export interface BusinessChatAiRepository {
   markBusinessChatAiSuggestionUnavailable(workspaceId: string, suggestionId: string): Promise<boolean>;
   listBusinessChatAiSuggestions(workspaceId: string, nowSeconds: number): Promise<BusinessChatAiSuggestionRecord[]>;
   removeBusinessChatAiSuggestion(workspaceId: string, suggestionId: string): Promise<boolean>;
-  deleteBusinessChatAiSuggestionsByMessages(
+  markBusinessChatAiSuggestionsStaleByMessages(
     workspaceId: string,
     connectionId: string,
     chatHash: string,
