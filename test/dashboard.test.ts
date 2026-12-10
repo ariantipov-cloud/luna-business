@@ -246,6 +246,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /startVoiceInput\(voiceControls\[2\]/);
     assert.match(assistantScriptText, /controls\.input\.value = combined/);
     assert.match(assistantScriptText, /if \(voiceInProgress\(\)\)/);
+    assert.match(assistantScriptText, /visibilityTarget: document/);
+    assert.match(assistantScriptText, /document\.visibilityState !== "hidden"/);
     assert.match(assistantScriptText, /approvedCommandHash/);
     assert.match(assistantScriptText, /availability\/confirm/);
     assert.match(assistantScriptText, /ledger-entry\/confirm/);
