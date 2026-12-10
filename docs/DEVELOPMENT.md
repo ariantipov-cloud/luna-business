@@ -36,7 +36,11 @@ monolith before considering another service:
    stale extracted facts, and late provider results cannot restore them. The
    generalized recommendation store for CRM/calendar events, cross-domain
    refresh, and the “today needs attention” surface remains planned.
-5. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
+5. [Mission 073](MISSION-073.md) starts the source-independent client model
+   with manual, tenant-scoped cards. Notes, interaction history, reminders,
+   bookings on the shared card, and any AI use of client context remain later
+   work under their own privacy and consent gates.
+6. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
    idempotent, bounded by exact pre-call cost reservations, and independent
    from ordinary CRM operations. Owner review remains required for actions.
 
@@ -48,7 +52,7 @@ event path are in place. This is a recommended first scope, not a change to the
 currently active mission.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
 1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
-2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days. The client model is source-agnostic: begin with manual client creation, source/name/contact details and an optional profile or chat link; unify notes, interaction history, bookings, and reminders on the client card. Owner-selected client context and manually provided conversation excerpts may support reviewed AI recommendations/draft replies under existing privacy, consent, and spend controls. Core CRM must work without Telegram Business. Instagram and VK integrations are deferred and are not part of the current AI scope.
+2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days. Mission 073 starts the source-agnostic client model with manual cards containing source/name/contact details and an optional profile or chat link. Unifying notes, interaction history, bookings, and reminders on each card remains future work. Owner-selected client context and manually provided conversation excerpts may support reviewed AI recommendations/draft replies only after their privacy, consent, and spend controls are implemented. Core CRM must work without Telegram Business. Instagram and VK integrations are deferred and are not part of the current AI scope.
 3. Public booking and finance: the client-facing request and withdrawal pages are implemented in [Mission 025](MISSION-025.md). [Mission 026](MISSION-026.md) adds optional post-visit follow-up consent, an owner-only contact list, and deletion 12 months after the opted-in completed visit. [Mission 027](MISSION-027.md) opens the existing owner-reviewed AI draft flow from those contacts without sending client identity to the provider. A submitted request remains pending and does not reserve availability; the owner separately confirms it. Atomic reservation at request time, rescheduling, campaign attribution, and payment tracking remain open. No revenue is recorded before confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner. In a later
    presentation-architecture step, add a workspace-scoped declarative
@@ -414,7 +418,7 @@ and [Can I Use: Speech Recognition](https://caniuse.com/speech-recognition).
 
 ## Mission 072 — Telegram suggestion freshness
 
-[Mission 072](MISSION-072.md) binds existing opted-in Telegram Business AI
+   [Mission 072](MISSION-072.md) binds existing opted-in Telegram Business AI
 suggestions to source messages using a workspace-keyed HMAC fingerprint. An
 edit or deletion marks only the matching suggestion stale, clears the
 fingerprint and extracted client facts, and replaces the client label with a
@@ -432,3 +436,15 @@ passed. GitHub Actions CI #131 passed for commit
 online with no pending work or failures, and `/health` and `/owner` returned
 HTTP 200. PR #19 remains open, draft, and unmerged. No paid AI or Telegram
 request was made; Production and NEXUS were not touched.
+
+## Mission 073 — Source-independent manual client directory
+
+[Mission 073](MISSION-073.md) adds an authenticated owner form and API for
+manual client cards with a source label, name, optional contact and HTTPS
+profile/conversation link. Storage is workspace-scoped with bounded
+pagination; source labels do not connect Telegram, Instagram, VK, or any other
+channel. Client cards are not sent to AI and are not yet joined to bookings,
+notes, interaction history, or reminders. Focused tests passed 4/4 and the
+full suite 175/175; lint, typecheck, browser syntax, secret scan, and diff
+check passed. CI and automatic Development deployment are pending the PR
+update.

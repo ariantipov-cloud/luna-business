@@ -310,6 +310,7 @@ test("follow-up consent is separate, tenant scoped, revocable, and expires from 
       assert.deepEqual(lateRow.rows[0], { follow_up_consent_status: "expired", client_name: null },
         "a visit marked complete after its 12-month period is anonymized immediately");
       await pool.query("DELETE FROM workspace_event_outbox");
+      assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);

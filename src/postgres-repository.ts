@@ -6,6 +6,7 @@ import type {
 } from "./ai-usage.ts";
 import { BUSINESS_CHAT_AI_CONSENT_VERSION } from "./business-chat.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import { newClientId, type ClientInput, type ClientListOptions, type ClientRecord } from "./clients.ts";
 import type {
   BusinessChatAiConsentRecord,
   BusinessChatAiSuggestionInput,
@@ -595,6 +596,70 @@ export class PostgresTenantRepository implements TenantRepository {
       kind: row.kind,
       entryCount: Number(row.entry_count),
       amountMinor: row.amount_minor
+    }));
+  }
+
+  async createClient(workspaceId: string, input: ClientInput): Promise<ClientRecord | undefined> {
+    const clientId = newClientId();
+    const result = await this.queryable.query<{
+      client_id: string;
+      name: string;
+      source: string;
+      source_detail: string | null;
+      contact_label: string | null;
+      contact_value: string | null;
+      profile_url: string | null;
+      created_at: string;
+    }>(
+      `INSERT INTO client_records
+         (client_id, workspace_id, name, source, source_detail, contact_label, contact_value, profile_url)
+       SELECT $1, workspace.workspace_id, $3, $4, $5, $6, $7, $8
+       FROM workspaces AS workspace WHERE workspace.workspace_id = $2
+       RETURNING client_id, name, source, source_detail, contact_label, contact_value, profile_url,
+                 created_at::text AS created_at`,
+      [clientId, workspaceId, input.name, input.source, input.sourceDetail ?? null,
+        input.contactLabel ?? null, input.contactValue ?? null, input.profileUrl ?? null]
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      clientId: row.client_id,
+      name: row.name,
+      source: row.source,
+      ...(row.source_detail === null ? {} : { sourceDetail: row.source_detail }),
+      ...(row.contact_label === null ? {} : { contactLabel: row.contact_label, contactValue: row.contact_value as string }),
+      ...(row.profile_url === null ? {} : { profileUrl: row.profile_url }),
+      createdAt: row.created_at
+    };
+  }
+
+  async listClients(workspaceId: string, options: ClientListOptions): Promise<ClientRecord[]> {
+    if (!Number.isSafeInteger(options.offset) || options.offset < 0 ||
+        !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100) return [];
+    const result = await this.queryable.query<{
+      client_id: string;
+      name: string;
+      source: string;
+      source_detail: string | null;
+      contact_label: string | null;
+      contact_value: string | null;
+      profile_url: string | null;
+      created_at: string;
+    }>(
+      `SELECT client_id, name, source, source_detail, contact_label, contact_value, profile_url,
+              created_at::text AS created_at
+       FROM client_records WHERE workspace_id = $1
+       ORDER BY created_at DESC, client_id DESC LIMIT $2 OFFSET $3`,
+      [workspaceId, options.limit, options.offset]
+    );
+    return result.rows.map((row) => ({
+      clientId: row.client_id,
+      name: row.name,
+      source: row.source,
+      ...(row.source_detail === null ? {} : { sourceDetail: row.source_detail }),
+      ...(row.contact_label === null ? {} : { contactLabel: row.contact_label, contactValue: row.contact_value as string }),
+      ...(row.profile_url === null ? {} : { profileUrl: row.profile_url }),
+      createdAt: row.created_at
     }));
   }
 

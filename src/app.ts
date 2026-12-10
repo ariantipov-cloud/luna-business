@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseBookingDeepLink } from "./booking-links.ts";
+import { parseClientInput, parseClientListOffset } from "./clients.ts";
 import {
   parseAppointmentStartInput,
   parseAvailabilityWindowInput,
@@ -1995,6 +1996,75 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, 200, { appointments: await repository.listAppointments(access.session.workspaceId) });
       } catch {
         sendJson(response, 503, { error: "appointments_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/clients") {
+      if (requestUrl.searchParams.getAll("offset").length > 1 ||
+          [...requestUrl.searchParams.keys()].some((key) => key !== "offset") || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const offset = parseClientListOffset(requestUrl.searchParams.get("offset"));
+      if (offset === undefined) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_client_offset" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const rows = await repository.listClients(access.session.workspaceId, { limit: 51, offset });
+        const hasMore = rows.length > 50;
+        sendJson(response, 200, {
+          clients: rows.slice(0, 50),
+          hasMore,
+          nextOffset: hasMore ? offset + 50 : null
+        });
+      } catch {
+        sendJson(response, 503, { error: "clients_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/owner/clients") {
+      if ([...requestUrl.searchParams.keys()].length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseClientInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_client" });
+          return;
+        }
+        const client = await repository.createClient(access.session.workspaceId, input);
+        if (client === undefined) {
+          sendJson(response, 503, { error: "clients_unavailable" });
+          return;
+        }
+        sendJson(response, 201, { client });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "clients_unavailable" : "invalid_request"
+        });
       }
       return;
     }

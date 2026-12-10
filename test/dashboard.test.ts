@@ -73,6 +73,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="assistant-review"/);
     assert.match(htmlText, /id="assistant-message-form"/);
     assert.match(htmlText, /id="follow-up-contact-list"/);
+    assert.match(htmlText, /id="client-create-form"/);
+    assert.match(htmlText, /id="client-list"/);
+    assert.match(htmlText, /Telegram, Instagram, and VK are labels only/);
+    assert.match(htmlText, /name="profileUrl"/);
     assert.match(htmlText, /id="telegram-setup-steps"/);
     assert.match(htmlText, /Secretary Mode/);
     assert.match(htmlText, /Only Selected Chats/);
@@ -146,6 +150,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /campaign\.draft\.slice\(0, 3_000\)/);
     assert.match(scriptText, /JSON\.stringify\(exampleText\)/);
     assert.match(scriptText, /marketingCampaignCard/);
+    assert.match(scriptText, /clientCard/);
+    assert.match(scriptText, /link\.rel = "noopener noreferrer"/);
     assert.match(scriptText, /publicBookingLink\.href/);
     assert.match(scriptText, /navigator\.clipboard\.writeText\(publicBookingLink\.href\)/);
     assert.match(scriptText, /marketingProfileForm/);

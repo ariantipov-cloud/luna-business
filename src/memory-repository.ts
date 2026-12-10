@@ -5,6 +5,7 @@ import type {
   AiUsageWorkspacePeriod
 } from "./ai-usage.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
+import { newClientId, type ClientInput, type ClientListOptions, type ClientRecord } from "./clients.ts";
 import type {
   AppointmentCalendarPeriod,
   AppointmentCalendarRecord,
@@ -159,6 +160,7 @@ interface MemoryState {
   publicSlugByWorkspace: Map<string, string>;
   workspaceByPublicSlug: Map<string, string>;
   services: Map<string, ServiceRecord & { workspaceId: string; publicServiceId: string }>;
+  clients: Map<string, ClientRecord & { workspaceId: string }>;
   nextServiceId: number;
   workspaceByOwner: Map<string, string>;
   connectionById: Map<string, ConnectionRecord>;
@@ -211,6 +213,7 @@ function emptyState(): MemoryState {
     publicSlugByWorkspace: new Map(),
     workspaceByPublicSlug: new Map(),
     services: new Map(),
+    clients: new Map(),
     nextServiceId: 1,
     workspaceByOwner: new Map(),
     connectionById: new Map(),
@@ -240,6 +243,7 @@ function cloneState(state: MemoryState): MemoryState {
     publicSlugByWorkspace: new Map(state.publicSlugByWorkspace),
     workspaceByPublicSlug: new Map(state.workspaceByPublicSlug),
     services: new Map([...state.services].map(([id, record]) => [id, { ...record }])),
+    clients: new Map([...state.clients].map(([id, record]) => [id, { ...record }])),
     nextServiceId: state.nextServiceId,
     workspaceByOwner: new Map(state.workspaceByOwner),
     connectionById: new Map([...state.connectionById].map(([id, record]) => [id, { ...record }])),
@@ -475,6 +479,29 @@ export class MemoryTenantRepository implements TenantRepository {
       .filter((service) => service.workspaceId === workspaceId)
       .sort((left, right) => Number(left.serviceId) - Number(right.serviceId))
       .map(serviceRecord);
+  }
+
+  async createClient(workspaceId: string, input: ClientInput): Promise<ClientRecord | undefined> {
+    if (!this.state.workspaces.has(workspaceId)) return undefined;
+    const client: ClientRecord = {
+      clientId: newClientId(),
+      ...input,
+      createdAt: new Date().toISOString()
+    };
+    this.state.clients.set(client.clientId, { ...client, workspaceId });
+    return { ...client };
+  }
+
+  async listClients(workspaceId: string, options: ClientListOptions): Promise<ClientRecord[]> {
+    if (!this.state.workspaces.has(workspaceId) || !Number.isSafeInteger(options.offset) ||
+        options.offset < 0 || !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100) {
+      return [];
+    }
+    return [...this.state.clients.values()]
+      .filter((client) => client.workspaceId === workspaceId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.clientId.localeCompare(left.clientId))
+      .slice(options.offset, options.offset + options.limit)
+      .map(({ workspaceId: _workspaceId, ...client }) => ({ ...client }));
   }
 
   async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {

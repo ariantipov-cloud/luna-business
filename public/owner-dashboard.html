@@ -402,6 +402,44 @@
             </div>
           </section>
 
+          <section class="panel clients-panel" aria-labelledby="clients-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">ALL YOUR CLIENTS</p>
+                <h2 id="clients-title">Client cards</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">♙</span>
+            </div>
+            <p class="field-hint">Add a client from any source. Telegram, Instagram, and VK are labels only; LUNA does not connect those accounts here.</p>
+            <details class="form-disclosure" open>
+              <summary>Add a client</summary>
+              <form id="client-create-form" class="form-stack">
+                <label>Name<input name="name" type="text" maxlength="120" required autocomplete="off"></label>
+                <label>Where did they come from?
+                  <select name="source" required>
+                    <option value="Manual entry">Added manually</option>
+                    <option value="Telegram">Telegram</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="VK">VK</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
+                <label>Source details <span class="muted">(optional)</span><input name="sourceDetail" type="text" maxlength="64" placeholder="For example: referral or WhatsApp" autocomplete="off"></label>
+                <div class="field-row">
+                  <label>Contact type <span class="muted">(optional)</span><input name="contactLabel" type="text" maxlength="40" placeholder="Phone, email, Telegram…" autocomplete="off"></label>
+                  <label>Contact detail<input name="contactValue" type="text" maxlength="160" autocomplete="off"></label>
+                </div>
+                <label>Profile or conversation link <span class="muted">(optional)</span><input name="profileUrl" type="url" maxlength="2048" placeholder="https://…" autocomplete="url"></label>
+                <button class="button button-primary" type="submit">Save client</button>
+                <p id="client-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              </form>
+            </details>
+            <div id="client-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading clients…</p>
+            </div>
+            <button id="client-load-more" class="button button-quiet button-small" type="button" hidden>Load more clients</button>
+          </section>
+
           <section class="panel availability-panel" aria-labelledby="availability-title">
             <div class="section-heading">
               <div>

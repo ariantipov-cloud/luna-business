@@ -40,6 +40,10 @@ const publicBookingLink = document.getElementById("public-booking-link");
 const copyPublicBookingLinkButton = document.getElementById("copy-public-booking-link");
 const publicBookingLinkStatus = document.getElementById("public-booking-link-status");
 const requestList = document.getElementById("request-list");
+const clientList = document.getElementById("client-list");
+const clientCreateForm = document.getElementById("client-create-form");
+const clientFormStatus = document.getElementById("client-form-status");
+const clientLoadMoreButton = document.getElementById("client-load-more");
 const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
 const followUpContactList = document.getElementById("follow-up-contact-list");
@@ -101,6 +105,8 @@ let authenticated = false;
 let sessionExpired = false;
 let services = [];
 let requests = [];
+let clients = [];
+let clientsNextOffset = null;
 let availabilityWindows = [];
 let appointments = [];
 let followUpContacts = [];
@@ -1450,6 +1456,78 @@ function renderRequests() {
   for (const request of requests) requestList.append(requestCard(request));
 }
 
+function clientCard(client) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  card.append(textElement("h3", client.name));
+  card.append(textElement("p", client.sourceDetail ? `${client.source} · ${client.sourceDetail}` : client.source, "field-hint"));
+  if (client.contactLabel && client.contactValue) {
+    card.append(textElement("p", `${client.contactLabel}: ${client.contactValue}`));
+  }
+  if (client.profileUrl) {
+    const link = document.createElement("a");
+    link.href = client.profileUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open profile or conversation";
+    card.append(link);
+  }
+  return card;
+}
+
+function renderClients() {
+  clientList.replaceChildren();
+  if (clients.length === 0) {
+    clientList.append(emptyState("No clients yet. Add your first client above."));
+  } else {
+    for (const client of clients) clientList.append(clientCard(client));
+  }
+  clientLoadMoreButton.hidden = clientsNextOffset === null;
+}
+
+async function loadClients(append = false) {
+  const offset = append && Number.isSafeInteger(clientsNextOffset) ? clientsNextOffset : 0;
+  try {
+    const result = await requestJson(`/api/owner/clients?offset=${offset}`);
+    clients = append ? clients.concat(result.clients) : result.clients;
+    clientsNextOffset = result.hasMore === true && Number.isSafeInteger(result.nextOffset)
+      ? result.nextOffset : null;
+    renderClients();
+  } catch (error) {
+    renderLoadError(clientList, "Could not load client cards.", () => loadClients(false));
+    showApiFailure("Loading clients", error);
+  }
+}
+
+async function createClient(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  setBusy(clientCreateForm, true);
+  clientFormStatus.textContent = "";
+  const body = {
+    name: formValue(clientCreateForm, "name"),
+    source: formValue(clientCreateForm, "source"),
+    sourceDetail: formValue(clientCreateForm, "sourceDetail"),
+    contactLabel: formValue(clientCreateForm, "contactLabel"),
+    contactValue: formValue(clientCreateForm, "contactValue"),
+    profileUrl: formValue(clientCreateForm, "profileUrl")
+  };
+  try {
+    const result = await requestJson("/api/owner/clients", { method: "POST", body: JSON.stringify(body) });
+    clearDirty(clientCreateForm);
+    clientCreateForm.reset();
+    clients.unshift(result.client);
+    clients = clients.slice(0, 50);
+    if (clientsNextOffset !== null) clientsNextOffset = 50;
+    clientFormStatus.textContent = "Client saved.";
+    renderClients();
+  } catch (error) {
+    showApiFailure("Saving the client", error);
+  } finally {
+    setBusy(clientCreateForm, false);
+  }
+}
+
 async function loadRequests() {
   try {
     const result = await requestJson("/api/owner/booking-requests");
@@ -2081,7 +2159,7 @@ async function deleteLedgerEntry(entry) {
 
 async function loadDashboard() {
   await Promise.all([
-    loadOwnerAttention(), loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
+    loadOwnerAttention(), loadServices(), loadRequests(), loadClients(), loadAvailability(), loadAppointments(), loadLedger(),
     loadMarketingStatus(), loadAiUsageSummary(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
     loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
@@ -2201,6 +2279,7 @@ async function initialize() {
   initializeOffsetSelects();
   ownerAssistant.initialize();
   watchForm(serviceCreateForm);
+  watchForm(clientCreateForm);
   watchForm(availabilityForm);
   watchForm(assistantAvailabilityForm);
   watchForm(assistantLedgerEntryForm);
@@ -2211,6 +2290,8 @@ async function initialize() {
   marketingForm.addEventListener("change", updateMarketingProviderHint);
   marketingServiceOptions.addEventListener("change", clearMarketingIdeas);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
+  clientCreateForm.addEventListener("submit", (event) => { void createClient(event); });
+  clientLoadMoreButton.addEventListener("click", () => { void loadClients(true); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
   ledgerPeriodForm.addEventListener("submit", (event) => {
     event.preventDefault();
