@@ -129,6 +129,11 @@ h1 { margin-bottom: 9px; font-family: Georgia, "Times New Roman", serif; font-si
 .booking-link-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .booking-link-row a { min-width: 0; overflow-wrap: anywhere; font-size: .83rem; }
 .form-stack { display: grid; gap: 12px; margin-top: 14px; }
+.voice-input-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; min-width: 0; }
+.voice-input-group label { min-width: 0; }
+.voice-input-group input,
+.voice-input-group textarea { width: 100%; min-width: 0; }
+.voice-input-group .button { margin-bottom: 2px; }
 label { display: grid; gap: 6px; color: #454c44; font-size: .77rem; font-weight: 700; }
 label .muted { display: inline; font-weight: 400; }
 input, textarea, select {

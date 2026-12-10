@@ -414,7 +414,10 @@
             <details class="form-disclosure" open>
               <summary>Add a client</summary>
               <form id="client-create-form" class="form-stack">
-                <label>Name<input name="name" type="text" maxlength="120" required autocomplete="off"></label>
+                <div class="voice-input-group">
+                  <label>Name<input id="client-name" name="name" type="text" maxlength="120" required autocomplete="off"></label>
+                  <button id="client-name-voice" data-luna-voice-button class="button button-quiet button-small" type="button" aria-label="Dictate client name">Dictate</button>
+                </div>
                 <label>Where did they come from?
                   <select name="source" required>
                     <option value="Manual entry">Added manually</option>
@@ -424,13 +427,23 @@
                     <option value="Other">Other</option>
                   </select>
                 </label>
-                <label>Source details <span class="muted">(optional)</span><input name="sourceDetail" type="text" maxlength="64" placeholder="For example: referral or WhatsApp" autocomplete="off"></label>
+                <div class="voice-input-group">
+                  <label>Source details <span class="muted">(optional)</span><input name="sourceDetail" type="text" maxlength="64" placeholder="For example: referral or WhatsApp" autocomplete="off"></label>
+                  <button id="client-source-detail-voice" data-luna-voice-button class="button button-quiet button-small" type="button" aria-label="Dictate source details">Dictate</button>
+                </div>
                 <div class="field-row">
-                  <label>Contact type <span class="muted">(optional)</span><input name="contactLabel" type="text" maxlength="40" placeholder="Phone, email, Telegram…" autocomplete="off"></label>
-                  <label>Contact detail<input name="contactValue" type="text" maxlength="160" autocomplete="off"></label>
+                  <div class="voice-input-group">
+                    <label>Contact type <span class="muted">(optional)</span><input name="contactLabel" type="text" maxlength="40" placeholder="Phone, email, Telegram…" autocomplete="off"></label>
+                    <button id="client-contact-label-voice" data-luna-voice-button class="button button-quiet button-small" type="button" aria-label="Dictate contact type">Dictate</button>
+                  </div>
+                  <div class="voice-input-group">
+                    <label>Contact detail<input name="contactValue" type="text" maxlength="160" autocomplete="off"></label>
+                    <button id="client-contact-value-voice" data-luna-voice-button class="button button-quiet button-small" type="button" aria-label="Dictate contact detail">Dictate</button>
+                  </div>
                 </div>
                 <label>Profile or conversation link <span class="muted">(optional)</span><input name="profileUrl" type="url" maxlength="2048" placeholder="https://…" autocomplete="url"></label>
                 <button class="button button-primary" type="submit">Save client</button>
+                <p id="client-voice-status" class="field-hint" role="status" aria-live="polite">Uses the language selected in Business Assistant. Review dictated text and save manually. Typing remains available if dictation is unavailable.</p>
                 <p id="client-form-status" class="field-hint" role="status" aria-live="polite"></p>
               </form>
             </details>

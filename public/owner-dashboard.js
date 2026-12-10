@@ -7,7 +7,7 @@ import {
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
 import { shareMarketingContent } from "./marketing-sharing.js";
-import { createAssistantDashboard } from "./assistant-dashboard.js";
+import { createAssistantDashboard, handleClientListLoadFailure } from "./assistant-dashboard.js";
 import {
   createAiIdempotencyManager,
   fetchAiRequestWithIdempotency,
@@ -42,6 +42,7 @@ const publicBookingLinkStatus = document.getElementById("public-booking-link-sta
 const requestList = document.getElementById("request-list");
 const clientList = document.getElementById("client-list");
 const clientCreateForm = document.getElementById("client-create-form");
+const clientVoiceStatus = document.getElementById("client-voice-status");
 const clientFormStatus = document.getElementById("client-form-status");
 const clientLoadMoreButton = document.getElementById("client-load-more");
 const availabilityList = document.getElementById("availability-list");
@@ -108,6 +109,7 @@ let requests = [];
 let clients = [];
 let clientsNextOffset = null;
 const clientNotesById = new Map();
+const pendingClientNoteDrafts = new Map();
 let availabilityWindows = [];
 let appointments = [];
 let followUpContacts = [];
@@ -165,10 +167,20 @@ function showDashboard() {
   logoutButton.hidden = false;
 }
 
+function wireVoiceInputButton(button, input, status, label) {
+  button.dataset.lunaVoiceButton = "true";
+  button.setAttribute("aria-label", `Dictate ${label}`);
+  button.addEventListener("click", () => {
+    void ownerAssistant.startVoiceInput({ button, input, status, label, kind: "field" });
+  });
+}
+
 function markSessionExpired() {
   if (!authenticated || sessionExpired) return;
   sessionExpired = true;
-  setNotice("Your owner session has expired. Reopen this page from your Telegram Mini App. Current form entries are still on this page.", "error");
+  ownerAssistant.stopVoiceInput("Dictation stopped because your owner session expired. Text in visible fields is unchanged.");
+  pendingClientNoteDrafts.clear();
+  setNotice("Your owner session has expired. Dictation stopped. Text still visible in open fields is unchanged; any note draft held temporarily while cards refreshed was cleared for privacy. Reopen this page from your Telegram Mini App.", "error");
 }
 
 function requireActiveSession() {
@@ -267,6 +279,7 @@ function clearDirty(form) {
 
 function hasDirtyForms() {
   if (currentMarketingCampaign !== null) return true;
+  if (pendingClientNoteDrafts.size > 0) return true;
   for (const form of dirtyForms) {
     if (form.isConnected && form.dataset.dirty === "true") return true;
     dirtyForms.delete(form);
@@ -1460,6 +1473,7 @@ function renderRequests() {
 function clientCard(client) {
   const card = document.createElement("article");
   card.className = "item-card";
+  card.dataset.clientId = client.clientId;
   card.append(textElement("h3", client.name));
   card.append(textElement("p", client.sourceDetail ? `${client.source} · ${client.sourceDetail}` : client.source, "field-hint"));
   if (client.contactLabel && client.contactValue) {
@@ -1493,8 +1507,20 @@ function clientCard(client) {
   noteInput.maxLength = 3_000;
   noteInput.required = true;
   noteInput.autocomplete = "off";
+  noteForm.dataset.clientNoteForm = "true";
   noteLabel.append(noteInput);
-  noteForm.append(noteLabel);
+  const noteVoiceGroup = document.createElement("div");
+  noteVoiceGroup.className = "voice-input-group";
+  const noteVoiceButton = document.createElement("button");
+  noteVoiceButton.type = "button";
+  noteVoiceButton.className = "button button-quiet button-small";
+  noteVoiceButton.textContent = "Dictate";
+  const noteVoiceStatus = textElement("p", "Uses the language selected in Business Assistant. Review and edit before saving; typing remains available.", "field-hint");
+  noteVoiceStatus.setAttribute("role", "status");
+  noteVoiceStatus.setAttribute("aria-live", "polite");
+  wireVoiceInputButton(noteVoiceButton, noteInput, noteVoiceStatus, "private note");
+  noteVoiceGroup.append(noteLabel, noteVoiceButton);
+  noteForm.append(noteVoiceGroup, noteVoiceStatus);
   const submitButton = document.createElement("button");
   submitButton.type = "submit";
   submitButton.className = "button button-primary";
@@ -1504,6 +1530,12 @@ function clientCard(client) {
   noteStatus.setAttribute("role", "status");
   noteStatus.setAttribute("aria-live", "polite");
   noteForm.append(noteStatus);
+  const preservedNoteDraft = pendingClientNoteDrafts.get(client.clientId);
+  if (typeof preservedNoteDraft === "string") {
+    noteInput.value = preservedNoteDraft;
+    pendingClientNoteDrafts.delete(client.clientId);
+    noteVoiceStatus.textContent = "Unsaved note text was restored after the client list refreshed. Review it before saving.";
+  }
   const notesList = document.createElement("div");
   notesList.className = "stack-list client-note-list";
   notesList.append(emptyState("Open this section to load notes."));
@@ -1512,8 +1544,11 @@ function clientCard(client) {
   });
   loadOlderButton.hidden = true;
   watchForm(noteForm);
+  if (typeof preservedNoteDraft === "string") {
+    noteInput.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   noteForm.addEventListener("submit", (event) => {
-    void createClientNote(event, client, noteForm, notesList, loadOlderButton, noteStatus);
+    void createClientNote(event, client, noteForm, notesList, loadOlderButton, noteStatus, noteVoiceStatus);
   });
   notes.append(noteForm, notesList, loadOlderButton);
   card.append(notes);
@@ -1564,8 +1599,12 @@ async function loadClientNotes(client, notesList, loadOlderButton, append = fals
   }
 }
 
-async function createClientNote(event, client, form, notesList, loadOlderButton, noteStatus) {
+async function createClientNote(event, client, form, notesList, loadOlderButton, noteStatus, noteVoiceStatus) {
   event.preventDefault();
+  if (ownerAssistant.voiceInputInProgress()) {
+    noteVoiceStatus.textContent = "Dictation is still active. Wait for it to finish, review the note, then save.";
+    return;
+  }
   if (!requireActiveSession()) return;
   setBusy(form, true);
   noteStatus.textContent = "";
@@ -1579,6 +1618,7 @@ async function createClientNote(event, client, form, notesList, loadOlderButton,
     const current = clientNotesById.get(client.clientId) ?? { notes: [], nextOffset: null };
     current.notes = [result.note, ...current.notes].slice(0, 50);
     clientNotesById.set(client.clientId, current);
+    noteVoiceStatus.textContent = "Uses the language selected in Business Assistant. Review and edit before saving; typing remains available.";
     noteStatus.textContent = "Private note saved.";
     renderClientNotes(client.clientId, notesList, loadOlderButton);
     const details = notesList.closest("details");
@@ -1590,13 +1630,38 @@ async function createClientNote(event, client, form, notesList, loadOlderButton,
   }
 }
 
+function preserveClientNoteDraftsAndStopVoice() {
+  const activeControls = ownerAssistant.voiceInputControlsWithin(clientList);
+  if (activeControls !== null && activeControls.input instanceof HTMLTextAreaElement) {
+    const activeCard = activeControls.input.closest("[data-client-id]");
+    const activeClientId = activeCard?.dataset.clientId;
+    if (activeClientId && activeControls.input.value !== "") {
+      pendingClientNoteDrafts.set(activeClientId, activeControls.input.value);
+    }
+  }
+  for (const card of clientList.querySelectorAll("[data-client-id]")) {
+    const clientId = card.dataset.clientId;
+    const noteForm = card.querySelector("form[data-client-note-form]");
+    const noteInput = noteForm?.querySelector("textarea[name='body']");
+    if (clientId && noteInput instanceof HTMLTextAreaElement && noteInput.value !== "") {
+      pendingClientNoteDrafts.set(clientId, noteInput.value);
+    }
+  }
+  ownerAssistant.stopVoiceInputForTarget(
+    clientList,
+    "Dictation stopped because the client list refreshed."
+  );
+}
+
 function renderClients() {
+  preserveClientNoteDraftsAndStopVoice();
   clientList.replaceChildren();
   if (clients.length === 0) {
     clientList.append(emptyState("No clients yet. Add your first client above."));
   } else {
     for (const client of clients) clientList.append(clientCard(client));
   }
+  ownerAssistant.refreshVoiceButtons();
   clientLoadMoreButton.hidden = clientsNextOffset === null;
 }
 
@@ -1609,13 +1674,24 @@ async function loadClients(append = false) {
       ? result.nextOffset : null;
     renderClients();
   } catch (error) {
-    renderLoadError(clientList, "Could not load client cards.", () => loadClients(false));
+    const showLoadError = handleClientListLoadFailure({
+      sessionActive: authenticated && !sessionExpired,
+      clearPendingDrafts: () => pendingClientNoteDrafts.clear(),
+      stopVoiceInput: () => ownerAssistant.stopVoiceInput("Dictation stopped because the owner session is no longer active."),
+      preserveDrafts: preserveClientNoteDraftsAndStopVoice,
+      renderError: () => renderLoadError(clientList, "Could not load client cards.", () => loadClients(false))
+    });
+    if (!showLoadError) return;
     showApiFailure("Loading clients", error);
   }
 }
 
 async function createClient(event) {
   event.preventDefault();
+  if (ownerAssistant.voiceInputInProgress()) {
+    clientVoiceStatus.textContent = "Dictation is still active. Wait for it to finish, review the text, then save the client.";
+    return;
+  }
   if (!requireActiveSession()) return;
   setBusy(clientCreateForm, true);
   clientFormStatus.textContent = "";
@@ -1631,6 +1707,7 @@ async function createClient(event) {
     const result = await requestJson("/api/owner/clients", { method: "POST", body: JSON.stringify(body) });
     clearDirty(clientCreateForm);
     clientCreateForm.reset();
+    clientVoiceStatus.textContent = "Uses the language selected in Business Assistant. Review dictated text and save manually. Typing remains available if dictation is unavailable.";
     clients.unshift(result.client);
     clients = clients.slice(0, 50);
     if (clientsNextOffset !== null) clientsNextOffset = 50;
@@ -2346,8 +2423,10 @@ async function createAvailability(event) {
 
 async function logout() {
   if (hasDirtyForms() && !window.confirm("You have unsaved form entries. Log out and discard them?")) return;
+  ownerAssistant.stopVoiceInput("Dictation stopped because you are logging out. Text in visible fields is unchanged.");
   try {
     await api("/api/mini-app/logout", { method: "POST" });
+    pendingClientNoteDrafts.clear();
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
     clearDirty(assistantAvailabilityForm);
@@ -2393,6 +2472,30 @@ async function initialize() {
   initializeLedgerDates();
   initializeOffsetSelects();
   ownerAssistant.initialize();
+  wireVoiceInputButton(
+    document.getElementById("client-name-voice"),
+    clientCreateForm.elements.namedItem("name"),
+    clientVoiceStatus,
+    "client name"
+  );
+  wireVoiceInputButton(
+    document.getElementById("client-source-detail-voice"),
+    clientCreateForm.elements.namedItem("sourceDetail"),
+    clientVoiceStatus,
+    "client source details"
+  );
+  wireVoiceInputButton(
+    document.getElementById("client-contact-label-voice"),
+    clientCreateForm.elements.namedItem("contactLabel"),
+    clientVoiceStatus,
+    "client contact type"
+  );
+  wireVoiceInputButton(
+    document.getElementById("client-contact-value-voice"),
+    clientCreateForm.elements.namedItem("contactValue"),
+    clientVoiceStatus,
+    "client contact detail"
+  );
   watchForm(serviceCreateForm);
   watchForm(clientCreateForm);
   watchForm(availabilityForm);

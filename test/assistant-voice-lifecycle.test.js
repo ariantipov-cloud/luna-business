@@ -184,3 +184,86 @@ test("ordinary typed text still combines with a live transcript for owner review
   visibility.setVisibility("hidden");
   assert.equal(input.value, "typed first then dictated");
 });
+
+test("client fields and private notes use their own text limits", async () => {
+  SyntheticRecognition.instances = [];
+  SyntheticRecognition.available = async () => "available";
+  const client = createHarness(SyntheticRecognition);
+  client.controls.kind = "field";
+  client.controls.label = "client name";
+  client.input.maxLength = 120;
+  client.input.value = "a".repeat(110);
+
+  assert.equal(await client.controller.start(client.controls), true);
+  SyntheticRecognition.instances[0]?.emit("result", {
+    results: [{ isFinal: true, 0: { transcript: "b".repeat(11) } }]
+  });
+  assert.equal(client.input.value, "a".repeat(110));
+  assert.match(client.controls.status.textContent, /too long/);
+  client.visibility.setVisibility("hidden");
+
+  SyntheticRecognition.instances = [];
+  const note = createHarness(SyntheticRecognition);
+  note.controls.kind = "field";
+  note.controls.label = "private note";
+  note.input.maxLength = 3_000;
+  note.input.value = "typed detail ".repeat(45);
+
+  assert.equal(await note.controller.start(note.controls), true);
+  SyntheticRecognition.instances[0]?.emit("result", {
+    results: [{ isFinal: true, 0: { transcript: "dictated detail" } }]
+  });
+  assert.equal(note.input.value, `${"typed detail ".repeat(45)}dictated detail`);
+  assert.match(note.controls.status.textContent, /Review and edit it before saving/);
+  note.visibility.setVisibility("hidden");
+});
+
+test("refreshing a client card stops its note dictation and rejects late callbacks", async () => {
+  SyntheticRecognition.instances = [];
+  SyntheticRecognition.available = async () => "available";
+  const note = createHarness(SyntheticRecognition);
+  note.controls.kind = "field";
+  note.controls.label = "private note";
+  note.input.value = "typed note draft";
+  const card = { contains: (input) => input === note.input };
+
+  assert.equal(await note.controller.start(note.controls), true);
+  const recognition = SyntheticRecognition.instances[0];
+  assert.equal(note.controller.controlsWithin(card), note.controls);
+  const preservedText = note.controller.controlsWithin(card)?.input.value;
+  assert.equal(note.controller.stopIfTargetWithin({ contains: () => false }, "unrelated"), false);
+  assert.equal(note.controller.inProgress(), true);
+
+  assert.equal(note.controller.stopIfTargetWithin(card, "Dictation stopped during refresh; text restored for review."), true);
+  assert.equal(recognition?.aborted, true);
+  assert.equal(note.controller.inProgress(), false);
+  assert.equal(note.controller.controlsWithin(card), null);
+  recognition?.emit("result", { results: [{ isFinal: true, 0: { transcript: "late speech" } }] });
+  recognition?.emit("end");
+  assert.equal(note.input.value, "typed note draft");
+
+  const recreatedInput = { value: preservedText, events: 0, dispatchEvent() { this.events += 1; } };
+  recreatedInput.dispatchEvent(new Event("input", { bubbles: true }));
+  assert.equal(recreatedInput.value, "typed note draft");
+  assert.equal(recreatedInput.events, 1);
+  assert.equal(SyntheticRecognition.instances.length, 1);
+  assert.match(note.controls.status.textContent, /stopped during refresh/);
+});
+
+test("session loss can stop any active dictation and reject its late result", async () => {
+  SyntheticRecognition.instances = [];
+  SyntheticRecognition.available = async () => "available";
+  const { controller, controls, input } = createHarness(SyntheticRecognition);
+  input.value = "private draft";
+
+  assert.equal(await controller.start(controls), true);
+  const recognition = SyntheticRecognition.instances[0];
+  controller.stop("Session expired. Visible text stays unchanged.");
+  recognition?.emit("result", { results: [{ isFinal: true, 0: { transcript: "late result" } }] });
+  recognition?.emit("end");
+
+  assert.equal(recognition?.aborted, true);
+  assert.equal(input.value, "private draft");
+  assert.equal(controller.inProgress(), false);
+  assert.match(controls.status.textContent, /Session expired/);
+});
