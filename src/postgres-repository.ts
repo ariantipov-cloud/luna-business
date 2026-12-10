@@ -61,6 +61,7 @@ import type {
   TenantRepositorySession,
   WorkspaceEventFailureCode,
   WorkspaceEventInput,
+  WorkspaceEventProcessResult,
   WorkspaceEventRecord,
   WorkspaceEventRetryResult
 } from "./repository.ts";
@@ -99,6 +100,7 @@ const AVAILABILITY_WINDOW_ID_PATTERN = /^av-[a-f0-9]{32}$/;
 const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
 const WORKSPACE_EVENT_ID_PATTERN = /^evt-[a-f0-9]{32}$/;
 const WORKSPACE_EVENT_ATTEMPT_LIMIT = 5;
+const WORKSPACE_EVENT_LOCK_WAIT_MILLISECONDS = 30_000;
 const WORKSPACE_EVENT_FAILURE_CODES = new Set<WorkspaceEventFailureCode>(["handler_failed", "unsupported_event"]);
 
 function publicSlug(): string {
@@ -882,15 +884,131 @@ export class PostgresTenantRepository implements TenantRepository {
     }));
   }
 
-  async completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean> {
+  async processClaimedWorkspaceEvent(
+    event: WorkspaceEventRecord,
+    leaseSeconds: number,
+    clockSeconds: () => number,
+    operation: (session: TenantRepositorySession, nowSeconds: number) => Promise<void>
+  ): Promise<WorkspaceEventProcessResult> {
+    if (this.pool === undefined) throw new Error("Workspace event processing requires a PostgreSQL pool");
+    if (!WORKSPACE_ID_PATTERN.test(event.workspaceId) || !WORKSPACE_EVENT_ID_PATTERN.test(event.eventId) ||
+        !Number.isInteger(event.attempts) || event.attempts < 1 || event.attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
+        !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 300) {
+      throw new Error("Invalid claimed workspace event");
+    }
+
+    const lockKey = `luna.owner-attention:${event.workspaceId}`;
+    let client: SqlClient | undefined;
+    let advisoryLockAcquired = false;
+    let transactionOpen = false;
+    let releaseError: Error | undefined;
+    try {
+      // Try the session lock before BEGIN so the repeatable-read snapshot starts after any
+      // earlier refresh has committed. Release pool connections between failed attempts.
+      const lockWaitDeadline = Date.now() + WORKSPACE_EVENT_LOCK_WAIT_MILLISECONDS;
+      let lockRetryDelay = 25;
+      while (!advisoryLockAcquired) {
+        client = await this.pool.connect();
+        try {
+          const lock = await client.query<{ acquired: boolean }>(
+            "SELECT pg_try_advisory_lock(hashtextextended($1, 0::bigint)) AS acquired",
+            [lockKey]
+          );
+          advisoryLockAcquired = lock.rows[0]?.acquired === true;
+        } catch (error) {
+          client.release(error instanceof Error ? error : new Error("Workspace event lock query failed"));
+          client = undefined;
+          throw error;
+        }
+        if (!advisoryLockAcquired) {
+          client.release();
+          client = undefined;
+          if (Date.now() >= lockWaitDeadline) throw new Error("Timed out waiting for workspace event lock");
+          await new Promise<void>((resolve) => setTimeout(resolve, lockRetryDelay));
+          lockRetryDelay = Math.min(lockRetryDelay * 2, 500);
+        }
+      }
+
+      if (client === undefined) throw new Error("Workspace event lock connection is unavailable");
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      transactionOpen = true;
+
+      const claim = await client.query<{ attempts: number | string }>(
+        `SELECT attempts FROM workspace_event_outbox
+         WHERE workspace_id = $1 AND event_id = $2 AND status = 'processing'
+         FOR UPDATE`,
+        [event.workspaceId, event.eventId]
+      );
+      if (Number(claim.rows[0]?.attempts) !== event.attempts) {
+        await client.query("ROLLBACK");
+        transactionOpen = false;
+        return "stale";
+      }
+
+      const startedAt = clockSeconds();
+      if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid workspace event clock");
+      const renewed = await client.query(
+        `UPDATE workspace_event_outbox
+         SET lease_until = to_timestamp($4::double precision + $5::double precision)
+         WHERE workspace_id = $1 AND event_id = $2 AND attempts = $3 AND status = 'processing'
+         RETURNING event_id`,
+        [event.workspaceId, event.eventId, event.attempts, startedAt, leaseSeconds]
+      );
+      if (renewed.rows.length !== 1) throw new Error("Workspace event claim changed during processing");
+
+      const session = new PostgresTenantRepository(client);
+      await operation(session, startedAt);
+
+      const completedAt = clockSeconds();
+      if (!Number.isSafeInteger(completedAt) || completedAt < 0) throw new Error("Invalid workspace event clock");
+      const completed = await client.query(
+        `UPDATE workspace_event_outbox
+         SET status = 'completed', lease_until = NULL, completed_at = to_timestamp($4), last_error_code = NULL
+         WHERE workspace_id = $1 AND event_id = $2 AND attempts = $3 AND status = 'processing'
+         RETURNING event_id`,
+        [event.workspaceId, event.eventId, event.attempts, completedAt]
+      );
+      if (completed.rows.length !== 1) throw new Error("Workspace event claim changed before completion");
+
+      await client.query("COMMIT");
+      transactionOpen = false;
+      return "completed";
+    } catch (error) {
+      if (transactionOpen && client !== undefined) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          releaseError = rollbackError instanceof Error ? rollbackError : new Error("Workspace event rollback failed");
+        }
+      }
+      throw error;
+    } finally {
+      if (advisoryLockAcquired && client !== undefined) {
+        try {
+          await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0::bigint))", [lockKey]);
+        } catch (unlockError) {
+          releaseError = unlockError instanceof Error ? unlockError : new Error("Workspace event lock release failed");
+        }
+      }
+      client?.release(releaseError);
+    }
+  }
+
+  async completeWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    attempts: number,
+    nowSeconds: number
+  ): Promise<boolean> {
     if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !WORKSPACE_EVENT_ID_PATTERN.test(eventId) ||
+        !Number.isInteger(attempts) || attempts < 1 || attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
         !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return false;
     const result = await this.queryable.query(
       `UPDATE workspace_event_outbox
-       SET status = 'completed', lease_until = NULL, completed_at = to_timestamp($3), last_error_code = NULL
-       WHERE workspace_id = $1 AND event_id = $2 AND status = 'processing'
+       SET status = 'completed', lease_until = NULL, completed_at = to_timestamp($4), last_error_code = NULL
+       WHERE workspace_id = $1 AND event_id = $2 AND attempts = $3 AND status = 'processing'
        RETURNING event_id`,
-      [workspaceId, eventId, nowSeconds]
+      [workspaceId, eventId, attempts, nowSeconds]
     );
     return result.rows.length === 1;
   }
@@ -898,10 +1016,12 @@ export class PostgresTenantRepository implements TenantRepository {
   async retryWorkspaceEvent(
     workspaceId: string,
     eventId: string,
+    attempts: number,
     nowSeconds: number,
     failureCode: WorkspaceEventFailureCode
   ): Promise<WorkspaceEventRetryResult> {
     if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !WORKSPACE_EVENT_ID_PATTERN.test(eventId) ||
+        !Number.isInteger(attempts) || attempts < 1 || attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
         !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 || !WORKSPACE_EVENT_FAILURE_CODES.has(failureCode)) {
       return "not_found";
     }
@@ -911,9 +1031,9 @@ export class PostgresTenantRepository implements TenantRepository {
            available_at = CASE WHEN attempts >= $4 THEN available_at
              ELSE to_timestamp($2 + LEAST(3600, 15 * power(2, GREATEST(attempts - 1, 0)))) END,
            lease_until = NULL, last_error_code = $3
-       WHERE workspace_id = $1 AND event_id = $5 AND status = 'processing'
+       WHERE workspace_id = $1 AND event_id = $5 AND attempts = $6 AND status = 'processing'
        RETURNING status`,
-      [workspaceId, nowSeconds, failureCode, WORKSPACE_EVENT_ATTEMPT_LIMIT, eventId]
+      [workspaceId, nowSeconds, failureCode, WORKSPACE_EVENT_ATTEMPT_LIMIT, eventId, attempts]
     );
     const status = result.rows[0]?.status;
     if (status === undefined) return "not_found";

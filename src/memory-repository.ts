@@ -61,6 +61,7 @@ import type {
   TenantRepositorySession,
   WorkspaceEventFailureCode,
   WorkspaceEventInput,
+  WorkspaceEventProcessResult,
   WorkspaceEventRecord,
   WorkspaceEventRetryResult
 } from "./repository.ts";
@@ -282,6 +283,21 @@ function cloneState(state: MemoryState): MemoryState {
 export class MemoryTenantRepository implements TenantRepository {
   private state = emptyState();
   private transactionTail: Promise<void> = Promise.resolve();
+  private readonly workspaceEventLockTails = new Map<string, Promise<void>>();
+
+  private async withWorkspaceEventLock<T>(workspaceId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.workspaceEventLockTails.get(workspaceId) ?? Promise.resolve();
+    let release!: () => void;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    this.workspaceEventLockTails.set(workspaceId, tail);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.workspaceEventLockTails.get(workspaceId) === tail) this.workspaceEventLockTails.delete(workspaceId);
+    }
+  }
 
   async createWorkspace(workspaceId: string, publicSlug = `ws-${randomBytes(16).toString("hex")}`): Promise<boolean> {
     if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(publicSlug) ||
@@ -1427,11 +1443,72 @@ export class MemoryTenantRepository implements TenantRepository {
     });
   }
 
-  async completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean> {
+  async processClaimedWorkspaceEvent(
+    event: WorkspaceEventRecord,
+    leaseSeconds: number,
+    clockSeconds: () => number,
+    operation: (session: TenantRepositorySession, nowSeconds: number) => Promise<void>
+  ): Promise<WorkspaceEventProcessResult> {
+    if (!WORKSPACE_ID_PATTERN.test(event.workspaceId) || !/^evt-[a-f0-9]{32}$/.test(event.eventId) ||
+        !Number.isInteger(event.attempts) || event.attempts < 1 || event.attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
+        !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 300) {
+      throw new Error("Invalid claimed workspace event");
+    }
+    return this.withWorkspaceEventLock(event.workspaceId, async () => {
+      const current = this.state.workspaceEvents.get(event.eventId);
+      if (current === undefined || current.workspaceId !== event.workspaceId || current.status !== "processing" ||
+          current.attempts !== event.attempts) return "stale";
+
+      const startedAt = clockSeconds();
+      if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid workspace event clock");
+      const previousLeaseUntil = current.leaseUntilSeconds;
+      const previousSnapshot = this.state.ownerAttentionSnapshots.get(event.workspaceId);
+      const restoreSnapshot = () => {
+        if (previousSnapshot === undefined) this.state.ownerAttentionSnapshots.delete(event.workspaceId);
+        else this.state.ownerAttentionSnapshots.set(event.workspaceId, {
+          ...previousSnapshot,
+          items: previousSnapshot.items.map((item) => ({ ...item }))
+        });
+      };
+      current.leaseUntilSeconds = startedAt + leaseSeconds;
+      try {
+        await operation(this, startedAt);
+        const latest = this.state.workspaceEvents.get(event.eventId);
+        if (latest === undefined || latest.workspaceId !== event.workspaceId || latest.status !== "processing" ||
+            latest.attempts !== event.attempts) {
+          restoreSnapshot();
+          return "stale";
+        }
+        const completedAt = clockSeconds();
+        if (!Number.isSafeInteger(completedAt) || completedAt < 0) throw new Error("Invalid workspace event clock");
+        latest.status = "completed";
+        latest.leaseUntilSeconds = null;
+        latest.completedAtSeconds = completedAt;
+        latest.lastErrorCode = null;
+        return "completed";
+      } catch (error) {
+        const latest = this.state.workspaceEvents.get(event.eventId);
+        if (latest !== undefined && latest.attempts === event.attempts && latest.status === "processing") {
+          latest.leaseUntilSeconds = previousLeaseUntil;
+        }
+        restoreSnapshot();
+        throw error;
+      }
+    });
+  }
+
+  async completeWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    attempts: number,
+    nowSeconds: number
+  ): Promise<boolean> {
     if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !/^evt-[a-f0-9]{32}$/.test(eventId) ||
+        !Number.isInteger(attempts) || attempts < 1 || attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
         !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return false;
     const event = this.state.workspaceEvents.get(eventId);
-    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing") return false;
+    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing" ||
+        event.attempts !== attempts) return false;
     event.status = "completed";
     event.leaseUntilSeconds = null;
     event.completedAtSeconds = nowSeconds;
@@ -1442,14 +1519,17 @@ export class MemoryTenantRepository implements TenantRepository {
   async retryWorkspaceEvent(
     workspaceId: string,
     eventId: string,
+    attempts: number,
     nowSeconds: number,
     failureCode: WorkspaceEventFailureCode
   ): Promise<WorkspaceEventRetryResult> {
     if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !/^evt-[a-f0-9]{32}$/.test(eventId) ||
+        !Number.isInteger(attempts) || attempts < 1 || attempts > WORKSPACE_EVENT_ATTEMPT_LIMIT ||
         !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 ||
         !["handler_failed", "unsupported_event"].includes(failureCode)) return "not_found";
     const event = this.state.workspaceEvents.get(eventId);
-    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing") return "not_found";
+    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing" ||
+        event.attempts !== attempts) return "not_found";
     event.lastErrorCode = failureCode;
     event.leaseUntilSeconds = null;
     if (event.attempts >= WORKSPACE_EVENT_ATTEMPT_LIMIT) {

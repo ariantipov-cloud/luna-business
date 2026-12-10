@@ -1,12 +1,14 @@
 import { buildOwnerAttentionSummary } from "./owner-attention.ts";
-import type { TenantRepository, WorkspaceEventRecord } from "./repository.ts";
+import type { TenantRepository, TenantRepositorySession, WorkspaceEventRecord } from "./repository.ts";
 
 const EVENT_BATCH_LIMIT = 20;
 const EVENT_LEASE_SECONDS = 60;
 const EVENT_POLL_INTERVAL_MILLISECONDS = 5_000;
+// The production pool has 10 connections; this worker limits itself to four concurrent groups.
+const EVENT_WORKSPACE_CONCURRENCY = 4;
 
 async function refreshOwnerAttentionSnapshot(
-  repository: TenantRepository,
+  repository: TenantRepositorySession,
   workspaceId: string,
   nowSeconds: number
 ): Promise<void> {
@@ -30,44 +32,67 @@ async function refreshOwnerAttentionSnapshot(
 export async function processWorkspaceEventBatch(
   repository: TenantRepository,
   nowSeconds = Math.floor(Date.now() / 1_000),
-  limit = EVENT_BATCH_LIMIT
+  limit = EVENT_BATCH_LIMIT,
+  clockSeconds: () => number = () => Math.floor(Date.now() / 1_000)
 ): Promise<{ claimed: number; completed: number; retried: number; dead: number }> {
   const events = await repository.claimWorkspaceEvents(nowSeconds, limit, EVENT_LEASE_SECONDS);
-  let completed = 0;
-  let retried = 0;
-  let dead = 0;
+  const eventsByWorkspace = new Map<string, WorkspaceEventRecord[]>();
   for (const event of events) {
-    if (await processWorkspaceEvent(repository, event, nowSeconds)) completed += 1;
-    else {
-      const outcome = await repository.retryWorkspaceEvent(
-        event.workspaceId, event.eventId, nowSeconds, "handler_failed"
-      );
-      if (outcome === "dead") dead += 1;
-      else if (outcome === "retry_scheduled") retried += 1;
-    }
+    const workspaceEvents = eventsByWorkspace.get(event.workspaceId) ?? [];
+    workspaceEvents.push(event);
+    eventsByWorkspace.set(event.workspaceId, workspaceEvents);
   }
-  return { claimed: events.length, completed, retried, dead };
+
+  const workspaceGroups = [...eventsByWorkspace.values()];
+  const outcomes: Array<"completed" | "stale" | "retried" | "dead"> = [];
+  let nextGroup = 0;
+  const workers = Array.from(
+    { length: Math.min(EVENT_WORKSPACE_CONCURRENCY, workspaceGroups.length) },
+    async () => {
+      while (nextGroup < workspaceGroups.length) {
+        const group = workspaceGroups[nextGroup++];
+        if (group === undefined) return;
+        for (const event of group) {
+          outcomes.push(await processWorkspaceEvent(repository, event, clockSeconds));
+        }
+      }
+    }
+  );
+  await Promise.all(workers);
+  return {
+    claimed: events.length,
+    completed: outcomes.filter((outcome) => outcome === "completed").length,
+    retried: outcomes.filter((outcome) => outcome === "retried").length,
+    dead: outcomes.filter((outcome) => outcome === "dead").length
+  };
 }
 
 async function processWorkspaceEvent(
   repository: TenantRepository,
   event: WorkspaceEventRecord,
-  nowSeconds: number
-): Promise<boolean> {
+  clockSeconds: () => number
+): Promise<"completed" | "stale" | "retried" | "dead"> {
   try {
-    switch (event.eventType) {
-      case "booking_request.created":
-      case "appointment.confirmed":
-      case "appointment.cancelled":
-      case "appointment.completed":
-        await refreshOwnerAttentionSnapshot(repository, event.workspaceId, nowSeconds);
-        break;
-      default:
-        return false;
-    }
-    return await repository.completeWorkspaceEvent(event.workspaceId, event.eventId, nowSeconds);
+    return await repository.processClaimedWorkspaceEvent(event, EVENT_LEASE_SECONDS, clockSeconds,
+      async (session, nowSeconds) => {
+        switch (event.eventType) {
+          case "booking_request.created":
+          case "appointment.confirmed":
+          case "appointment.cancelled":
+          case "appointment.completed":
+            await refreshOwnerAttentionSnapshot(session, event.workspaceId, nowSeconds);
+            break;
+          default:
+            throw new Error("Unsupported workspace event");
+        }
+      });
   } catch {
-    return false;
+    const outcome = await repository.retryWorkspaceEvent(
+      event.workspaceId, event.eventId, event.attempts, clockSeconds(), "handler_failed"
+    );
+    if (outcome === "dead") return "dead";
+    if (outcome === "retry_scheduled") return "retried";
+    return "stale";
   }
 }
 

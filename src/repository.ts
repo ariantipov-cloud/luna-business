@@ -62,6 +62,8 @@ export interface WorkspaceEventRecord extends WorkspaceEventInput {
   attempts: number;
 }
 
+export type WorkspaceEventProcessResult = "completed" | "stale";
+
 export type WorkspaceEventRetryResult = "retry_scheduled" | "dead" | "not_found";
 
 export type WorkspaceEventFailureCode = "handler_failed" | "unsupported_event";
@@ -272,10 +274,22 @@ export interface TenantRepository extends TenantRepositorySession, AiUsageReposi
   ): Promise<AppointmentCompletionResult>;
   expireFollowUpContactData(nowSeconds: number): Promise<number>;
   claimWorkspaceEvents(nowSeconds: number, limit: number, leaseSeconds: number): Promise<WorkspaceEventRecord[]>;
-  completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean>;
+  processClaimedWorkspaceEvent(
+    event: WorkspaceEventRecord,
+    leaseSeconds: number,
+    clockSeconds: () => number,
+    operation: (session: TenantRepositorySession, nowSeconds: number) => Promise<void>
+  ): Promise<WorkspaceEventProcessResult>;
+  completeWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    attempts: number,
+    nowSeconds: number
+  ): Promise<boolean>;
   retryWorkspaceEvent(
     workspaceId: string,
     eventId: string,
+    attempts: number,
     nowSeconds: number,
     failureCode: WorkspaceEventFailureCode
   ): Promise<WorkspaceEventRetryResult>;
