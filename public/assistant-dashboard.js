@@ -60,6 +60,17 @@ export function createVoiceInputController({
     return true;
   }
 
+  function controlsWithin(container) {
+    if (activeControls === null || container === null || typeof container?.contains !== "function") return null;
+    return container.contains(activeControls.input) ? activeControls : null;
+  }
+
+  function stopIfTargetWithin(container, statusText) {
+    if (controlsWithin(container) === null) return false;
+    stop(statusText);
+    return true;
+  }
+
   async function start(controls, beforeStart = () => {}) {
     if (!isPageVisible()) {
       controls.status.textContent = VOICE_HIDDEN_STATUS;
@@ -148,7 +159,10 @@ export function createVoiceInputController({
         }
         const existing = controls.input.value.trim();
         const combined = [existing, transcript].filter(Boolean).join(" ");
-        if (combined.length > 500) {
+        const maxLength = Number.isInteger(controls.input.maxLength) && controls.input.maxLength > 0
+          ? controls.input.maxLength
+          : 500;
+        if (combined.length > maxLength) {
           controls.status.textContent = `The recognized text is too long for one ${controls.label}. Shorten it or type a shorter command.`;
           return;
         }
@@ -159,7 +173,9 @@ export function createVoiceInputController({
           ? "Dictation added to the question. Review and edit it before choosing Preview answer."
           : controls.kind === "schedule"
             ? "Dictation added to the schedule command. Review and edit it before choosing Review schedule command."
-            : "Dictation added to the ledger command. Review and edit it before choosing Review ledger command.";
+            : controls.kind === "ledger"
+              ? "Dictation added to the ledger command. Review and edit it before choosing Review ledger command."
+              : `Dictation added to ${controls.label}. Review and edit it before saving.`;
       });
       recognition.addEventListener("error", (event) => {
         if (!isCurrentRecognition()) return;
@@ -205,7 +221,7 @@ export function createVoiceInputController({
     if (!isPageVisible()) stop(VOICE_HIDDEN_STATUS);
   });
 
-  return { inProgress, start, stop };
+  return { inProgress, start, stop, controlsWithin, stopIfTargetWithin };
 }
 
 function validUsageQuote(quote, provider) {
@@ -420,6 +436,7 @@ export function createAssistantDashboard({
     const unavailable = onDeviceRecognitionConstructor() === undefined;
     const busy = voiceInProgress() || assistantBusy || availabilityBusy || ledgerEntryBusy;
     for (const controls of voiceControls) controls.button.disabled = unavailable || busy;
+    for (const button of document.querySelectorAll("[data-luna-voice-button]")) button.disabled = unavailable || busy;
     voiceLanguage.disabled = busy;
     confirmButton.disabled = busy || !reviewConfirm.checked;
     updateAvailabilityActionButtons();
@@ -1114,6 +1131,24 @@ export function createAssistantDashboard({
   }
 
   return {
+    startVoiceInput(controls) {
+      return startVoiceInput(controls);
+    },
+    voiceInputInProgress() {
+      return voiceInProgress();
+    },
+    refreshVoiceButtons() {
+      updateVoiceButtons();
+    },
+    voiceInputControlsWithin(container) {
+      return voiceController.controlsWithin(container);
+    },
+    stopVoiceInputForTarget(container, statusText) {
+      return voiceController.stopIfTargetWithin(container, statusText);
+    },
+    stopVoiceInput(statusText) {
+      voiceController.stop(statusText);
+    },
     openReturnVisitDraft(serviceId) {
       const hasActiveService = Array.from(messageServiceInput.options).some((option) =>
         option.value === serviceId && option.value !== "");
