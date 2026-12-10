@@ -202,5 +202,8 @@ after owner-triggered AI requests, and exposes it through a read-only endpoint
 bound to the signed-in workspace. The display fails closed when accounting is
 missing or unavailable; it is not provider invoice reconciliation. Focused
 checks passed 20/20, dashboard checks 3/3, and the full local suite 148/148;
-lint, typecheck, browser syntax, secret scan, and diff-check passed. CI and
-Development verification are pending.
+lint, typecheck, browser syntax, secret scan, and diff-check passed. GitHub CI
+passed for the code commit and latest documentation head. Development deploys
+for both succeeded; current read-only checks returned /health, /owner, and the
+summary asset with HTTP 200, and the unauthenticated summary endpoint with
+HTTP 401.

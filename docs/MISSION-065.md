@@ -1,7 +1,7 @@
 # Mission 065 — Owner-visible AI usage summary
 
-Status: implementation and local verification complete; PR/CI/Development
-verification is pending.
+Status: implementation, local verification, CI, and Development verification
+complete; PR #19 remains open as a draft.
 
 ## Scope
 
@@ -39,11 +39,14 @@ passed. The new browser module is served through the existing strict asset
 allowlist and security headers. No API provider, Telegram, or database request
 was made for this mission, so its external API cost was $0.00.
 
-GitHub's combined status context “LUNA Business - luna-business-api” passed for
-commit f2a4fe7e9acd0346faff4add7100c6b1b8d6570d; Railway Development
-deployment c33bfe9d-b944-4a8c-a2c5-8f8c8ea12d42 succeeded for the same
-commit. The API and PostgreSQL are online with no staged Development changes.
-Read-only requests returned /health 200, /owner 200, /ai-usage-summary.js 200,
-and unauthenticated /api/owner/ai-usage/status 401. The new endpoint therefore
-serves only through the owner-authenticated path. A displayed LUNA ledger
-estimate is not a provider invoice.
+GitHub's combined status context “LUNA Business - luna-business-api” passed
+for code commit f2a4fe7e9acd0346faff4add7100c6b1b8d6570d and docs head
+2873ef50143792f74026966c137c89c1341247c7. Railway Development deployment
+c33bfe9d-b944-4a8c-a2c5-8f8c8ea12d42 succeeded for the code commit; the
+current deployment 6e1d8012-151e-48a6-9453-12546a3b9b8a succeeded for the docs
+head. The API and PostgreSQL are online with no staged Development changes.
+Read-only requests against the current deployment returned /health 200,
+/owner 200, /ai-usage-summary.js 200, and unauthenticated
+/api/owner/ai-usage/status 401. The new endpoint therefore serves only through
+the owner-authenticated path. A displayed LUNA ledger estimate is not a
+provider invoice.
