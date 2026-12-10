@@ -1,0 +1,42 @@
+# Mission 075 — Synthetic PostgreSQL backup/restore drill
+
+## Outcome
+
+Add a repeatable CI drill that migrates an isolated PostgreSQL database, inserts synthetic rows for two workspaces, creates a custom-format logical backup, restores it into a newly created isolated database, and verifies the restored schema and selected data. This exercises the repository's migration and PostgreSQL backup/restore path before commercial operation.
+
+The drill is limited to synthetic CI data. It does not configure or verify Railway, Development, or Production backups, point-in-time recovery, retention, or restore procedures for live data.
+
+## Scope
+
+- Add a path-filtered GitHub Actions workflow with an ephemeral PostgreSQL service and PostgreSQL client tools.
+- Apply all current migrations to a fresh temporary source database and seed only fixed synthetic data in at least two workspaces.
+- Use `pg_dump` custom format and `pg_restore` into a separate, newly created temporary database.
+- Verify migration versions, exact selected rows, tenant separation, and representative schema constraints/indexes after restore.
+- Fail closed for malformed settings, non-loopback PostgreSQL connections, identical source/restore names, or pre-existing temporary database names.
+- Suppress connection strings, passwords, and row values from command output; remove only databases and backup artifacts created by this run.
+- Add focused automated tests for configuration, loopback, target-name, collision, and cleanup-scope guards.
+
+## Acceptance criteria
+
+1. The CI workflow runs only when the drill's code, migrations, workflow, or documentation changes and has read-only repository permissions.
+2. Each run creates fresh source and restore databases on its local PostgreSQL service, applies the current migration set, and seeds synthetic records for two distinct workspaces.
+3. A custom-format `pg_dump` artifact restores successfully with `pg_restore` into a different, previously absent database.
+4. The drill verifies equal schema-migration versions and exact expected synthetic records, plus representative constraints and indexes.
+5. Unit tests demonstrate rejection of non-loopback or malformed connection configuration, identical database names, and collisions with pre-existing temporary databases.
+6. Cleanup drops only databases whose creation this run confirmed and deletes only this run's backup file and empty temporary directory; failures are reported without exposing secrets or data.
+7. Documentation states that this is a synthetic CI drill and not evidence of Railway or Production backup coverage.
+
+## Coordination and file overlap
+
+Mission 075 uses a separate worktree based on `5f3874d170c09866a493b6c87b1f8437a032b839`. The primary developer confirmed that Mission 074 is editing client-note code, migration `0019_client_notes`, related repository/API/UI files and tests, and plans to update `docs/ARCHITECTURE.md` and `docs/DEVELOPMENT.md` after verification. Mission 075 does not edit those files or its checkout. The dispatcher was sent the confirmed overlap list and the requested later architecture update.
+
+## Verification
+
+- `pnpm install --frozen-lockfile`: passed.
+- `pnpm lint`: passed.
+- `pnpm typecheck`: passed.
+- `pnpm test`: passed, 179/179 tests, including the four Mission 075 safety tests.
+- `pnpm check:secrets`: passed.
+- `git diff --check`: passed.
+- Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service; the dedicated GitHub Actions drill is pending.
+- Railway and Production were not accessed or tested.
