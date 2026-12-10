@@ -186,12 +186,15 @@ interface SyntheticClientRow {
   created_at: Date;
 }
 
-const SYNTHETIC_WORKSPACES = ["mission075_workspace_alpha", "mission075_workspace_beta"] as const;
+const SYNTHETIC_WORKSPACES = [
+  { workspace_id: "mission075_workspace_alpha", public_slug: `ws-${"1".repeat(32)}` },
+  { workspace_id: "mission075_workspace_beta", public_slug: `ws-${"2".repeat(32)}` }
+] as const;
 
 const SYNTHETIC_CLIENTS: SyntheticClientRow[] = [
   {
     client_id: `cl-${"0".repeat(31)}1`,
-    workspace_id: SYNTHETIC_WORKSPACES[0],
+    workspace_id: SYNTHETIC_WORKSPACES[0].workspace_id,
     name: "Synthetic Client Alpha",
     source: "manual",
     source_detail: "synthetic_ci",
@@ -202,7 +205,7 @@ const SYNTHETIC_CLIENTS: SyntheticClientRow[] = [
   },
   {
     client_id: `cl-${"0".repeat(31)}2`,
-    workspace_id: SYNTHETIC_WORKSPACES[1],
+    workspace_id: SYNTHETIC_WORKSPACES[1].workspace_id,
     name: "Synthetic Client Beta",
     source: "manual",
     source_detail: "synthetic_ci",
@@ -251,11 +254,13 @@ async function schemaSnapshot(pool: Pool): Promise<SchemaSnapshot> {
 }
 
 async function syntheticDataSnapshot(pool: Pool): Promise<{
-  workspaces: string[];
+  workspaces: Array<{ workspace_id: string; public_slug: string }>;
   clients: Array<Omit<SyntheticClientRow, "created_at"> & { created_at: string }>;
 }> {
   const [workspaces, clients] = await Promise.all([
-    pool.query<{ workspace_id: string }>("SELECT workspace_id FROM workspaces ORDER BY workspace_id"),
+    pool.query<{ workspace_id: string; public_slug: string }>(
+      "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
+    ),
     pool.query<Omit<SyntheticClientRow, "created_at"> & { created_at: Date }>(`
       SELECT client_id, workspace_id, name, source, source_detail, contact_label,
         contact_value, profile_url, created_at
@@ -264,14 +269,15 @@ async function syntheticDataSnapshot(pool: Pool): Promise<{
   ]);
 
   return {
-    workspaces: workspaces.rows.map((row) => row.workspace_id),
+    workspaces: workspaces.rows,
     clients: clients.rows.map((row) => ({ ...row, created_at: row.created_at.toISOString() }))
   };
 }
 
 function expectedSyntheticData(): Awaited<ReturnType<typeof syntheticDataSnapshot>> {
   return {
-    workspaces: [...SYNTHETIC_WORKSPACES].sort(),
+    workspaces: [...SYNTHETIC_WORKSPACES].sort((left, right) =>
+      left.workspace_id.localeCompare(right.workspace_id)),
     clients: SYNTHETIC_CLIENTS.map(({ created_at, ...row }) => ({
       ...row,
       created_at: created_at.toISOString()
@@ -280,7 +286,10 @@ function expectedSyntheticData(): Awaited<ReturnType<typeof syntheticDataSnapsho
 }
 
 async function seedSyntheticData(pool: Pool): Promise<void> {
-  await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", [...SYNTHETIC_WORKSPACES]);
+  await pool.query(
+    "INSERT INTO workspaces (workspace_id, public_slug) VALUES ($1, $2), ($3, $4)",
+    SYNTHETIC_WORKSPACES.flatMap(({ workspace_id, public_slug }) => [workspace_id, public_slug])
+  );
   for (const row of SYNTHETIC_CLIENTS) {
     await pool.query(`
       INSERT INTO client_records (

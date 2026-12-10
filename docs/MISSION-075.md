@@ -28,15 +28,16 @@ The drill is limited to synthetic CI data. It does not configure or verify Railw
 
 ## Coordination and file overlap
 
-Mission 075 uses a separate worktree based on `5f3874d170c09866a493b6c87b1f8437a032b839`. The primary developer confirmed that Mission 074 is editing client-note code, migration `0019_client_notes`, related repository/API/UI files and tests, and plans to update `docs/ARCHITECTURE.md` and `docs/DEVELOPMENT.md` after verification. Mission 075 does not edit those files or its checkout. The dispatcher was sent the confirmed overlap list and the requested later architecture update.
+Mission 075 started in a separate worktree at `5f3874d170c09866a493b6c87b1f8437a032b839`, then was rebased before PR creation onto `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`, after Mission 074's code commit `b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8` and documentation commit `aa14e84`. The primary developer confirmed that Mission 074 edits client-note code, migration `0019_client_notes`, related repository/API/UI files and tests. Mission 075 did not edit those files or the primary checkout. The dispatcher was sent the confirmed overlap list and the requested later architecture update.
 
 ## Verification
 
 - `pnpm install --frozen-lockfile`: passed.
 - `pnpm lint`: passed.
 - `pnpm typecheck`: passed.
-- `pnpm test` on rebased base `b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8`: passed, 180/180 tests, including the four Mission 075 safety tests and Mission 074.
+- `pnpm test` on the final code base `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`: passed, 180/180 tests, including the four Mission 075 safety tests and Mission 074.
 - `pnpm check:secrets`: passed.
 - `git diff --check`: passed.
-- Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service; the dedicated GitHub Actions drill is pending.
+- The first dedicated GitHub Actions run failed during synthetic seeding because the new workspaces omitted the required `public_slug`. The fixture now supplies and verifies two distinct valid synthetic slugs; a fresh CI run is pending.
+- Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service.
 - Railway and Production were not accessed or tested.
