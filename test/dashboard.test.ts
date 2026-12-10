@@ -480,3 +480,10 @@ test("browser dashboard script is a local static asset", async () => {
   assert.match(script, /async function refreshTelegramStatus\(\)/);
   assert.match(script, /telegramWebhookCheckButton\.disabled = true/);
 });
+
+test("dashboard body does not force a 320px minimum width", async () => {
+  const stylesheet = await readFile(new URL("../public/owner-dashboard.css", import.meta.url), "utf8");
+  const bodyRule = stylesheet.match(/(?:^|})\s*body\s*\{([^}]*)\}/);
+  assert.ok(bodyRule);
+  assert.doesNotMatch(bodyRule?.[1] ?? "", /\bmin-width\s*:/);
+});
