@@ -213,5 +213,8 @@ HTTP 401.
 [Mission 066](MISSION-066.md) adds a synthetic HTTP integration check for the
 primary OpenAI Business-chat path. It proves provider-specific consent,
 no-call-on-consent, OpenAI-only dispatch, shared spend reservation, and an
-owner-visible suggestion. It does not establish live Telegram delivery or
-enable Development live chat analysis.
+owner-visible suggestion. Focused tests passed 5/5 and the full suite 149/149;
+lint, typecheck, browser syntax, secret scan, and diff-check passed. CI passed
+and Development deployment `9cc1502b-30f8-4131-b45e-393da1e55e3d` succeeded;
+`/health` and `/owner` returned HTTP 200. It does not establish live Telegram
+delivery or enable Development live chat analysis.

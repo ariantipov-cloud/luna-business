@@ -1,6 +1,7 @@
 # Mission 066 — Verify OpenAI Business-chat dispatch
 
-Status: synthetic integration coverage added; no application behavior changed.
+Status: synthetic integration coverage, CI, and Development verification
+complete; no application behavior changed.
 
 ## Scope
 
@@ -33,7 +34,12 @@ verifies the OpenAI endpoint, model, `store:false`, one-provider selection,
 usage completion, owner-visible suggestion, and that raw message text is not
 returned or persisted. No real API request was made; external API cost was $0.
 
-GitHub CI and Development deployment results will be recorded after the push.
+GitHub's combined “LUNA Business - luna-business-api” status passed for commit
+`f9a51c6fee2de5fd1fb96e2fdcb22044d983bfde`. Railway Development deployment
+`9cc1502b-30f8-4131-b45e-393da1e55e3d` succeeded for the same commit. API and
+PostgreSQL are online with no pending Development work; read-only `/health` and
+`/owner` checks returned HTTP 200. No live Telegram or paid AI request was
+made.
 
 ## Limits
 
