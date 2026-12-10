@@ -299,11 +299,11 @@ the active workspace link and owner match; recent logs show the diagnostic
 endpoint returned 200 after one transient 502. The latest 101 HTTP records
 contain no `/telegram/webhook` POST and the latest 101 runtime records contain
 no `telegram_business_message` diagnostic, so new message delivery remains
-unproven. Railway confirms an OpenAI key is set without revealing it, while
-both live-AI flags are off. The spend-policy values are withheld from this
-read-only Railway connection and still need a safe status check before a paid
-test. No Telegram settings change or reconnect is indicated; no live AI test
-has been authorized.
+unproven. Railway's name-only listing confirms an OpenAI key and the live-AI
+and spend-policy variable names are set, without exposing values. The effective
+flag and cost-guard states remain unverified and need a safe owner-status check
+before a paid test. No Telegram settings change or reconnect is indicated; no
+live AI test has been authorized.
 
 ## Mission 068 — Deterministic owner-attention summary
 

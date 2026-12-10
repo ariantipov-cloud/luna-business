@@ -85,17 +85,20 @@ POST, and the latest 101 runtime records contain no safe Business-message
 result category, so delivery of a new test message is not proven.
 
 The Development Railway variable listing confirmed that `OPENAI_API_KEY` is
-set without exposing its value. `AI_LIVE_REQUESTS_ENABLED` and
-`AI_CHAT_LIVE_REQUESTS_ENABLED` are both false, so live Business-chat AI is
-currently disabled. Spend-policy variable names exist, but the connected
-Railway reader withholds their values, so the effective cost guard could not be
-independently verified. No chat message or AI-provider request was sent.
+set without exposing its value, and that the live-flag and spend-policy
+variable names exist. This connected Railway reader returns names only, so the
+effective live-flag values and cost-guard state are unverified. Do not assume
+that live AI is enabled or disabled. No chat message or AI-provider request
+was sent.
 
 ### Remaining end-to-end test gate
 
 Do not change Telegram settings. After one separate owner authorization for
-the single synthetic OpenAI end-to-end test, first verify the spend guard and
-remaining monthly budget, then enable live AI in Development for the test.
+the single synthetic OpenAI end-to-end test, first verify the effective
+provider flags, spend guard, and remaining monthly budget through a safe owner
+status. If the live flags must be enabled for the approved test, do that only
+in Development and within the approved scope; stop if the guard or budget
+cannot be verified.
 Prepare the Russian OpenAI consent notice in the LUNA owner panel and have the
 owner send it manually to the one selected synthetic chat. The synthetic
 client must send exactly `#LUNA_AI_YES_OPENAI`; consent alone must make no

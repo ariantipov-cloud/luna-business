@@ -54,11 +54,11 @@ Development logs show one transient 502 followed two seconds later by a
 successful connection diagnostic. The latest 101 HTTP records contain no
 `/telegram/webhook` POST and the latest 101 runtime records contain no
 `telegram_business_message` category, so receipt of a new test-chat message
-remains unproven. Railway confirms `OPENAI_API_KEY` is configured without
-revealing its value; both live AI feature flags are off. The connected Railway
-reader withholds spend-policy values, so actual guard readiness needs a safe
-owner-status check before any paid test. No reconnect or `can_read_messages`
-change is needed. Mission 069 adds fixed, privacy-safe message outcome
+remains unproven. Railway's name-only listing shows `OPENAI_API_KEY` and the
+live AI/spend-policy variable names without revealing values. The effective
+flag and guard states remain unverified and need a safe owner-status check
+before any paid test. No reconnect or `can_read_messages` change is needed.
+Mission 069 adds fixed, privacy-safe message outcome
 categories for a fresh check. No live AI test is authorized yet. See
 [Mission 067](MISSION-067.md) and
 [Mission 069](MISSION-069.md).
