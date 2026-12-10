@@ -1,6 +1,7 @@
 import { createAppServer } from "./app.ts";
 import { createPostgresTenantRepository, createSqlPool, databaseUrlFromEnvironment } from "./database.ts";
 import { createMarketingCampaignGeneratorFromEnvironment } from "./marketing.ts";
+import { startWorkspaceEventWorker } from "./workspace-event-worker.ts";
 
 const port = Number(process.env.PORT ?? "3000");
 const host = process.env.HOST ?? "127.0.0.1";
@@ -16,6 +17,7 @@ const publicBaseUrl = process.env.PUBLIC_BASE_URL ??
 const databaseUrl = databaseUrlFromEnvironment();
 const pool = databaseUrl === undefined ? undefined : createSqlPool(databaseUrl);
 const repository = pool === undefined ? undefined : createPostgresTenantRepository(pool);
+const stopWorkspaceEventWorker = repository === undefined ? undefined : startWorkspaceEventWorker(repository);
 const cleanupPrivacyData = async () => {
   if (repository === undefined) return;
   try {
@@ -51,6 +53,7 @@ const server = createAppServer({
 if (pool !== undefined) {
   server.on("close", () => {
     if (privacyCleanupTimer !== undefined) clearInterval(privacyCleanupTimer);
+    stopWorkspaceEventWorker?.();
     void pool.end();
   });
 }

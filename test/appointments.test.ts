@@ -117,7 +117,7 @@ test("owner availability and appointments enforce containment, boundaries, isola
       "0001_tenant_persistence", "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests",
       "0005_appointments", "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace",
       "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order",
-      "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids"
+      "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox"
     ]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(WORKSPACE_A, SLUG_A), true);
@@ -256,7 +256,9 @@ test("owner availability and appointments enforce containment, boundaries, isola
 
       await pool.query("DELETE FROM appointments WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
       await pool.query("DELETE FROM booking_requests WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
+      await pool.query("DELETE FROM workspace_event_outbox WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
 
+      assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);

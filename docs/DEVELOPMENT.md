@@ -20,12 +20,12 @@ remain unchanged.
 Recommended architecture sequence, using the existing PostgreSQL and modular
 monolith before considering another service:
 
-1. Finish the current deterministic owner-attention summary in Mission 068.
-   It reports existing records and does not run AI or replace durable events.
-2. Before adding multiple proactive workflows, add a minimal workspace-scoped
-   durable event/outbox and idempotent job state in the same transaction as
-   important domain changes. A worker may initially run inside the existing
-   server and recover pending work after restart.
+1. Mission 068 completed the deterministic owner-attention summary; Mission
+   069 added privacy-safe Telegram Business message outcome diagnostics.
+2. Mission 070 added the first PostgreSQL workspace event/outbox and a
+   recoverable in-process worker for booking and appointment changes. It stores
+   only opaque event references and a count-only attention snapshot. It does
+   not yet deliver owner notifications or maintain AI recommendation state.
 3. Create one read-only business-context builder that selects only the
    allowlisted workspace facts needed for a specific event, applies consent,
    and returns structured provenance. Never provide an unrestricted database
@@ -332,6 +332,21 @@ for local verification. GitHub CI run `48531039804` passed for commit
 no work is pending, and `/health` and `/owner` returned HTTP 200. PR #19 remains
 draft and unmerged. Historical December 9 provider spend remains unverified.
 
+## Mission 070 — Durable workspace events and attention refresh
+
+[Mission 070](MISSION-070.md) adds migration `0016_workspace_event_outbox`.
+Public booking creation and appointment confirmation, cancellation, and
+completion enqueue one workspace-scoped event in the same transaction as the
+domain change. A worker in the existing server claims jobs using
+`FOR UPDATE SKIP LOCKED`, recovers expired leases after restart, and retries
+with bounded backoff up to five attempts. It rebuilds an internal count-only
+attention snapshot; the owner API continues to calculate its visible summary
+from current records. No new service, AI/Telegram call, customer message, or
+notification delivery was added. The full local suite passed 168/168; lint,
+typecheck, browser syntax, secret scan, and `git diff --check` passed. No paid
+AI or Telegram request was made. CI and automatic Development deployment are
+pending the push of this mission; read-only health will be checked afterward.
+
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
 Requirements are recorded in [PRODUCT.md](PRODUCT.md); this audit does not
@@ -349,9 +364,11 @@ change the active AI mission or implement these modules.
   actual Telegram clients before claiming mobile compatibility.
 - **Owner Telegram notifications — not implemented.** Current Telegram Bot API
   calls in `src/telegram/webhook-control.ts` include webhook inspection,
-  registration, disconnection, and read-only Business connection lookup. There is no notification sender, durable
-  delivery queue/outbox, event deduplication for notifications, delivery state,
-  or owner category preferences. Follow-up contacts are shown for owner review;
+  registration, disconnection, and read-only Business connection lookup. There
+  is no notification sender, notification-specific delivery queue,
+  event deduplication, delivery state, or owner category preferences. The
+  generic booking/calendar outbox added in Mission 070 is not a delivery queue.
+  Follow-up contacts are shown for owner review;
   LUNA does not send reminders automatically. The only periodic server timer
   found is privacy cleanup in `src/server.ts`.
 - **Required before owner notifications ship:** explicit owner bot-message

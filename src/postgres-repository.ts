@@ -52,7 +52,17 @@ import {
   type MarketingCampaignRecord,
   type MarketingProvider
 } from "./marketing.ts";
-import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+import type {
+  OwnerSession,
+  TelegramEventType,
+  TenantRepository,
+  TenantRepositorySession,
+  WorkspaceEventFailureCode,
+  WorkspaceEventInput,
+  WorkspaceEventRecord,
+  WorkspaceEventRetryResult
+} from "./repository.ts";
+import type { OwnerAttentionCategory, OwnerAttentionSummary } from "./owner-attention.ts";
 import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
@@ -85,6 +95,9 @@ const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
 const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
 const AVAILABILITY_WINDOW_ID_PATTERN = /^av-[a-f0-9]{32}$/;
 const APPOINTMENT_ID_PATTERN = /^ap-[a-f0-9]{32}$/;
+const WORKSPACE_EVENT_ID_PATTERN = /^evt-[a-f0-9]{32}$/;
+const WORKSPACE_EVENT_ATTEMPT_LIMIT = 5;
+const WORKSPACE_EVENT_FAILURE_CODES = new Set<WorkspaceEventFailureCode>(["handler_failed", "unsupported_event"]);
 
 function publicSlug(): string {
   return `ws-${randomBytes(16).toString("hex")}`;
@@ -618,6 +631,171 @@ export class PostgresTenantRepository implements TenantRepository {
         }]);
   }
 
+  async getOwnerAttentionSnapshot(workspaceId: string): Promise<OwnerAttentionSummary | undefined> {
+    const result = await this.queryable.query<{
+      booking_requests_count: number;
+      upcoming_appointments_count: number;
+      ai_suggestions_count: number;
+      follow_up_contacts_count: number;
+      generated_at: string | Date;
+      appointment_window_ends_at: string | Date;
+    }>(
+      `SELECT booking_requests_count, upcoming_appointments_count, ai_suggestions_count,
+              follow_up_contacts_count, generated_at, appointment_window_ends_at
+       FROM owner_attention_snapshots WHERE workspace_id = $1`,
+      [workspaceId]
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    const counts: Array<[OwnerAttentionCategory, number]> = [
+      ["booking_requests", Number(row.booking_requests_count)],
+      ["upcoming_appointments", Number(row.upcoming_appointments_count)],
+      ["ai_suggestions", Number(row.ai_suggestions_count)],
+      ["follow_up_contacts", Number(row.follow_up_contacts_count)]
+    ];
+    return {
+      generatedAt: timestampText(row.generated_at),
+      appointmentWindowEndsAt: timestampText(row.appointment_window_ends_at),
+      items: counts.filter(([, count]) => count > 0).map(([category, count]) => ({ category, count }))
+    };
+  }
+
+  async saveOwnerAttentionSnapshot(workspaceId: string, summary: OwnerAttentionSummary): Promise<void> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !Number.isFinite(Date.parse(summary.generatedAt)) ||
+        !Number.isFinite(Date.parse(summary.appointmentWindowEndsAt)) ||
+        Date.parse(summary.appointmentWindowEndsAt) <= Date.parse(summary.generatedAt)) {
+      throw new Error("Invalid owner attention snapshot");
+    }
+    const counts: Record<OwnerAttentionCategory, number> = {
+      booking_requests: 0,
+      upcoming_appointments: 0,
+      ai_suggestions: 0,
+      follow_up_contacts: 0
+    };
+    const seen = new Set<OwnerAttentionCategory>();
+    for (const item of summary.items) {
+      if (!(item.category in counts) || !Number.isSafeInteger(item.count) || item.count < 0 ||
+          seen.has(item.category)) throw new Error("Invalid owner attention snapshot");
+      seen.add(item.category);
+      counts[item.category] = item.count;
+    }
+    await this.queryable.query(
+      `INSERT INTO owner_attention_snapshots (
+         workspace_id, booking_requests_count, upcoming_appointments_count, ai_suggestions_count,
+         follow_up_contacts_count, generated_at, appointment_window_ends_at
+       ) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)
+       ON CONFLICT (workspace_id) DO UPDATE SET
+         booking_requests_count = EXCLUDED.booking_requests_count,
+         upcoming_appointments_count = EXCLUDED.upcoming_appointments_count,
+         ai_suggestions_count = EXCLUDED.ai_suggestions_count,
+         follow_up_contacts_count = EXCLUDED.follow_up_contacts_count,
+         generated_at = EXCLUDED.generated_at,
+         appointment_window_ends_at = EXCLUDED.appointment_window_ends_at`,
+      [workspaceId, counts.booking_requests, counts.upcoming_appointments, counts.ai_suggestions,
+        counts.follow_up_contacts, summary.generatedAt, summary.appointmentWindowEndsAt]
+    );
+  }
+
+  async enqueueWorkspaceEvent(input: WorkspaceEventInput): Promise<boolean> {
+    const validAggregate = input.eventType === "booking_request.created"
+      ? REQUEST_ID_PATTERN.test(input.aggregateId)
+      : APPOINTMENT_ID_PATTERN.test(input.aggregateId);
+    if (!WORKSPACE_ID_PATTERN.test(input.workspaceId) || !validAggregate) return false;
+    const result = await this.queryable.query(
+      `INSERT INTO workspace_event_outbox
+         (event_id, workspace_id, event_type, aggregate_type, aggregate_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (workspace_id, event_type, aggregate_type, aggregate_id) DO NOTHING
+       RETURNING event_id`,
+      [`evt-${randomBytes(16).toString("hex")}`, input.workspaceId, input.eventType,
+        input.eventType === "booking_request.created" ? "booking_request" : "appointment", input.aggregateId]
+    );
+    return result.rows.length === 1;
+  }
+
+  async claimWorkspaceEvents(
+    nowSeconds: number,
+    limit: number,
+    leaseSeconds: number
+  ): Promise<WorkspaceEventRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 300) return [];
+    const result = await this.queryable.query<{
+      event_id: string;
+      workspace_id: string;
+      event_type: WorkspaceEventRecord["eventType"];
+      aggregate_id: string;
+      attempts: number;
+    }>(
+      `WITH exhausted AS (
+         UPDATE workspace_event_outbox
+         SET status = 'dead', lease_until = NULL, last_error_code = 'handler_failed'
+         WHERE status = 'processing' AND lease_until <= to_timestamp($1) AND attempts >= $4
+         RETURNING event_id
+       ), candidates AS (
+         SELECT event_id FROM workspace_event_outbox
+         WHERE ((status = 'pending' AND available_at <= to_timestamp($1))
+             OR (status = 'processing' AND lease_until <= to_timestamp($1)))
+           AND attempts < $4
+         ORDER BY available_at, created_at, event_id
+         FOR UPDATE SKIP LOCKED
+         LIMIT $2
+       )
+       UPDATE workspace_event_outbox AS event
+       SET status = 'processing', attempts = event.attempts + 1,
+           lease_until = to_timestamp($1 + $3), last_error_code = NULL
+       FROM candidates
+       WHERE event.event_id = candidates.event_id
+       RETURNING event.event_id, event.workspace_id, event.event_type, event.aggregate_id, event.attempts`,
+      [nowSeconds, limit, leaseSeconds, WORKSPACE_EVENT_ATTEMPT_LIMIT]
+    );
+    return result.rows.map((row) => ({
+      eventId: row.event_id,
+      workspaceId: row.workspace_id,
+      eventType: row.event_type,
+      aggregateId: row.aggregate_id,
+      attempts: Number(row.attempts)
+    }));
+  }
+
+  async completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !WORKSPACE_EVENT_ID_PATTERN.test(eventId) ||
+        !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return false;
+    const result = await this.queryable.query(
+      `UPDATE workspace_event_outbox
+       SET status = 'completed', lease_until = NULL, completed_at = to_timestamp($3), last_error_code = NULL
+       WHERE workspace_id = $1 AND event_id = $2 AND status = 'processing'
+       RETURNING event_id`,
+      [workspaceId, eventId, nowSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
+  async retryWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    nowSeconds: number,
+    failureCode: WorkspaceEventFailureCode
+  ): Promise<WorkspaceEventRetryResult> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !WORKSPACE_EVENT_ID_PATTERN.test(eventId) ||
+        !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 || !WORKSPACE_EVENT_FAILURE_CODES.has(failureCode)) {
+      return "not_found";
+    }
+    const result = await this.queryable.query<{ status: "pending" | "dead" }>(
+      `UPDATE workspace_event_outbox
+       SET status = CASE WHEN attempts >= $4 THEN 'dead' ELSE 'pending' END,
+           available_at = CASE WHEN attempts >= $4 THEN available_at
+             ELSE to_timestamp($2 + LEAST(3600, 15 * power(2, GREATEST(attempts - 1, 0)))) END,
+           lease_until = NULL, last_error_code = $3
+       WHERE workspace_id = $1 AND event_id = $5 AND status = 'processing'
+       RETURNING status`,
+      [workspaceId, nowSeconds, failureCode, WORKSPACE_EVENT_ATTEMPT_LIMIT, eventId]
+    );
+    const status = result.rows[0]?.status;
+    if (status === undefined) return "not_found";
+    return status === "dead" ? "dead" : "retry_scheduled";
+  }
+
   async createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean> {
     if (!/^ws-[a-f0-9]{32}$/.test(publicSlug) || !REQUEST_ID_PATTERN.test(input.requestId) ||
         !PUBLIC_SERVICE_ID_PATTERN.test(input.publicServiceId) || !TOKEN_HASH_PATTERN.test(input.revocationTokenHash) ||
@@ -627,7 +805,10 @@ export class PostgresTenantRepository implements TenantRepository {
         (input.followUpConsentVersion === undefined && input.followUpConsentedAtSeconds !== undefined)) {
       return false;
     }
-    const result = await this.queryable.query<{ request_id: string }>(
+    if (this.pool !== undefined) {
+      return this.transaction((transaction) => transaction.createBookingRequest(publicSlug, input));
+    }
+    const result = await this.queryable.query<{ request_id: string; workspace_id: string }>(
       `WITH selected_service AS (
          SELECT workspace.workspace_id, service.service_id
          FROM workspaces AS workspace
@@ -644,13 +825,20 @@ export class PostgresTenantRepository implements TenantRepository {
               $6, $7, $8, $9, to_timestamp($10), $11,
               CASE WHEN $12::text IS NULL THEN 'not_given' ELSE 'active' END, $12, to_timestamp($13)
        FROM selected_service
-       RETURNING request_id`,
+       RETURNING request_id, workspace_id`,
       [input.requestId, publicSlug, input.publicServiceId, input.preferredAt, input.timezoneOffsetMinutes,
         input.clientName, input.contactMethod, input.contactValue, input.consentVersion,
         input.consentedAtSeconds, input.revocationTokenHash, input.followUpConsentVersion ?? null,
         input.followUpConsentedAtSeconds ?? null]
     );
-    return result.rows.length === 1;
+    const created = result.rows[0];
+    if (created === undefined) return false;
+    await this.enqueueWorkspaceEvent({
+      workspaceId: created.workspace_id,
+      eventType: "booking_request.created",
+      aggregateId: created.request_id
+    });
+    return true;
   }
 
   async listPendingBookingRequests(workspaceId: string): Promise<BookingRequestOwnerRecord[]> {
@@ -990,6 +1178,11 @@ export class PostgresTenantRepository implements TenantRepository {
       [workspaceId, requestId]
     );
     if (changed.rows.length !== 1) throw new Error("Booking request state changed during confirmation");
+    await this.enqueueWorkspaceEvent({
+      workspaceId,
+      eventType: "appointment.confirmed",
+      aggregateId: appointment.appointment_id
+    });
 
     return {
       status: "confirmed",
@@ -1021,6 +1214,11 @@ export class PostgresTenantRepository implements TenantRepository {
         [workspaceId, appointmentIdValue, cancelledAt]
       );
       if (result.rows.length === 0) return false;
+      await transaction.enqueueWorkspaceEvent({
+        workspaceId,
+        eventType: "appointment.cancelled",
+        aggregateId: appointmentIdValue
+      });
       await transaction.queryable.query(
         `UPDATE booking_requests AS request
          SET client_name = NULL, contact_method = NULL, contact_value = NULL,
@@ -1122,6 +1320,11 @@ export class PostgresTenantRepository implements TenantRepository {
         );
         record.client_name = null;
       }
+      await transaction.enqueueWorkspaceEvent({
+        workspaceId,
+        eventType: "appointment.completed",
+        aggregateId: record.appointment_id
+      });
       return {
         status: "completed",
         appointment: {

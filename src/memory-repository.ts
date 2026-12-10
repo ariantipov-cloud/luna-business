@@ -31,6 +31,7 @@ import type {
   BusinessChatAiSuggestionRecord
 } from "./business-chat.ts";
 import type { BusinessChatAiSuggestion } from "./assistant.ts";
+import type { OwnerAttentionCategory, OwnerAttentionSummary } from "./owner-attention.ts";
 import {
   newLedgerEntryId,
   type LedgerEntryInput,
@@ -51,7 +52,16 @@ import {
   type MarketingCampaignListOptions,
   type MarketingCampaignRecord
 } from "./marketing.ts";
-import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+import type {
+  OwnerSession,
+  TelegramEventType,
+  TenantRepository,
+  TenantRepositorySession,
+  WorkspaceEventFailureCode,
+  WorkspaceEventInput,
+  WorkspaceEventRecord,
+  WorkspaceEventRetryResult
+} from "./repository.ts";
 import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
@@ -65,6 +75,7 @@ const BUSINESS_CHAT_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const BUSINESS_CHAT_AI_PROVIDER_SET = new Set(["openai", "xai"]);
 const BUSINESS_CHAT_AI_COMMAND_TTL_SECONDS = 48 * 60 * 60;
 const PROCESSED_UPDATE_TTL_MILLISECONDS = BUSINESS_CHAT_AI_COMMAND_TTL_SECONDS * 1_000;
+const WORKSPACE_EVENT_ATTEMPT_LIMIT = 5;
 
 function businessChatAiConsentKey(workspaceId: string, connectionId: string, chatHash: string): string {
   return JSON.stringify([workspaceId, connectionId, chatHash]);
@@ -134,6 +145,15 @@ interface MemoryAiUsageEvent {
   status: "reserved" | "completed" | "uncertain";
 }
 
+interface StoredWorkspaceEvent extends WorkspaceEventRecord {
+  status: "pending" | "processing" | "completed" | "dead";
+  availableAtSeconds: number;
+  leaseUntilSeconds: number | null;
+  completedAtSeconds: number | null;
+  lastErrorCode: WorkspaceEventFailureCode | null;
+  createdAtSeconds: number;
+}
+
 interface MemoryState {
   workspaces: Set<string>;
   publicSlugByWorkspace: Map<string, string>;
@@ -157,6 +177,8 @@ interface MemoryState {
   aiUsageGlobalMonths: Map<string, MemoryAiUsagePeriod>;
   aiUsageWorkspaceMonths: Map<string, MemoryAiUsagePeriod>;
   aiUsageEvents: Map<string, MemoryAiUsageEvent>;
+  workspaceEvents: Map<string, StoredWorkspaceEvent>;
+  ownerAttentionSnapshots: Map<string, OwnerAttentionSummary>;
 }
 
 function serviceRecord(service: ServiceRecord & { workspaceId: string }): ServiceRecord {
@@ -206,7 +228,9 @@ function emptyState(): MemoryState {
     nextBusinessChatAiSuggestionId: 1,
     aiUsageGlobalMonths: new Map(),
     aiUsageWorkspaceMonths: new Map(),
-    aiUsageEvents: new Map()
+    aiUsageEvents: new Map(),
+    workspaceEvents: new Map(),
+    ownerAttentionSnapshots: new Map()
   };
 }
 
@@ -237,7 +261,12 @@ function cloneState(state: MemoryState): MemoryState {
     nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId,
     aiUsageGlobalMonths: new Map([...state.aiUsageGlobalMonths].map(([key, period]) => [key, { ...period }])),
     aiUsageWorkspaceMonths: new Map([...state.aiUsageWorkspaceMonths].map(([key, period]) => [key, { ...period }])),
-    aiUsageEvents: new Map([...state.aiUsageEvents].map(([key, event]) => [key, { ...event }]))
+    aiUsageEvents: new Map([...state.aiUsageEvents].map(([key, event]) => [key, { ...event }])),
+    workspaceEvents: new Map([...state.workspaceEvents].map(([key, event]) => [key, { ...event }])),
+    ownerAttentionSnapshots: new Map([...state.ownerAttentionSnapshots].map(([key, summary]) => [key, {
+      ...summary,
+      items: summary.items.map((item) => ({ ...item }))
+    }]))
   };
 }
 
@@ -464,6 +493,68 @@ export class MemoryTenantRepository implements TenantRepository {
       }));
   }
 
+  async enqueueWorkspaceEvent(input: WorkspaceEventInput): Promise<boolean> {
+    const isBookingEvent = input.eventType === "booking_request.created";
+    const isAppointmentEvent = input.eventType === "appointment.confirmed" ||
+      input.eventType === "appointment.cancelled" || input.eventType === "appointment.completed";
+    const validAggregateId = isBookingEvent
+      ? REQUEST_ID_PATTERN.test(input.aggregateId)
+      : APPOINTMENT_ID_PATTERN.test(input.aggregateId);
+    if (!this.state.workspaces.has(input.workspaceId) || (!isBookingEvent && !isAppointmentEvent) || !validAggregateId) {
+      return false;
+    }
+    const aggregateType = isBookingEvent ? "booking_request" : "appointment";
+    if ([...this.state.workspaceEvents.values()].some((event) => event.workspaceId === input.workspaceId &&
+        event.eventType === input.eventType &&
+        (event.eventType === "booking_request.created" ? "booking_request" : "appointment") === aggregateType &&
+        event.aggregateId === input.aggregateId)) return false;
+    const eventId = `evt-${randomBytes(16).toString("hex")}`;
+    this.state.workspaceEvents.set(eventId, {
+      eventId,
+      workspaceId: input.workspaceId,
+      eventType: input.eventType,
+      aggregateId: input.aggregateId,
+      attempts: 0,
+      status: "pending",
+      availableAtSeconds: Math.floor(Date.now() / 1_000),
+      leaseUntilSeconds: null,
+      completedAtSeconds: null,
+      lastErrorCode: null,
+      createdAtSeconds: Math.floor(Date.now() / 1_000)
+    });
+    return true;
+  }
+
+  async getOwnerAttentionSnapshot(workspaceId: string): Promise<OwnerAttentionSummary | undefined> {
+    const summary = this.state.ownerAttentionSnapshots.get(workspaceId);
+    return summary === undefined ? undefined : {
+      ...summary,
+      items: summary.items.map((item) => ({ ...item }))
+    };
+  }
+
+  async saveOwnerAttentionSnapshot(workspaceId: string, summary: OwnerAttentionSummary): Promise<void> {
+    if (!this.state.workspaces.has(workspaceId) || !Number.isFinite(Date.parse(summary.generatedAt)) ||
+        !Number.isFinite(Date.parse(summary.appointmentWindowEndsAt)) ||
+        Date.parse(summary.appointmentWindowEndsAt) <= Date.parse(summary.generatedAt)) {
+      throw new Error("Invalid owner attention snapshot");
+    }
+    const allowed = new Set<OwnerAttentionCategory>([
+      "booking_requests", "upcoming_appointments", "ai_suggestions", "follow_up_contacts"
+    ]);
+    const seen = new Set<OwnerAttentionCategory>();
+    for (const item of summary.items) {
+      if (!allowed.has(item.category) || !Number.isSafeInteger(item.count) || item.count < 0 || seen.has(item.category)) {
+        throw new Error("Invalid owner attention snapshot");
+      }
+      seen.add(item.category);
+    }
+    this.state.ownerAttentionSnapshots.set(workspaceId, {
+      ...summary,
+      items: summary.items.map((item) => ({ ...item }))
+    });
+  }
+
   async createBookingRequest(publicSlug: string, input: BookingRequestInput): Promise<boolean> {
     const workspaceId = this.state.workspaceByPublicSlug.get(publicSlug);
     const service = [...this.state.services.values()].find((candidate) =>
@@ -500,6 +591,11 @@ export class MemoryTenantRepository implements TenantRepository {
       createdAt,
       status: "pending",
       revocationTokenHash: input.revocationTokenHash
+    });
+    await this.enqueueWorkspaceEvent({
+      workspaceId,
+      eventType: "booking_request.created",
+      aggregateId: input.requestId
     });
     return true;
   }
@@ -698,6 +794,11 @@ export class MemoryTenantRepository implements TenantRepository {
     };
     this.state.appointments.set(appointment.appointmentId, appointment);
     request.status = "confirmed";
+    await this.enqueueWorkspaceEvent({
+      workspaceId,
+      eventType: "appointment.confirmed",
+      aggregateId: appointment.appointmentId
+    });
     return {
       status: "confirmed",
       appointment: {
@@ -731,6 +832,11 @@ export class MemoryTenantRepository implements TenantRepository {
           request.followUpExpiresAt = null;
         }
       }
+      await this.enqueueWorkspaceEvent({
+        workspaceId,
+        eventType: "appointment.cancelled",
+        aggregateId: appointmentId
+      });
       return true;
     });
   }
@@ -768,6 +874,11 @@ export class MemoryTenantRepository implements TenantRepository {
         this.clearBookingIdentity(request);
         delete appointment.clientName;
       }
+      await this.enqueueWorkspaceEvent({
+        workspaceId,
+        eventType: "appointment.completed",
+        aggregateId: appointmentId
+      });
       return {
         status: "completed",
         appointment: {
@@ -1205,6 +1316,77 @@ export class MemoryTenantRepository implements TenantRepository {
     if (session === undefined || session.revokedAtSeconds !== undefined) return false;
     session.revokedAtSeconds = revokedAtSeconds;
     return true;
+  }
+
+  async claimWorkspaceEvents(
+    nowSeconds: number,
+    limit: number,
+    leaseSeconds: number
+  ): Promise<WorkspaceEventRecord[]> {
+    if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isInteger(leaseSeconds) || leaseSeconds < 10 || leaseSeconds > 300) return [];
+    for (const event of this.state.workspaceEvents.values()) {
+      if (event.status === "processing" && event.leaseUntilSeconds !== null &&
+          event.leaseUntilSeconds <= nowSeconds && event.attempts >= WORKSPACE_EVENT_ATTEMPT_LIMIT) {
+        event.status = "dead";
+        event.leaseUntilSeconds = null;
+        event.lastErrorCode = "handler_failed";
+      }
+    }
+    const candidates = [...this.state.workspaceEvents.values()]
+      .filter((event) => (event.status === "pending" && event.availableAtSeconds <= nowSeconds) ||
+        (event.status === "processing" && event.leaseUntilSeconds !== null &&
+          event.leaseUntilSeconds <= nowSeconds && event.attempts < WORKSPACE_EVENT_ATTEMPT_LIMIT))
+      .sort((left, right) => left.availableAtSeconds - right.availableAtSeconds ||
+        left.createdAtSeconds - right.createdAtSeconds || left.eventId.localeCompare(right.eventId))
+      .slice(0, limit);
+    return candidates.map((event) => {
+      event.status = "processing";
+      event.attempts += 1;
+      event.leaseUntilSeconds = nowSeconds + leaseSeconds;
+      event.lastErrorCode = null;
+      return {
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        eventType: event.eventType,
+        aggregateId: event.aggregateId,
+        attempts: event.attempts
+      };
+    });
+  }
+
+  async completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !/^evt-[a-f0-9]{32}$/.test(eventId) ||
+        !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) return false;
+    const event = this.state.workspaceEvents.get(eventId);
+    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing") return false;
+    event.status = "completed";
+    event.leaseUntilSeconds = null;
+    event.completedAtSeconds = nowSeconds;
+    event.lastErrorCode = null;
+    return true;
+  }
+
+  async retryWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    nowSeconds: number,
+    failureCode: WorkspaceEventFailureCode
+  ): Promise<WorkspaceEventRetryResult> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !/^evt-[a-f0-9]{32}$/.test(eventId) ||
+        !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 ||
+        !["handler_failed", "unsupported_event"].includes(failureCode)) return "not_found";
+    const event = this.state.workspaceEvents.get(eventId);
+    if (event === undefined || event.workspaceId !== workspaceId || event.status !== "processing") return "not_found";
+    event.lastErrorCode = failureCode;
+    event.leaseUntilSeconds = null;
+    if (event.attempts >= WORKSPACE_EVENT_ATTEMPT_LIMIT) {
+      event.status = "dead";
+      return "dead";
+    }
+    event.status = "pending";
+    event.availableAtSeconds = nowSeconds + Math.min(3_600, 15 * (2 ** Math.max(0, event.attempts - 1)));
+    return "retry_scheduled";
   }
 
   async reserveAiUsage(input: AiUsageReservationInput): Promise<AiUsageReservationResult> {

@@ -1,5 +1,6 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { AiUsageRepository } from "./ai-usage.ts";
+import type { OwnerAttentionSummary } from "./owner-attention.ts";
 import type {
   BusinessChatAiConsentRecord,
   BusinessChatAiSuggestionInput,
@@ -41,6 +42,36 @@ export type TelegramEventType =
   | "business_message"
   | "edited_business_message"
   | "deleted_business_messages";
+
+export type WorkspaceEventType =
+  | "booking_request.created"
+  | "appointment.confirmed"
+  | "appointment.cancelled"
+  | "appointment.completed";
+
+export interface WorkspaceEventInput {
+  workspaceId: string;
+  eventType: WorkspaceEventType;
+  aggregateId: string;
+}
+
+export interface WorkspaceEventRecord extends WorkspaceEventInput {
+  eventId: string;
+  attempts: number;
+}
+
+export type WorkspaceEventRetryResult = "retry_scheduled" | "dead" | "not_found";
+
+export type WorkspaceEventFailureCode = "handler_failed" | "unsupported_event";
+
+export interface WorkspaceEventEnqueueRepository {
+  enqueueWorkspaceEvent(input: WorkspaceEventInput): Promise<boolean>;
+}
+
+export interface OwnerAttentionSnapshotRepository {
+  getOwnerAttentionSnapshot(workspaceId: string): Promise<OwnerAttentionSummary | undefined>;
+  saveOwnerAttentionSnapshot(workspaceId: string, summary: OwnerAttentionSummary): Promise<void>;
+}
 
 export interface WorkspaceRepository {
   createWorkspace(workspaceId: string, publicSlug?: string): Promise<boolean>;
@@ -204,7 +235,9 @@ export interface TenantRepositorySession extends
   BusinessConnectionMappingRepository,
   BusinessChatAiRepository,
   ProcessedUpdateRepository,
-  OwnerSessionRepository {}
+  OwnerSessionRepository,
+  WorkspaceEventEnqueueRepository,
+  OwnerAttentionSnapshotRepository {}
 
 export interface TenantRepository extends TenantRepositorySession, AiUsageRepository {
   transaction<T>(operation: (session: TenantRepositorySession) => Promise<T>): Promise<T>;
@@ -220,4 +253,12 @@ export interface TenantRepository extends TenantRepositorySession, AiUsageReposi
     completedAt: string
   ): Promise<AppointmentCompletionResult>;
   expireFollowUpContactData(nowSeconds: number): Promise<number>;
+  claimWorkspaceEvents(nowSeconds: number, limit: number, leaseSeconds: number): Promise<WorkspaceEventRecord[]>;
+  completeWorkspaceEvent(workspaceId: string, eventId: string, nowSeconds: number): Promise<boolean>;
+  retryWorkspaceEvent(
+    workspaceId: string,
+    eventId: string,
+    nowSeconds: number,
+    failureCode: WorkspaceEventFailureCode
+  ): Promise<WorkspaceEventRetryResult>;
 }
