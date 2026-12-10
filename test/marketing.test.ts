@@ -492,6 +492,16 @@ test("campaigns and ideas cannot reuse an unrelated business number as an approv
     (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
     assert.equal(calls, 1);
 
+    response = "Save twenty-four percent off the consultation today.";
+    await assert.rejects(generator.generate(provider, unrelatedBrief, [],
+      syntheticAiCallContext("marketing_campaign", "unrelated-spelled-discount-" + provider + "-001")),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+
+    response = "Скидка двадцать четыре процента на консультацию.";
+    await assert.rejects(generator.generate(provider, unrelatedBrief, [],
+      syntheticAiCallContext("marketing_campaign", "unrelated-russian-discount-" + provider + "-001")),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+
     response = "Take 15% off the consultation.";
     const structuredDiscount = {
       ...unrelatedBrief,
@@ -506,21 +516,37 @@ test("campaigns and ideas cannot reuse an unrelated business number as an approv
     assert.equal(await generator.generate(provider, structuredDiscount, [],
       syntheticAiCallContext("marketing_campaign", "structured-discount-" + provider + "-001")), response);
 
-    response = "Владелец одобрил скидку 20% на консультацию.";
+    response = "Take fifteen percent off the consultation.";
+    assert.equal(await generator.generate(provider, structuredDiscount, [],
+      syntheticAiCallContext("marketing_campaign", "structured-spelled-discount-" + provider + "-001")), response);
+
+    response = "Владелец одобрил скидку двадцать процентов на консультацию.";
     const explicitOwnerDiscount = {
       ...unrelatedBrief,
-      constraints: "Владелец одобрил скидку 20 процентов на консультацию."
+      constraints: "Владелец одобрил скидку двадцать процентов на консультацию."
     };
     assert.equal(await generator.generate(provider, explicitOwnerDiscount, [],
       syntheticAiCallContext("marketing_campaign", "explicit-discount-" + provider + "-001")), response);
 
-    response = "Save 20% off the consultation.";
+    response = "Владелец одобрил скидку двадцать процентов на консультацию.";
+    assert.equal(await generator.generate(provider, {
+      ...unrelatedBrief,
+      constraints: "Владелец одобрил скидку 20% на консультацию."
+    }, [], syntheticAiCallContext("marketing_campaign", "output-spelled-discount-" + provider + "-001")), response);
+
+    response = "Owner-approved twenty percent discount for this consultation.";
+    assert.equal(await generator.generate(provider, {
+      ...unrelatedBrief,
+      constraints: "Owner-approved twenty percent discount for this consultation."
+    }, [], syntheticAiCallContext("marketing_campaign", "explicit-spelled-discount-" + provider + "-001")), response);
+
+    response = "Save twenty percent off the consultation.";
     for (const [locale, constraints] of [
       ["english", "We do not offer a 20% discount."],
       ["russian", "Мы не предлагаем скидку 20%."]
     ] as const) {
       await assert.rejects(generator.generate(provider, { ...unrelatedBrief, constraints }, [],
-        syntheticAiCallContext("marketing_campaign", "negated-discount-" + locale + "-" + provider + "-001")),
+        syntheticAiCallContext("marketing_campaign", "negated-spoken-discount-" + locale + "-" + provider + "-001")),
       (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
     }
   }
@@ -532,7 +558,7 @@ test("campaigns and ideas cannot reuse an unrelated business number as an approv
   };
   let ideas = [
     { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
-    { title: "A better offer", goal: "Save 24% off the consultation", audience: "New visitors" },
+    { title: "A better offer", goal: "Save twenty-four percent off the consultation", audience: "New visitors" },
     { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
   ];
   let calls = 0;
@@ -552,22 +578,37 @@ test("campaigns and ideas cannot reuse an unrelated business number as an approv
 
   ideas = [
     { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
-    { title: "A better offer", goal: "Save 20% off the consultation", audience: "New visitors" },
+    { title: "A better offer", goal: "Скидка двадцать четыре процента на консультацию", audience: "New visitors" },
     { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
   ];
+  await assert.rejects(ideaGenerator.suggestIdeas("openai", sourceFacts,
+    syntheticAiCallContext("marketing_ideas", "idea-unrelated-russian-discount-001")),
+  (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+
   for (const [locale, constraints] of [
     ["english", "We do not offer a 20% discount."],
     ["russian", "Мы не предлагаем скидку 20%."]
   ] as const) {
+    ideas = [
+      { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
+      { title: "A better offer", goal: "Save twenty percent off the consultation", audience: "New visitors" },
+      { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
+    ];
     await assert.rejects(ideaGenerator.suggestIdeas("openai", { ...sourceFacts, constraints },
-      syntheticAiCallContext("marketing_ideas", "idea-negated-discount-" + locale + "-001")),
+      syntheticAiCallContext("marketing_ideas", "idea-negated-spoken-discount-" + locale + "-001")),
     (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
   }
+
+  ideas = [
+    { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
+    { title: "A better offer", goal: "Save twenty percent off the consultation", audience: "New visitors" },
+    { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
+  ];
   assert.equal((await ideaGenerator.suggestIdeas("openai", {
     ...sourceFacts,
-    constraints: "Owner-approved 20% discount on this service."
+    constraints: "Owner-approved twenty percent discount on this service."
   }, syntheticAiCallContext("marketing_ideas", "idea-explicit-discount-001"))).length, 3);
-  assert.equal(calls, 4);
+  assert.equal(calls, 5);
 });
 
 test("ideas API does not return an unsupported numeric claim", async () => {

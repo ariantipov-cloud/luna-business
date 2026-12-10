@@ -966,6 +966,30 @@ function campaignNumericClaimsGrounded(draft: string, brief: MarketingBrief): bo
 }
 
 const DISCOUNT_PERCENT_PATTERN = /(\d+(?:[.,]\d+)?)\s*(?:%|percent(?:age)?(?!\p{L})|процент(?:а|ов)?(?!\p{L}))/giu;
+const ENGLISH_SMALL_NUMBERS = [
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+  "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+] as const;
+const ENGLISH_TENS: Readonly<Record<string, number>> = {
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90
+};
+const RUSSIAN_SMALL_NUMBERS: Readonly<Record<string, number>> = {
+  ноль: 0, один: 1, одна: 1, одно: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4,
+  пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11,
+  двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15, шестнадцать: 16,
+  семнадцать: 17, восемнадцать: 18, девятнадцать: 19
+};
+const RUSSIAN_TENS: Readonly<Record<string, number>> = {
+  двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60, семьдесят: 70,
+  восемьдесят: 80, девяносто: 90
+};
+const ENGLISH_UNITS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"] as const;
+const RUSSIAN_UNITS = ["один", "одна", "одно", "одну", "два", "две", "три", "четыре", "пять", "шесть",
+  "семь", "восемь", "девять"] as const;
+const SPOKEN_PERCENT_PATTERN = new RegExp(
+  String.raw`(?<!\p{L})((?:${Object.keys(ENGLISH_TENS).join("|")})(?:[- ](?:${ENGLISH_UNITS.join("|")}))?|${ENGLISH_SMALL_NUMBERS.join("|")})\s+(?:percent(?:age)?(?!\p{L})|per\s+cent(?!\p{L}))|(?<!\p{L})((?:${Object.keys(RUSSIAN_TENS).join("|")})(?:[- ](?:${RUSSIAN_UNITS.join("|")}))?|${Object.keys(RUSSIAN_SMALL_NUMBERS).join("|")})\s+процент(?:а|ов)?(?!\p{L})`,
+  "giu"
+);
 const DISCOUNT_TERMS = /\b(?:discount(?:s|ed|ing)?|save(?:s|d|ing)?|savings?|off|deal|offer|promo(?:tion)?|sale|reduction|reduced|less|lower)\b|скид\p{L}*|эконом\p{L}*|акци\p{L}*|сниж\p{L}*|дешевл\p{L}*|выгод\p{L}*|меньш\p{L}*|ниже/iu;
 const DISCOUNT_NEGATION_TERMS = /\b(?:no|not|never|without|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|can't|cannot)\b|(?<!\p{L})(?:не|нет|без|никогда)(?!\p{L})/iu;
 const SENTENCE_BOUNDARY_PATTERN = /[\r\n;!?]|\.(?=\s)/gu;
@@ -973,14 +997,12 @@ const SENTENCE_BOUNDARY_PATTERN = /[\r\n;!?]|\.(?=\s)/gu;
 function discountPercentagesInOwnerText(texts: readonly string[]): Set<string> {
   const approved = new Set<string>();
   for (const text of texts) {
-    for (const match of text.matchAll(DISCOUNT_PERCENT_PATTERN)) {
-      const raw = match[1];
-      if (raw === undefined || !hasDiscountTermInSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) {
+    for (const claim of percentageValuesInText(text)) {
+      if (!hasDiscountTermInSentence(text, claim.start, claim.end)) {
         continue;
       }
-      if (hasNegationInDiscountSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
-      const value = Number(raw.replace(",", "."));
-      if (Number.isFinite(value)) approved.add(String(value));
+      if (hasNegationInDiscountSentence(text, claim.start, claim.end)) continue;
+      approved.add(String(claim.value));
     }
   }
   return approved;
@@ -998,14 +1020,47 @@ function campaignDiscountPercentages(brief: MarketingBrief): Set<string> {
 }
 
 function marketingDiscountPercentClaimsGrounded(text: string, approvedPercentages: ReadonlySet<string>): boolean {
-  for (const match of text.matchAll(DISCOUNT_PERCENT_PATTERN)) {
-    const raw = match[1];
-    if (raw === undefined ||
-        !hasDiscountTermInSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
-    const value = Number(raw.replace(",", "."));
-    if (!Number.isFinite(value) || !approvedPercentages.has(String(value))) return false;
+  for (const claim of percentageValuesInText(text)) {
+    if (!hasDiscountTermInSentence(text, claim.start, claim.end)) continue;
+    if (!approvedPercentages.has(String(claim.value))) return false;
   }
   return true;
+}
+
+function percentageValuesInText(text: string): Array<{ value: number; start: number; end: number }> {
+  const claims: Array<{ value: number; start: number; end: number }> = [];
+  for (const match of text.matchAll(DISCOUNT_PERCENT_PATTERN)) {
+    const raw = match[1];
+    const value = raw === undefined ? Number.NaN : Number(raw.replace(",", "."));
+    if (Number.isFinite(value)) claims.push({ value, start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
+  }
+  for (const match of text.matchAll(SPOKEN_PERCENT_PATTERN)) {
+    const english = match[1];
+    const russian = match[2];
+    const value = english === undefined
+      ? russian === undefined ? undefined : parseSpokenNumber(russian, RUSSIAN_SMALL_NUMBERS, RUSSIAN_TENS)
+      : parseSpokenNumber(english, Object.fromEntries(ENGLISH_SMALL_NUMBERS.map((word, index) => [word, index])),
+          ENGLISH_TENS);
+    if (value !== undefined) claims.push({ value, start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
+  }
+  return claims.sort((left, right) => left.start - right.start);
+}
+
+function parseSpokenNumber(
+  phrase: string,
+  smallNumbers: Readonly<Record<string, number>>,
+  tens: Readonly<Record<string, number>>
+): number | undefined {
+  const words = phrase.toLowerCase().replace(/-/gu, " ").split(/\s+/u);
+  if (words.length === 1) {
+    const word = words[0] ?? "";
+    return smallNumbers[word] ?? tens[word];
+  }
+  if (words.length !== 2) return undefined;
+  const tensValue = tens[words[0] ?? ""];
+  const unitValue = smallNumbers[words[1] ?? ""];
+  return tensValue !== undefined && unitValue !== undefined && unitValue >= 1 && unitValue <= 9
+    ? tensValue + unitValue : undefined;
 }
 
 function hasDiscountTermInSentence(text: string, claimStart: number, claimEnd: number): boolean {

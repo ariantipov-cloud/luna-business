@@ -453,7 +453,7 @@ to drop notes while records remain. Evidence: `src/client-notes.ts`,
 `src/app.ts`, `src/repository.ts`, `src/postgres-repository.ts`,
 `migrations/0019_client_notes.up.sql`, and `test/clients.test.ts`.
 
-### AI marketing factual safeguards — Missions 085–086
+### AI marketing factual safeguards — Missions 085–087
 
 Mission 085 extends the existing numeric-token guard to campaign ideas, which
 previously could contain an invented number despite strict JSON shape. Mission
@@ -461,18 +461,24 @@ previously could contain an invented number despite strict JSON shape. Mission
 business name or service description must not become evidence for the same
 percentage discount. A numeric percentage paired with recognized discount
 language must match an explicit owner-authored percentage offer or a structured
-selected-service discount. Unsupported drafts and ideas are withheld without
-automatic retry; cost accounting continues to reflect that a live provider
-request may already have occurred. Evidence: `src/marketing.ts`,
+selected-service discount. Mission 087 also recognizes a bounded set of spoken
+English and Russian percentage forms in discount claims, so an unrelated digit
+cannot bypass the same check when written as words. Unsupported drafts and
+ideas are withheld without automatic retry; cost accounting continues to
+reflect that a live provider request may already have occurred. Evidence:
+`src/marketing.ts`,
 `public/api-errors.js`, `test/marketing.test.ts`, and
 `test/api-errors.test.ts`.
 
+Explicitly negated owner-authored percentage statements do not authorize an
+offer; the filter conservatively rejects the approval when a supported English
+or Russian negation appears in the same sentence as the percentage.
+
 These are deterministic filters, not semantic fact verification. The
-percentage-discount filter has a bounded English/Russian vocabulary; it does
-not reliably detect fixed-amount offers, every language, spelled-out numbers,
-wrong service-to-offer association, or other unsupported claims. Owner review
-remains required. Explicitly negated percentage mentions in a source sentence
-do not authorize an offer. Mission 086's automated checks use synthetic
+percentage-discount filter has bounded English/Russian vocabulary and cardinal
+forms; it does not reliably detect fixed-amount offers, every language or
+inflection, wrong service-to-offer association, or other unsupported claims.
+Owner review remains required. Missions 086–087 automated checks use synthetic
 provider responses; no paid provider request, Telegram call, deployment, or
 merge was performed.
 
