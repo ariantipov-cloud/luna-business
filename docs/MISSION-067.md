@@ -1,19 +1,20 @@
 # Mission 067 — Verify Telegram Business connection state
 
-Status: an earlier read-only Development refresh verified the saved
-connection, owner match, and enabled state. Telegram settings screenshots show
-the selected synthetic chat, “Read Messages” enabled, and reply permission
-disabled. The latest owner refresh says the Business account is linked to the
-workspace, but that refresh could not verify the saved connection or remote
-permissions and changed no settings. Telegram's Bot API defines
+Status: the connection diagnostic is verified, but end-to-end delivery and AI
+dispatch remain open. The owner reports the latest Development “Refresh status”
+confirmed the active Business connection and owner match. Telegram settings
+show only the synthetic test chat selected, “Read Messages” enabled, and reply
+permission disabled. Recent Development logs show the read-only owner
+connection endpoint returned 200 at 2026-12-10 14:08:04Z after a transient 502
+at 14:08:02Z. Telegram's Bot API defines
 `can_read_messages` as permission to mark incoming messages as read; it is not
 a prerequisite for receiving `business_message` updates. The previous
 dashboard instruction to enable this right as an AI-test gate was incorrect
-and has been removed. The last retrieved webhook log snapshot showed no
-`/telegram/webhook` POST after 2026-12-10 03:04:47Z; it is not evidence about
-later events. The remaining live question is whether a new test-chat message
-reaches the webhook and is mapped to the workspace. No repeated reconnect is
-needed. No new message or AI request was sent during the read-only diagnosis.
+and has been removed. The latest 101 HTTP log records contain no
+`POST /telegram/webhook`; the latest 101 runtime records contain no
+`telegram_business_message` diagnostic. This bounded log view cannot prove
+whether events outside that window were delivered. No reconnect or Telegram
+permission change is needed.
 
 ## Scope
 
@@ -76,15 +77,33 @@ The owner screenshot confirms selected-chat scope and the mark-as-read right
 are currently enabled, while reply is disabled. Telegram's official Bot API
 defines `can_read_messages` as the ability to mark incoming messages as read,
 not as the ability to receive `business_message` updates. Therefore the earlier
-permission gate was a mistaken diagnosis. The latest owner “Refresh status”
-reported that the Business account is linked but could not verify the saved
-connection or its remote permissions. This did not change any settings and
-does not call for another reconnect. Railway HTTP logs last showed a
-`/telegram/webhook` POST at 2026-12-10 03:04:47Z; later retrieved entries had no
-Business webhook POST, but that snapshot cannot establish what happened after
-it. A new event in the selected synthetic chat is needed to prove delivery.
-No chat message was read or sent as part of this read-only diagnostic, and no
-AI-provider request was made.
+permission gate was a mistaken diagnosis. The owner now reports a successful
+refresh showing the active workspace link and owner match. In recent
+Development logs, the diagnostic endpoint returned 200 at 14:08:04Z after one
+transient 502 at 14:08:02Z. The latest 101 HTTP records contain no webhook
+POST, and the latest 101 runtime records contain no safe Business-message
+result category, so delivery of a new test message is not proven.
+
+The Development Railway variable listing confirmed that `OPENAI_API_KEY` is
+set without exposing its value. `AI_LIVE_REQUESTS_ENABLED` and
+`AI_CHAT_LIVE_REQUESTS_ENABLED` are both false, so live Business-chat AI is
+currently disabled. Spend-policy variable names exist, but the connected
+Railway reader withholds their values, so the effective cost guard could not be
+independently verified. No chat message or AI-provider request was sent.
+
+### Remaining end-to-end test gate
+
+Do not change Telegram settings. After one separate owner authorization for
+the single synthetic OpenAI end-to-end test, first verify the spend guard and
+remaining monthly budget, then enable live AI in Development for the test.
+Prepare the Russian OpenAI consent notice in the LUNA owner panel and have the
+owner send it manually to the one selected synthetic chat. The synthetic
+client must send exactly `#LUNA_AI_YES_OPENAI`; consent alone must make no
+provider call. The synthetic client then sends one harmless test message.
+Verify webhook delivery, a redacted `suggestion_ready` diagnostic, one OpenAI
+ledger event, and the suggestion in the owner's LUNA panel. Keep reply and
+read-receipt permissions off. No live test is authorized by this diagnostic
+update.
 
 Official schema reference: [Telegram Bot API — BusinessBotRights,
 BusinessConnection and Business messages](https://core.telegram.org/bots/api#businessbotrights).

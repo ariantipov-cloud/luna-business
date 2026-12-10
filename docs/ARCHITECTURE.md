@@ -48,18 +48,19 @@ Telegram's official Bot API defines `can_read_messages` as permission to mark
 incoming messages as read, not as permission to receive `business_message`
 updates. The owner screenshot shows only one selected test chat, mark-as-read
 enabled, and reply disabled; the earlier dashboard advice that mark-as-read
-was required for AI suggestions was mistaken. The latest owner refresh says
-the workspace link exists, but the same screen reports that it could not verify
-the saved connection or remote permissions; no settings were changed, and
-another reconnect is unnecessary. Read-only Railway HTTP logs for 2026-12-09
-show ten POSTs to `/telegram/webhook`, all HTTP 200, including eight between
-15:46 and 15:49 UTC. This confirms requests reached the webhook endpoint, but
-proxy logs omit update type and body. The owner dashboard fetched suggestions
-after that window, but access logs do not include their contents. The available
-DNS sample does not prove whether an AI request occurred or what it cost.
-Mission 069 adds fixed, privacy-safe message outcome categories for a new
-controlled check; historical updates cannot be classified. No reconnect or
-permission change is indicated. See [Mission 067](MISSION-067.md) and
+was required for AI suggestions was mistaken. The owner now reports that the
+latest refresh confirmed the active workspace link and owner match. Recent
+Development logs show one transient 502 followed two seconds later by a
+successful connection diagnostic. The latest 101 HTTP records contain no
+`/telegram/webhook` POST and the latest 101 runtime records contain no
+`telegram_business_message` category, so receipt of a new test-chat message
+remains unproven. Railway confirms `OPENAI_API_KEY` is configured without
+revealing its value; both live AI feature flags are off. The connected Railway
+reader withholds spend-policy values, so actual guard readiness needs a safe
+owner-status check before any paid test. No reconnect or `can_read_messages`
+change is needed. Mission 069 adds fixed, privacy-safe message outcome
+categories for a fresh check. No live AI test is authorized yet. See
+[Mission 067](MISSION-067.md) and
 [Mission 069](MISSION-069.md).
 
 Mission 068 adds a deterministic attention summary from current workspace

@@ -294,17 +294,16 @@ enabled connection for that owner. The owner screenshot now shows the selected
 synthetic chat, mark-as-read enabled, and reply disabled. The Bot API defines
 `can_read_messages` as permission to mark incoming messages as read, not as a
 prerequisite for receiving `business_message` updates; the previous dashboard
-gate was incorrect. The latest owner status refresh reports the workspace link
-exists but could not verify the saved connection or remote permissions; no
-settings were changed, and another reconnect is unnecessary. Read-only Railway
-HTTP logs for 2026-12-09 show ten `/telegram/webhook` POST requests with HTTP
-200, including eight between 15:46 and 15:49 UTC. Proxy logs omit update types
-and bodies, so they do not prove that a `business_message` was processed. The
-owner dashboard requested the suggestions list afterward, but its response
-content is not in access logs. A DNS sample for the same window does not
-establish whether a paid AI request occurred; actual spend remains unverified.
-Mission 069 adds safe outcome categories for a fresh test. No setting change or
-reconnect is needed.
+gate was incorrect. The owner reports the latest Development refresh confirmed
+the active workspace link and owner match; recent logs show the diagnostic
+endpoint returned 200 after one transient 502. The latest 101 HTTP records
+contain no `/telegram/webhook` POST and the latest 101 runtime records contain
+no `telegram_business_message` diagnostic, so new message delivery remains
+unproven. Railway confirms an OpenAI key is set without revealing it, while
+both live-AI flags are off. The spend-policy values are withheld from this
+read-only Railway connection and still need a safe status check before a paid
+test. No Telegram settings change or reconnect is indicated; no live AI test
+has been authorized.
 
 ## Mission 068 — Deterministic owner-attention summary
 
