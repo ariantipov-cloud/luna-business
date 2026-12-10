@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { BOOKING_CONSENT_NOTICE } from "../src/booking-requests.ts";
+import { BOOKING_CONSENT_NOTICE, type BookingRequestOwnerRecord } from "../src/booking-requests.ts";
 import { createPostgresTenantRepository } from "../src/database.ts";
+import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import type { SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
 import { processWorkspaceEventBatch } from "../src/workspace-event-worker.ts";
@@ -100,7 +101,9 @@ test("workspace outbox atomically records a public booking and recovers it after
     const claimed = await firstWorker.claimWorkspaceEvents(NOW_SECONDS, 10, 60);
     assert.equal(claimed.length, 3);
     assert.equal(claimed[0]?.attempts, 1);
-    assert.equal(await firstWorker.completeWorkspaceEvent(WORKSPACE_B, claimed[0]!.eventId, NOW_SECONDS), false);
+    assert.equal(await firstWorker.completeWorkspaceEvent(
+      WORKSPACE_B, claimed[0]!.eventId, claimed[0]!.attempts, NOW_SECONDS
+    ), false);
 
     // A new repository instance represents a restarted process; the expired lease is recovered durably.
     const restartedWorker = createPostgresTenantRepository(pool);
@@ -146,26 +149,206 @@ test("workspace outbox retries with bounded backoff, dead-letters, and isolates 
     const reclaimed = await repository.claimWorkspaceEvents(NOW_SECONDS + 10, 1, 10);
     assert.equal(reclaimed[0]?.eventId, first[0]?.eventId);
     assert.equal(reclaimed[0]?.attempts, 2);
-    assert.equal(await repository.retryWorkspaceEvent(WORKSPACE, reclaimed[0]!.eventId, NOW_SECONDS + 10, "handler_failed"),
+    assert.equal(await repository.completeWorkspaceEvent(
+      WORKSPACE, reclaimed[0]!.eventId, first[0]!.attempts, NOW_SECONDS + 10
+    ), false, "an expired worker attempt cannot complete after a newer claim");
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, reclaimed[0]!.eventId, first[0]!.attempts, NOW_SECONDS + 10, "handler_failed"
+    ), "not_found", "an expired worker attempt cannot reschedule a newer claim");
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, reclaimed[0]!.eventId, reclaimed[0]!.attempts, NOW_SECONDS + 10, "handler_failed"
+    ),
       "retry_scheduled");
     assert.equal((await repository.claimWorkspaceEvents(NOW_SECONDS + 39, 1, 10)).length, 0);
 
     let event = (await repository.claimWorkspaceEvents(NOW_SECONDS + 40, 1, 10))[0];
     assert.equal(event?.attempts, 3);
-    assert.equal(await repository.retryWorkspaceEvent(WORKSPACE, event!.eventId, NOW_SECONDS + 40, "handler_failed"),
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, event!.eventId, event!.attempts, NOW_SECONDS + 40, "handler_failed"
+    ),
       "retry_scheduled");
     event = (await repository.claimWorkspaceEvents(NOW_SECONDS + 100, 1, 10))[0];
     assert.equal(event?.attempts, 4);
-    assert.equal(await repository.retryWorkspaceEvent(WORKSPACE, event!.eventId, NOW_SECONDS + 100, "unsupported_event"),
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, event!.eventId, event!.attempts, NOW_SECONDS + 100, "unsupported_event"
+    ),
       "retry_scheduled");
     event = (await repository.claimWorkspaceEvents(NOW_SECONDS + 220, 1, 10))[0];
     assert.equal(event?.attempts, 5);
-    assert.equal(await repository.retryWorkspaceEvent(WORKSPACE, event!.eventId, NOW_SECONDS + 220, "handler_failed"),
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, event!.eventId, event!.attempts, NOW_SECONDS + 220, "handler_failed"
+    ),
       "dead");
     assert.equal((await repository.claimWorkspaceEvents(NOW_SECONDS + 10_000, 1, 10)).length, 0);
-    assert.equal(await repository.completeWorkspaceEvent(WORKSPACE_B, event!.eventId, NOW_SECONDS + 10_000), false);
+    assert.equal(await repository.completeWorkspaceEvent(
+      WORKSPACE_B, event!.eventId, event!.attempts, NOW_SECONDS + 10_000
+    ), false);
 
     await pool.query("DELETE FROM workspace_event_outbox WHERE workspace_id = $1", [WORKSPACE]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("workspace snapshot refreshes serialize out-of-order workers and keep the latest workspace facts", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(WORKSPACE), true);
+  assert.equal(await repository.enqueueWorkspaceEvent({
+    workspaceId: WORKSPACE,
+    eventType: "appointment.confirmed",
+    aggregateId: APPOINTMENT_ID
+  }), true);
+  assert.equal(await repository.enqueueWorkspaceEvent({
+    workspaceId: WORKSPACE,
+    eventType: "appointment.cancelled",
+    aggregateId: APPOINTMENT_ID
+  }), true);
+
+  let visibleBookingRequests = 1;
+  let listCalls = 0;
+  let releaseFirstRead!: () => void;
+  let signalFirstRead!: () => void;
+  const firstReadStarted = new Promise<void>((resolve) => { signalFirstRead = resolve; });
+  const firstReadGate = new Promise<void>((resolve) => { releaseFirstRead = resolve; });
+  repository.listPendingBookingRequests = async () => {
+    const observed = visibleBookingRequests;
+    listCalls += 1;
+    if (listCalls === 1) {
+      signalFirstRead();
+      await firstReadGate;
+    }
+    return Array.from({ length: observed }, () => ({} as BookingRequestOwnerRecord));
+  };
+
+  const now = Math.floor(Date.now() / 1_000);
+  const firstWorker = processWorkspaceEventBatch(repository, now, 1, () => now + 1);
+  await firstReadStarted;
+  visibleBookingRequests = 2;
+  const secondWorker = processWorkspaceEventBatch(repository, now, 1, () => now + 2);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(listCalls, 1, "the next worker must wait while the workspace snapshot is being rebuilt");
+
+  releaseFirstRead();
+  const results = await Promise.all([firstWorker, secondWorker]);
+  assert.deepEqual(results, [
+    { claimed: 1, completed: 1, retried: 0, dead: 0 },
+    { claimed: 1, completed: 1, retried: 0, dead: 0 }
+  ]);
+  assert.deepEqual((await repository.getOwnerAttentionSnapshot(WORKSPACE))?.items, [
+    { category: "booking_requests", count: 2 }
+  ]);
+});
+
+test("a reclaimed workspace event attempt cannot persist its stale snapshot", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(WORKSPACE), true);
+  assert.equal(await repository.enqueueWorkspaceEvent({
+    workspaceId: WORKSPACE,
+    eventType: "appointment.confirmed",
+    aggregateId: APPOINTMENT_ID
+  }), true);
+  const now = Math.floor(Date.now() / 1_000);
+  const previousSnapshot = {
+    generatedAt: new Date(now * 1_000).toISOString(),
+    appointmentWindowEndsAt: new Date((now + 86_400) * 1_000).toISOString(),
+    items: [{ category: "booking_requests" as const, count: 4 }]
+  };
+  await repository.saveOwnerAttentionSnapshot(WORKSPACE, previousSnapshot);
+  const [event] = await repository.claimWorkspaceEvents(now, 1, 10);
+  assert.ok(event);
+  if (event === undefined) throw new Error("Synthetic workspace event was not claimed");
+
+  let signalProcessing!: () => void;
+  let releaseProcessing!: () => void;
+  const processingStarted = new Promise<void>((resolve) => { signalProcessing = resolve; });
+  const processingGate = new Promise<void>((resolve) => { releaseProcessing = resolve; });
+  const oldAttempt = repository.processClaimedWorkspaceEvent(event, 10, () => now + 1, async (session) => {
+    signalProcessing();
+    await processingGate;
+    await session.saveOwnerAttentionSnapshot(WORKSPACE, {
+      generatedAt: new Date((now + 1) * 1_000).toISOString(),
+      appointmentWindowEndsAt: new Date((now + 86_401) * 1_000).toISOString(),
+      items: [{ category: "booking_requests", count: 99 }]
+    });
+  });
+  await processingStarted;
+  const [newAttempt] = await repository.claimWorkspaceEvents(now + 11, 1, 10);
+  assert.equal(newAttempt?.attempts, 2);
+  releaseProcessing();
+
+  assert.equal(await oldAttempt, "stale");
+  assert.deepEqual(await repository.getOwnerAttentionSnapshot(WORKSPACE), previousSnapshot);
+});
+
+test("workspace event batches preserve tenant isolation and cap local connection pressure", async () => {
+  const repository = new MemoryTenantRepository();
+  const workspaces = Array.from({ length: 7 }, (_, index) => `tenant_event_capacity_${index}`);
+  for (const [index, workspaceId] of workspaces.entries()) {
+    assert.equal(await repository.createWorkspace(workspaceId), true);
+    assert.equal(await repository.enqueueWorkspaceEvent({
+      workspaceId,
+      eventType: "appointment.confirmed",
+      aggregateId: `ap-${String(index + 1).padStart(32, "0")}`
+    }), true);
+  }
+
+  let activeWorkspaceReads = 0;
+  let maxActiveWorkspaceReads = 0;
+  let firstWaveStarted!: () => void;
+  let releaseFirstWave!: () => void;
+  const firstWave = new Promise<void>((resolve) => { firstWaveStarted = resolve; });
+  const firstWaveGate = new Promise<void>((resolve) => { releaseFirstWave = resolve; });
+  repository.listPendingBookingRequests = async (workspaceId) => {
+    const index = workspaces.indexOf(workspaceId);
+    activeWorkspaceReads += 1;
+    maxActiveWorkspaceReads = Math.max(maxActiveWorkspaceReads, activeWorkspaceReads);
+    if (activeWorkspaceReads === 4) firstWaveStarted();
+    if (index < 4) await firstWaveGate;
+    activeWorkspaceReads -= 1;
+    return Array.from({ length: index + 1 }, () => ({} as BookingRequestOwnerRecord));
+  };
+
+  const now = Math.floor(Date.now() / 1_000);
+  const processing = processWorkspaceEventBatch(repository, now, 20, () => now + 1);
+  await firstWave;
+  assert.equal(maxActiveWorkspaceReads, 4, "at most four workspace rebuilds may use connections concurrently");
+  releaseFirstWave();
+  assert.deepEqual(await processing, { claimed: 7, completed: 7, retried: 0, dead: 0 });
+  assert.equal(maxActiveWorkspaceReads, 4);
+  for (const [index, workspaceId] of workspaces.entries()) {
+    assert.deepEqual((await repository.getOwnerAttentionSnapshot(workspaceId))?.items, [
+      { category: "booking_requests", count: index + 1 }
+    ]);
+  }
+});
+
+test("workspace event failure rolls back its snapshot and leaves the claim retryable", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    assert.equal(await repository.createWorkspace(WORKSPACE), true);
+    assert.equal(await repository.enqueueWorkspaceEvent({
+      workspaceId: WORKSPACE,
+      eventType: "appointment.confirmed",
+      aggregateId: APPOINTMENT_ID
+    }), true);
+    const [event] = await repository.claimWorkspaceEvents(NOW_SECONDS, 1, 60);
+    assert.ok(event);
+    if (event === undefined) throw new Error("Synthetic workspace event was not claimed");
+
+    await assert.rejects(repository.processClaimedWorkspaceEvent(event, 60, () => NOW_SECONDS, async (session) => {
+      await session.saveOwnerAttentionSnapshot(WORKSPACE, {
+        generatedAt: new Date(NOW_SECONDS * 1_000).toISOString(),
+        appointmentWindowEndsAt: new Date((NOW_SECONDS + 86_400) * 1_000).toISOString(),
+        items: [{ category: "booking_requests", count: 1 }]
+      });
+      throw new Error("synthetic snapshot failure");
+    }), /synthetic snapshot failure/);
+    assert.equal(await repository.getOwnerAttentionSnapshot(WORKSPACE), undefined);
+    assert.equal(await repository.retryWorkspaceEvent(
+      WORKSPACE, event.eventId, event.attempts, NOW_SECONDS, "handler_failed"
+    ), "retry_scheduled");
   } finally {
     await pool.end();
   }
