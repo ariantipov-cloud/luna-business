@@ -177,6 +177,7 @@ interface MemoryState {
   businessChatAiConsents: Map<string, BusinessChatAiConsentRecord>;
   businessChatAiConsentCommands: Map<string, { connectionId: string; lastMessageId: number; expiresAtSeconds: number }>;
   businessChatAiSuggestions: Map<string, BusinessChatAiSuggestionRecord>;
+  businessChatAiMessageOrder: Map<string, { invalidated: boolean; expiresAtSeconds: number }>;
   nextBusinessChatAiSuggestionId: number;
   aiUsageGlobalMonths: Map<string, MemoryAiUsagePeriod>;
   aiUsageWorkspaceMonths: Map<string, MemoryAiUsagePeriod>;
@@ -231,6 +232,7 @@ function emptyState(): MemoryState {
     businessChatAiConsents: new Map(),
     businessChatAiConsentCommands: new Map(),
     businessChatAiSuggestions: new Map(),
+    businessChatAiMessageOrder: new Map(),
     nextBusinessChatAiSuggestionId: 1,
     aiUsageGlobalMonths: new Map(),
     aiUsageWorkspaceMonths: new Map(),
@@ -266,6 +268,7 @@ function cloneState(state: MemoryState): MemoryState {
     businessChatAiConsents: new Map([...state.businessChatAiConsents].map(([key, record]) => [key, { ...record }])),
     businessChatAiConsentCommands: new Map([...state.businessChatAiConsentCommands].map(([key, record]) => [key, { ...record }])),
     businessChatAiSuggestions: new Map([...state.businessChatAiSuggestions].map(([key, record]) => [key, { ...record }])),
+    businessChatAiMessageOrder: new Map([...state.businessChatAiMessageOrder].map(([key, record]) => [key, { ...record }])),
     nextBusinessChatAiSuggestionId: state.nextBusinessChatAiSuggestionId,
     aiUsageGlobalMonths: new Map([...state.aiUsageGlobalMonths].map(([key, period]) => [key, { ...period }])),
     aiUsageWorkspaceMonths: new Map([...state.aiUsageWorkspaceMonths].map(([key, period]) => [key, { ...period }])),
@@ -1203,6 +1206,24 @@ export class MemoryTenantRepository implements TenantRepository {
     return removed;
   }
 
+  async claimBusinessChatAiMessage(workspaceId: string, connectionId: string, chatHash: string,
+    messageId: number, nowSeconds: number): Promise<boolean> {
+    if (this.state.connectionById.get(connectionId)?.workspaceId !== workspaceId ||
+        !BUSINESS_CHAT_HASH_PATTERN.test(chatHash) || !Number.isSafeInteger(messageId) || messageId < 1 ||
+        !Number.isSafeInteger(nowSeconds)) return false;
+    const key = JSON.stringify([workspaceId, connectionId, chatHash, messageId]);
+    const prior = this.state.businessChatAiMessageOrder.get(key);
+    if (prior?.invalidated === true) return false;
+    this.state.businessChatAiMessageOrder.set(key, { invalidated: false, expiresAtSeconds: nowSeconds + 172_800 });
+    return true;
+  }
+
+  async isBusinessChatAiSuggestionCurrent(workspaceId: string, suggestionId: string): Promise<boolean> {
+    const suggestion = this.state.businessChatAiSuggestions.get(suggestionId);
+    return suggestion !== undefined && suggestion.sourceState === "current" && suggestion.status === "pending" &&
+      this.state.connectionById.get(suggestion.connectionId)?.workspaceId === workspaceId;
+  }
+
   async createPendingBusinessChatAiSuggestion(
     workspaceId: string,
     input: BusinessChatAiSuggestionInput
@@ -1302,10 +1323,15 @@ export class MemoryTenantRepository implements TenantRepository {
     workspaceId: string,
     connectionId: string,
     chatHash: string,
-    messageIds: number[]
+    messageIds: number[],
+    nowSeconds: number
   ): Promise<number> {
     const connection = this.state.connectionById.get(connectionId);
-    if (connection?.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(chatHash)) return 0;
+    if (connection?.workspaceId !== workspaceId || !BUSINESS_CHAT_HASH_PATTERN.test(chatHash) ||
+        !Number.isSafeInteger(nowSeconds) || !messageIds.every((id) => Number.isSafeInteger(id) && id > 0)) return 0;
+    for (const id of messageIds) this.state.businessChatAiMessageOrder.set(
+      JSON.stringify([workspaceId, connectionId, chatHash, id]), { invalidated: true, expiresAtSeconds: nowSeconds + 172_800 }
+    );
     const ids = new Set(messageIds);
     let marked = 0;
     for (const suggestion of this.state.businessChatAiSuggestions.values()) {
@@ -1328,6 +1354,9 @@ export class MemoryTenantRepository implements TenantRepository {
     if (!Number.isSafeInteger(nowSeconds)) return 0;
     const cutoff = nowSeconds * 1_000;
     let removed = 0;
+    for (const [key, record] of this.state.businessChatAiMessageOrder) {
+      if (record.expiresAtSeconds <= nowSeconds) this.state.businessChatAiMessageOrder.delete(key);
+    }
     for (const [key, command] of this.state.businessChatAiConsentCommands) {
       if (command.expiresAtSeconds <= nowSeconds) {
         this.state.businessChatAiConsentCommands.delete(key);

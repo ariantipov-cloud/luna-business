@@ -279,6 +279,7 @@ test("owner client cards are authenticated, tenant-isolated, paged, and guarded 
       const nextPage = await fetch(`${clientsPath}?offset=1`, { headers: { cookie: cookie(TOKEN_A) } });
       assert.equal((await nextPage.json() as { clients: unknown[] }).clients.length, 1);
 
+      assert.deepEqual(await runMigrations(pool, "down"), ["0020_business_chat_source_order"]);
       await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
         "rollback must preserve manually entered notes and client records");
       assert.equal((await pool.query<{ count: string }>(
