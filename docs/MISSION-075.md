@@ -38,6 +38,6 @@ Mission 075 started in a separate worktree at `5f3874d170c09866a493b6c87b1f8437a
 - `pnpm test` on the final code base `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`: passed, 180/180 tests, including the four Mission 075 safety tests and Mission 074.
 - `pnpm check:secrets`: passed.
 - `git diff --check`: passed.
-- The first dedicated GitHub Actions run failed during synthetic seeding because the new workspaces omitted the required `public_slug`. The fixture now supplies and verifies two distinct valid synthetic slugs; a fresh CI run is pending.
+- The first dedicated GitHub Actions run failed during synthetic seeding because the new workspaces omitted the required `public_slug`; the fixture now supplies and verifies two distinct valid synthetic slugs. The next run showed the runner had installed PostgreSQL 18 client tools against the PostgreSQL 16 service, so the workflow now pins and checks client version 16. A fresh CI run is pending.
 - Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service.
 - Railway and Production were not accessed or tested.

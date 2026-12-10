@@ -61,9 +61,9 @@ jobs:
       - name: Install PostgreSQL client tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y postgresql-client
-          pg_dump --version
-          pg_restore --version
+          sudo apt-get install --no-install-recommends -y postgresql-client-16
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 16\.'
+          pg_restore --version | grep -Eq '\(PostgreSQL\) 16\.'
       - run: pnpm install --frozen-lockfile
       - name: Check backup/restore safety guards
         run: node --experimental-strip-types --test --test-isolation=none test/postgres-backup-restore.test.ts
