@@ -1,9 +1,36 @@
+export function formatTelegramBusinessConnectionDiagnostic(diagnostic) {
+  if (!diagnostic?.mappingPersisted) {
+    return "No Telegram Business connection ID is saved for this workspace, so getBusinessConnection was not called.";
+  }
+  if (!diagnostic.storedOwnerMatchesSession) {
+    return "The saved connection owner does not match the Telegram account signed in to LUNA; Telegram lookup was skipped.";
+  }
+  if (!diagnostic.remoteChecked) {
+    return "Telegram did not return the saved Business connection details.";
+  }
+  if (!diagnostic.connectionMatches) {
+    return "Telegram returned a different Business connection than the one saved by LUNA.";
+  }
+  if (!diagnostic.remoteOwnerMatchesSession) {
+    return "Telegram reports that the saved Business connection belongs to a different Telegram account.";
+  }
+  if (diagnostic.storedEnabled !== diagnostic.enabled) {
+    return "Telegram and LUNA disagree about whether the saved Business connection is enabled.";
+  }
+  if (!diagnostic.enabled) {
+    return "Telegram confirms the saved Business connection is disabled.";
+  }
+  return `Telegram confirms the saved connection and owner. Read messages: ${diagnostic.canReadMessages ? "allowed" : "not allowed"}. Reply to messages: ${diagnostic.canReply ? "allowed" : "not allowed"}.`;
+}
+
 export function formatTelegramRefreshResult({
   webhookChecked,
   businessAccountChecked,
+  connectionDiagnosticChecked,
   suggestionsRefreshed,
   webhookStatus,
-  businessChatAiStatus
+  businessChatAiStatus,
+  connectionDiagnostic
 }) {
   const details = [];
 
@@ -27,9 +54,15 @@ export function formatTelegramRefreshResult({
     details.push("The Business account is not linked to this workspace yet.");
   }
 
+  if (!connectionDiagnosticChecked) {
+    details.push("The saved Business connection and Telegram permissions could not be checked.");
+  } else {
+    details.push(formatTelegramBusinessConnectionDiagnostic(connectionDiagnostic));
+  }
+
   if (!suggestionsRefreshed) details.push("AI suggestions could not be refreshed.");
 
-  const complete = webhookChecked && businessAccountChecked && suggestionsRefreshed;
+  const complete = webhookChecked && businessAccountChecked && connectionDiagnosticChecked && suggestionsRefreshed;
   const outcome = complete ? "Check complete." : "Check finished.";
   return `${outcome} ${details.join(" ")} No settings were changed.`;
 }

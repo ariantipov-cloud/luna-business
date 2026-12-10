@@ -1325,6 +1325,31 @@ export class PostgresTenantRepository implements TenantRepository {
     return firstValue(result, "enabled") === true;
   }
 
+  async latestBusinessConnectionForWorkspace(workspaceId: string): Promise<{
+    connectionId: string;
+    telegramUserId: string;
+    enabled: boolean;
+  } | undefined> {
+    const result = await this.queryable.query<{
+      connection_id: string;
+      telegram_user_id: string;
+      is_enabled: boolean;
+    }>(
+      `SELECT connection_id, telegram_user_id, is_enabled
+       FROM business_connections
+       WHERE workspace_id = $1
+       ORDER BY updated_at DESC, connection_id DESC
+       LIMIT 1`,
+      [workspaceId]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      connectionId: row.connection_id,
+      telegramUserId: row.telegram_user_id,
+      enabled: row.is_enabled
+    };
+  }
+
   async claimBusinessChatAiConsentCommand(
     workspaceId: string,
     connectionId: string,

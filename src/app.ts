@@ -1019,6 +1019,67 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "GET" && pathname === "/api/owner/telegram/business-connection") {
+      if (hasRequestBody(request) || requestUrl.search.length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      const latest = await repository.latestBusinessConnectionForWorkspace(access.session.workspaceId);
+      if (latest === undefined) {
+        sendJson(response, 200, {
+          mappingPersisted: false,
+          storedOwnerMatchesSession: false,
+          storedEnabled: false,
+          remoteChecked: false,
+          connectionMatches: false,
+          remoteOwnerMatchesSession: false,
+          enabled: false,
+          canReadMessages: false,
+          canReply: false
+        });
+        return;
+      }
+      if (latest.telegramUserId !== access.session.telegramUserId) {
+        sendJson(response, 200, {
+          mappingPersisted: true,
+          storedOwnerMatchesSession: false,
+          storedEnabled: latest.enabled,
+          remoteChecked: false,
+          connectionMatches: false,
+          remoteOwnerMatchesSession: false,
+          enabled: false,
+          canReadMessages: false,
+          canReply: false
+        });
+        return;
+      }
+      try {
+        const remote = await telegramWebhook.businessConnection(latest.connectionId, access.session.telegramUserId);
+        sendJson(response, 200, {
+          mappingPersisted: true,
+          storedOwnerMatchesSession: true,
+          storedEnabled: latest.enabled,
+          remoteChecked: true,
+          ...remote
+        });
+      } catch (error) {
+        const code = error instanceof TelegramWebhookApiError
+          ? error.code
+          : error instanceof TelegramWebhookConfigurationError
+            ? "telegram_bot_not_configured"
+            : "telegram_business_connection_check_failed";
+        sendJson(response, 502, { error: code });
+      }
+      return;
+    }
+
     if (request.method === "POST" && pathname === "/api/owner/telegram/webhook/register") {
       if (hasRequestBody(request) || requestUrl.search.length > 0) {
         request.resume();

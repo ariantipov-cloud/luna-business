@@ -1,3 +1,5 @@
+import { isValidTelegramBusinessConnectionId } from "../telegram-identifiers.ts";
+
 export const TELEGRAM_BUSINESS_WEBHOOK_UPDATES = [
   "business_connection",
   "business_message",
@@ -15,6 +17,21 @@ type TelegramWebhookInfo = {
   pending_update_count?: unknown;
   last_error_date?: unknown;
   allowed_updates?: unknown;
+};
+
+type TelegramBusinessConnection = {
+  id?: unknown;
+  user?: unknown;
+  is_enabled?: unknown;
+  rights?: unknown;
+};
+
+export type TelegramBusinessConnectionStatus = {
+  connectionMatches: boolean;
+  remoteOwnerMatchesSession: boolean;
+  enabled: boolean;
+  canReadMessages: boolean;
+  canReply: boolean;
 };
 
 export type TelegramWebhookStatus = {
@@ -56,7 +73,8 @@ export type TelegramWebhookApiErrorCode =
   | "telegram_api_unreachable"
   | "telegram_api_rejected"
   | "telegram_api_invalid_response"
-  | "telegram_webhook_state_mismatch";
+  | "telegram_webhook_state_mismatch"
+  | "telegram_business_connection_invalid";
 
 function telegramFailureCode(status: number): TelegramWebhookApiErrorCode {
   if (status === 401 || status === 404) return "telegram_credentials_rejected";
@@ -97,8 +115,12 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     validWebhookUrl(options.webhookUrl);
   const configured = inspectable && validSecret(options.webhookSecret);
 
-  async function call<T>(method: "getWebhookInfo" | "setWebhook" | "deleteWebhook", parameters?: object): Promise<T> {
-    if (!inspectable || options.botToken === undefined || (method === "setWebhook" && !configured)) {
+  async function call<T>(
+    method: "getWebhookInfo" | "setWebhook" | "deleteWebhook" | "getBusinessConnection",
+    parameters?: object
+  ): Promise<T> {
+    if (typeof options.botToken !== "string" || options.botToken.length === 0 ||
+        (method === "setWebhook" && !configured)) {
       throw new TelegramWebhookConfigurationError();
     }
 
@@ -186,6 +208,38 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     };
   }
 
+  async function businessConnection(
+    connectionId: string,
+    expectedTelegramUserId: string
+  ): Promise<TelegramBusinessConnectionStatus> {
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !/^\d{1,20}$/u.test(expectedTelegramUserId)) {
+      throw new TelegramWebhookApiError("telegram_business_connection_invalid");
+    }
+    const connection = await call<TelegramBusinessConnection>("getBusinessConnection", {
+      business_connection_id: connectionId
+    });
+    if (typeof connection !== "object" || connection === null || Array.isArray(connection) ||
+        connection.id !== connectionId || typeof connection.is_enabled !== "boolean" ||
+        typeof connection.user !== "object" || connection.user === null || Array.isArray(connection.user) ||
+        typeof (connection.user as Record<string, unknown>).id !== "number" ||
+        !Number.isSafeInteger((connection.user as Record<string, unknown>).id) ||
+        typeof connection.rights !== "object" || connection.rights === null || Array.isArray(connection.rights)) {
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
+    }
+    const userId = (connection.user as Record<string, unknown>).id as number;
+    const rights = connection.rights as Record<string, unknown>;
+    if (typeof rights.can_read_messages !== "boolean" || typeof rights.can_reply !== "boolean") {
+      throw new TelegramWebhookApiError("telegram_api_invalid_response");
+    }
+    return {
+      connectionMatches: true,
+      remoteOwnerMatchesSession: String(userId) === expectedTelegramUserId,
+      enabled: connection.is_enabled,
+      canReadMessages: rights.can_read_messages,
+      canReply: rights.can_reply
+    };
+  }
+
   async function register(): Promise<TelegramWebhookStatus> {
     if (!configured || options.webhookUrl === undefined || options.webhookSecret === undefined) {
       throw new TelegramWebhookConfigurationError();
@@ -224,5 +278,5 @@ export function createTelegramWebhookController(options: TelegramWebhookControll
     return result;
   }
 
-  return { configured, status, register, unregister };
+  return { configured, status, businessConnection, register, unregister };
 }

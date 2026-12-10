@@ -1,4 +1,4 @@
-# LUNA Business — Product concept v1.2
+# LUNA Business — Product concept v1.3
 Personal business office for independent service professionals. One configurable platform, separate workspaces, owner dashboard and public booking page. Pilot with a real solo service provider; validate demand locally before scaling.
 
 LUNA is a temporary technical name. Final product naming, visual identity, and
@@ -12,6 +12,36 @@ commercial branding are owner decisions for a later product stage.
 - AI marketing: use the owner's business facts, voice, audience, services, prices, selected successful prior campaigns, and optionally selected free calendar windows. The owner sets any discount; LUNA calculates promotional prices. Prepare copy and branded visual templates, then save, copy, or share. No autoposting, Instagram connection, or Make integration. Campaign performance learning is a later phase.
 - Assistant: text and voice commands using authorized tools, verified business data, and deterministic calculations. Ask for confirmation before changing records or preparing any customer communication; sending remains an owner action.
 - Admin: configure brand, services, theme, modules and account without code changes.
+
+## Voice input and owner notifications
+
+- Make voice input available in the core owner workflows: manually adding a
+  client, creating notes, preparing a booking, setting a reminder, recording
+  income or expenses, and using the AI assistant. Reuse one voice-capture and
+  transcript-insertion implementation wherever possible.
+- Treat recognition as a convenience, not an automatic action: put the
+  transcript into the active field, let the owner review and edit it, and
+  require the same confirmation as typed input before saving, changing a
+  record, or sending content to an AI provider. Keep ordinary typing available
+  whenever recognition or microphone permission is unavailable.
+- For private data, prefer on-device recognition. Never silently transmit
+  microphone audio to a provider; disclose the destination and obtain the
+  required consent before any future remote transcription.
+- Verify the actual Telegram Mini App runtime on supported iOS and Android
+  devices, including microphone permission, language availability, interruptions,
+  and returning to the form. Browser API presence alone is not compatibility
+  evidence.
+- Let an owner opt in to notifications from the LUNA bot that remain deliverable
+  while the Mini App is closed. Notification categories include new bookings,
+  reminders, return-contact follow-ups, important AI recommendations, and
+  schedule events. Each workspace can enable or disable categories.
+- Deliver owner notifications through a durable, workspace-scoped queue with
+  stable event identifiers, duplicate suppression, bounded retry and backoff,
+  and visible delivery/failure state. Obtain the owner's permission to receive
+  bot messages before relying on private bot delivery; include only the minimum
+  information needed to open the relevant LUNA screen.
+- Owner notifications do not authorize LUNA to send messages to clients.
+  Client communication remains an owner-reviewed, separately approved action.
 
 ## Channel-independent client CRM
 

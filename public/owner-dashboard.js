@@ -22,7 +22,7 @@ import {
 import { confirmProviderReview } from "./ai-provider-review.js";
 import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 import { formatAiUsageSummary } from "./ai-usage-summary.js";
-import { formatTelegramRefreshResult } from "./telegram-status.js";
+import { formatTelegramBusinessConnectionDiagnostic, formatTelegramRefreshResult } from "./telegram-status.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
@@ -43,6 +43,7 @@ const followUpContactList = document.getElementById("follow-up-contact-list");
 const businessChatAiStatusLabel = document.getElementById("business-chat-ai-status");
 const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
 const telegramBusinessMappingStatusLabel = document.getElementById("telegram-business-mapping-status");
+const telegramBusinessConnectionDiagnosticLabel = document.getElementById("telegram-business-connection-diagnostic");
 const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
 const telegramStatusRefreshResult = document.getElementById("telegram-status-refresh-result");
 const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
@@ -102,6 +103,7 @@ let appointments = [];
 let followUpContacts = [];
 let businessChatAiStatus = null;
 let telegramWebhookStatus = null;
+let telegramBusinessConnectionDiagnostic = null;
 let telegramStatusRefreshInProgress = false;
 let telegramWebhookFailureCode = null;
 let businessChatAiSuggestions = [];
@@ -1653,6 +1655,20 @@ async function loadTelegramWebhookStatus() {
   }
 }
 
+async function loadTelegramBusinessConnectionDiagnostic() {
+  try {
+    telegramBusinessConnectionDiagnostic = await requestJson("/api/owner/telegram/business-connection");
+    telegramBusinessConnectionDiagnosticLabel.textContent =
+      formatTelegramBusinessConnectionDiagnostic(telegramBusinessConnectionDiagnostic);
+    return true;
+  } catch {
+    telegramBusinessConnectionDiagnostic = null;
+    telegramBusinessConnectionDiagnosticLabel.textContent =
+      "The saved Telegram Business connection and its permissions could not be verified.";
+    return false;
+  }
+}
+
 async function refreshTelegramStatus() {
   if (telegramStatusRefreshInProgress) return;
   telegramStatusRefreshInProgress = true;
@@ -1661,18 +1677,22 @@ async function refreshTelegramStatus() {
   telegramStatusRefreshResult.textContent = "Checking Telegram connection and account link…";
   telegramWebhookStatusLabel.textContent = "Checking Telegram connection…";
   telegramBusinessMappingStatusLabel.textContent = "Checking Telegram Business account link…";
+  telegramBusinessConnectionDiagnosticLabel.textContent = "Checking the saved connection with Telegram…";
   try {
-    const [webhookChecked, businessAccountChecked, suggestionsRefreshed] = await Promise.all([
+    const [webhookChecked, businessAccountChecked, connectionDiagnosticChecked, suggestionsRefreshed] = await Promise.all([
       loadTelegramWebhookStatus(),
       loadBusinessChatAiStatus(),
+      loadTelegramBusinessConnectionDiagnostic(),
       loadBusinessChatAiSuggestions()
     ]);
     telegramStatusRefreshResult.textContent = formatTelegramRefreshResult({
       webhookChecked,
       businessAccountChecked,
+      connectionDiagnosticChecked,
       suggestionsRefreshed,
       webhookStatus: telegramWebhookStatus,
-      businessChatAiStatus
+      businessChatAiStatus,
+      connectionDiagnostic: telegramBusinessConnectionDiagnostic
     });
   } catch {
     telegramStatusRefreshResult.textContent = "The check could not be completed. No settings were changed. Try again.";

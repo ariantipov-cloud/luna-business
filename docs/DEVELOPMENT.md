@@ -219,6 +219,61 @@ uses the real SQL-backed usage ledger with synthetic provider usage: the local
 workspace summary records $0.000013 and no remaining reservation under a
 synthetic $5 cap. This is not an external API charge. CI and Development
 deployment `d5575e74-797d-4f29-a606-680750d42c42` succeeded for the SQL-backed
-ledger follow-up; `/health` returned HTTP 200 and API/Postgres are online. No
-live Telegram delivery was established, and Development live chat analysis
-remains gated.
+ledger follow-up; the latest Development deployment for documentation commit
+`4405ac7` also succeeded. `/health` returned HTTP 200 and API/Postgres are
+online. This synthetic ledger test is not a live Telegram or provider test;
+the current owner workspace now reports a persisted Telegram Business mapping.
+Live AI dispatch in that workspace still requires a client opt-in and a
+separately reviewed end-to-end test.
+
+## Mission 067 — Telegram Business connection verification
+
+[Mission 067](MISSION-067.md) adds a read-only owner diagnostic for the exact
+Business connection saved in PostgreSQL. On explicit “Refresh status”, LUNA
+compares the stored owner with the authenticated Mini App owner, then calls
+Telegram `getBusinessConnection` only when that comparison succeeds. The
+result checks the returned connection ID, Telegram owner, `is_enabled`,
+`can_read_messages`, and `can_reply`, while the UI and API never expose IDs.
+No record or owner mismatch skips the Telegram lookup. Focused tests passed
+30/30; the full suite passed 157/157. Lint, typecheck, browser syntax, secret
+scan, and diff check also passed. Live Development verification is pending the
+next owner “Refresh status” after this branch deploys. No client message or AI
+request is part of the diagnostic.
+
+## Product requirement audit — voice input and owner notifications (2026-12-10)
+
+Requirements are recorded in [PRODUCT.md](PRODUCT.md); this audit does not
+change the active AI mission or implement these modules.
+
+- **Voice input — partially implemented.** `public/assistant-dashboard.js`
+  reuses one capture routine for the read-only assistant question, availability
+  command, and ledger-entry command. It requires a secure context plus the
+  browser's on-device `SpeechRecognition` capabilities (`available()` and
+  `processLocally`), inserts a transcript into the field, and asks the owner to
+  review it. There are no voice controls for client creation, notes, bookings,
+  reminders, manual finance entry, or customer-message drafts. No real-device
+  compatibility test inside Telegram Mini App on iOS or Android is recorded.
+  Browser support is partial and varies; keep typing as the fallback and verify
+  actual Telegram clients before claiming mobile compatibility.
+- **Owner Telegram notifications — not implemented.** Current Telegram Bot API
+  calls in `src/telegram/webhook-control.ts` include webhook inspection,
+  registration, disconnection, and read-only Business connection lookup. There is no notification sender, durable
+  delivery queue/outbox, event deduplication for notifications, delivery state,
+  or owner category preferences. Follow-up contacts are shown for owner review;
+  LUNA does not send reminders automatically. The only periodic server timer
+  found is privacy cleanup in `src/server.ts`.
+- **Required before owner notifications ship:** explicit owner bot-message
+  permission/onboarding; tenant-scoped notification preferences and event
+  identifiers; durable queued delivery, bounded retries, duplicate protection,
+  and delivery/failure status. Keep this separate from client messaging: no
+  automatic client replies or outreach are authorized by the owner-notification
+  requirement.
+
+Compatibility evidence checked 2026-12-10: Telegram documents Mini App WebView
+inspection for both iOS and Android, but that does not certify Web Speech API
+support. Current browser-compatibility references classify speech recognition
+as limited/partial and show no dependable Safari-on-iOS support. The code's
+stricter on-device API requirements make real-device tests essential. See
+[Telegram Mini Apps](https://core.telegram.org/bots/webapps),
+[MDN Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API),
+and [Can I Use: Speech Recognition](https://caniuse.com/speech-recognition).

@@ -111,6 +111,12 @@ export interface BusinessConnectionUpdateResult {
   applied: boolean;
 }
 
+export interface BusinessConnectionMappingRecord {
+  connectionId: string;
+  telegramUserId: string;
+  enabled: boolean;
+}
+
 export interface BusinessConnectionMappingRepository {
   applyBusinessConnectionUpdate(
     connectionId: string,
@@ -122,6 +128,9 @@ export interface BusinessConnectionMappingRepository {
   tenantForEnabledConnection(connectionId: string): Promise<string | undefined>;
   ownerForEnabledConnection(connectionId: string): Promise<string | undefined>;
   hasEnabledConnectionForWorkspace(workspaceId: string): Promise<boolean>;
+  latestBusinessConnectionForWorkspace(
+    workspaceId: string
+  ): Promise<BusinessConnectionMappingRecord | undefined>;
 }
 
 export interface BusinessChatAiRepository {

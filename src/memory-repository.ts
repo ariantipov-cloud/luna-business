@@ -923,6 +923,26 @@ export class MemoryTenantRepository implements TenantRepository {
     );
   }
 
+  async latestBusinessConnectionForWorkspace(workspaceId: string): Promise<{
+    connectionId: string;
+    telegramUserId: string;
+    enabled: boolean;
+  } | undefined> {
+    let latest: { connectionId: string; record: ConnectionRecord } | undefined;
+    for (const [connectionId, record] of this.state.connectionById) {
+      if (record.workspaceId !== workspaceId) continue;
+      if (latest === undefined || record.updatedAtMilliseconds > latest.record.updatedAtMilliseconds) {
+        latest = { connectionId, record };
+      }
+    }
+    if (latest === undefined) return undefined;
+    return {
+      connectionId: latest.connectionId,
+      telegramUserId: latest.record.telegramUserId,
+      enabled: latest.record.enabled
+    };
+  }
+
   async claimProcessedUpdate(
     updateId: number,
     eventType: TelegramEventType,

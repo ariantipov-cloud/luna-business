@@ -144,6 +144,65 @@ test("webhook status can inspect Telegram without a secret, but registration req
   await assert.rejects(controller.register());
 });
 
+test("getBusinessConnection verifies the saved ID, owner, enabled state and read/reply rights without a webhook URL", async () => {
+  let requestedConnectionId: unknown;
+  const controller = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async (input, init) => {
+      assert.match(String(input), /\/getBusinessConnection$/u);
+      requestedConnectionId = (JSON.parse(String(init?.body)) as Record<string, unknown>).business_connection_id;
+      return telegramResponse({
+        id: "synthetic:business/connection-001",
+        user: { id: Number(OWNER_ID) },
+        is_enabled: true,
+        rights: { can_read_messages: true, can_reply: false }
+      });
+    }
+  });
+
+  const result = await controller.businessConnection("synthetic:business/connection-001", OWNER_ID);
+
+  assert.equal(requestedConnectionId, "synthetic:business/connection-001");
+  assert.deepEqual(result, {
+    connectionMatches: true,
+    remoteOwnerMatchesSession: true,
+    enabled: true,
+    canReadMessages: true,
+    canReply: false
+  });
+
+  const otherOwnerController = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async () => telegramResponse({
+      id: "synthetic:business/connection-004",
+      user: { id: Number(OWNER_ID) + 1 },
+      is_enabled: false,
+      rights: { can_read_messages: false, can_reply: true }
+    })
+  });
+  assert.deepEqual(
+    await otherOwnerController.businessConnection("synthetic:business/connection-004", OWNER_ID),
+    {
+      connectionMatches: true,
+      remoteOwnerMatchesSession: false,
+      enabled: false,
+      canReadMessages: false,
+      canReply: true
+    }
+  );
+
+  const mismatchedIdController = createTelegramWebhookController({
+    botToken: BOT_TOKEN,
+    fetcher: async () => telegramResponse({
+      id: "synthetic:business/another-id",
+      user: { id: Number(OWNER_ID) },
+      is_enabled: true,
+      rights: { can_read_messages: true, can_reply: false }
+    })
+  });
+  await assert.rejects(mismatchedIdController.businessConnection("synthetic:business/requested-id", OWNER_ID));
+});
+
 async function createOwnerServer(fetcher: typeof fetch, initialSecret = WEBHOOK_SECRET) {
   const repository = new MemoryTenantRepository();
   assert.equal(await repository.createWorkspace(WORKSPACE_ID), true);
@@ -170,11 +229,148 @@ async function createOwnerServer(fetcher: typeof fetch, initialSecret = WEBHOOK_
   return {
     origin: `http://127.0.0.1:${address.port}`,
     ownerHeaders: { cookie: `luna_session=${SESSION_TOKEN}` },
+    repository,
     close: () => new Promise<void>((resolve, reject) => {
       server.close((error) => error === undefined ? resolve() : reject(error));
     })
   };
 }
+
+test("owner Telegram Business diagnostic checks the stored mapping and queries Telegram only for its saved ID", async (t) => {
+  await t.test("does not call Telegram when no Business connection is stored", async () => {
+    let telegramCalls = 0;
+    const app = await createOwnerServer(async () => {
+      telegramCalls += 1;
+      throw new Error("Unexpected Telegram request");
+    });
+    try {
+      const unauthorized = await fetch(`${app.origin}/api/owner/telegram/business-connection`);
+      assert.equal(unauthorized.status, 401);
+      assert.equal(telegramCalls, 0);
+
+      const response = await fetch(`${app.origin}/api/owner/telegram/business-connection`, {
+        headers: app.ownerHeaders
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        mappingPersisted: false,
+        storedOwnerMatchesSession: false,
+        storedEnabled: false,
+        remoteChecked: false,
+        connectionMatches: false,
+        remoteOwnerMatchesSession: false,
+        enabled: false,
+        canReadMessages: false,
+        canReply: false
+      });
+      assert.equal(telegramCalls, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("checks the exact stored connection and returns only safe status fields", async () => {
+    let requestedConnectionId: unknown;
+    const connectionId = "synthetic:business/connection-002";
+    const app = await createOwnerServer(async (input, init) => {
+      assert.match(String(input), /\/getBusinessConnection$/u);
+      requestedConnectionId = (JSON.parse(String(init?.body)) as Record<string, unknown>).business_connection_id;
+      return telegramResponse({
+        id: connectionId,
+        user: { id: Number(OWNER_ID) },
+        is_enabled: true,
+        rights: { can_read_messages: true, can_reply: false }
+      });
+    });
+    try {
+      await app.repository.applyBusinessConnectionUpdate(
+        connectionId, OWNER_ID, true, 800_001, Math.floor(Date.now() / 1_000)
+      );
+      const response = await fetch(`${app.origin}/api/owner/telegram/business-connection`, {
+        headers: app.ownerHeaders
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json() as Record<string, unknown>;
+      assert.deepEqual(body, {
+        mappingPersisted: true,
+        storedOwnerMatchesSession: true,
+        storedEnabled: true,
+        remoteChecked: true,
+        connectionMatches: true,
+        remoteOwnerMatchesSession: true,
+        enabled: true,
+        canReadMessages: true,
+        canReply: false
+      });
+      assert.equal(requestedConnectionId, connectionId);
+      assert.equal(JSON.stringify(body).includes(connectionId), false);
+      assert.equal(JSON.stringify(body).includes(OWNER_ID), false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("skips Telegram lookup when the stored owner differs from the current LUNA session", async () => {
+    let telegramCalls = 0;
+    const connectionId = "synthetic:business/connection-005";
+    const app = await createOwnerServer(async () => {
+      telegramCalls += 1;
+      throw new Error("Unexpected Telegram request");
+    });
+    try {
+      await app.repository.applyBusinessConnectionUpdate(
+        connectionId, OWNER_ID, true, 800_003, Math.floor(Date.now() / 1_000)
+      );
+      app.repository.latestBusinessConnectionForWorkspace = async () => ({
+        connectionId,
+        telegramUserId: "7001002",
+        enabled: true
+      });
+
+      const response = await fetch(`${app.origin}/api/owner/telegram/business-connection`, {
+        headers: app.ownerHeaders
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        mappingPersisted: true,
+        storedOwnerMatchesSession: false,
+        storedEnabled: true,
+        remoteChecked: false,
+        connectionMatches: false,
+        remoteOwnerMatchesSession: false,
+        enabled: false,
+        canReadMessages: false,
+        canReply: false
+      });
+      assert.equal(telegramCalls, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  await t.test("sanitizes Telegram errors for a saved Business connection", async () => {
+    const app = await createOwnerServer(async () => new Response(JSON.stringify({
+      ok: false,
+      error_code: 401,
+      description: `Unauthorized token ${BOT_TOKEN} synthetic connection detail`
+    }), { status: 401, headers: { "content-type": "application/json" } }));
+    try {
+      await app.repository.applyBusinessConnectionUpdate(
+        "synthetic:business/connection-003", OWNER_ID, true, 800_002, Math.floor(Date.now() / 1_000)
+      );
+      const response = await fetch(`${app.origin}/api/owner/telegram/business-connection`, {
+        headers: app.ownerHeaders
+      });
+      assert.equal(response.status, 502);
+      const body = await response.json() as { error: string };
+      assert.deepEqual(body, { error: "telegram_credentials_rejected" });
+      assert.equal(JSON.stringify(body).includes(BOT_TOKEN), false);
+      assert.equal(JSON.stringify(body).includes("synthetic connection detail"), false);
+    } finally {
+      await app.close();
+    }
+  });
+});
 
 test("owner webhook controls authenticate and enforce same-origin confirmation", async (t) => {
   await t.test("status reveals no token or secret and reports missing secret", async () => {
