@@ -28,7 +28,7 @@ The drill is limited to synthetic CI data. It does not configure or verify Railw
 
 ## Coordination and file overlap
 
-Mission 075 started in a separate worktree at `5f3874d170c09866a493b6c87b1f8437a032b839`, then was rebased before PR creation onto `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`, after Mission 074's code commit `b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8` and documentation commit `aa14e84`. The primary developer confirmed that Mission 074 edits client-note code, migration `0019_client_notes`, related repository/API/UI files and tests. Mission 075 did not edit those files or the primary checkout. The dispatcher was sent the confirmed overlap list and the requested later architecture update.
+Mission 075 started in a separate worktree at `5f3874d170c09866a493b6c87b1f8437a032b839`, then was rebased before PR creation onto `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`, after Mission 074's code commit `b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8` and documentation commit `aa14e84`. The primary developer confirmed that Mission 074 edited client-note code, migration `0019_client_notes`, related repository/API/UI files and tests. Mission 074 updated `docs/DEVELOPMENT.md`; Mission 075 left `docs/ARCHITECTURE.md` untouched, and the dispatcher received the confirmed overlap list and a request to insert the architecture note later without conflict.
 
 ## Verification
 
@@ -38,6 +38,8 @@ Mission 075 started in a separate worktree at `5f3874d170c09866a493b6c87b1f8437a
 - `pnpm test` on the final code base `aa14e84f71b8c3b2fdf4c671db8fd47b1509bd6d`: passed, 180/180 tests, including the four Mission 075 safety tests and Mission 074.
 - `pnpm check:secrets`: passed.
 - `git diff --check`: passed.
-- CI exposed two drill setup issues: the synthetic workspace seed omitted the required `public_slug`, and the Ubuntu 26 runner's default PostgreSQL 18 client was incompatible with the PostgreSQL 16 service. The fixture now supplies and verifies distinct valid slugs; the workflow pins Ubuntu 24.04, which includes PostgreSQL 16 tools, and checks both client versions before running. The latest CI run is pending.
+- Early CI attempts exposed a missing required workspace `public_slug` and a PostgreSQL client/service version mismatch. The fixture now supplies and verifies distinct valid slugs; the workflow pins Ubuntu 24.04 and checks the PostgreSQL 16 client versions before running.
+- Dedicated backup/restore workflow run 5 passed on PostgreSQL 16.16: safety tests passed 4/4, the custom-format backup restored successfully, and schema plus synthetic rows matched. [Run details](https://github.com/ariantipov-cloud/luna-business/actions/runs/48566809652).
+- General GitHub Actions CI run 142 passed.
 - Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service.
 - Railway and Production were not accessed or tested.
