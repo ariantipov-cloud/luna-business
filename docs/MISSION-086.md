@@ -12,8 +12,10 @@ Live campaign drafts and campaign ideas now receive an additional local check:
 when a percentage is presented with discount or savings language, that exact
 percentage must appear in an explicit owner-authored discount statement or,
 for campaign drafts, in the selected service's structured discount field.
-Unsupported output is withheld through the existing safe error; LUNA does not
-retry or switch providers. Mock previews and cost quotes are unchanged.
+Discount mentions negated in the same owner-authored sentence do not grant
+approval. Unsupported output is withheld through the existing safe error;
+LUNA does not retry or switch providers. Mock previews and cost quotes are
+unchanged.
 
 ## Privacy, consent, and cost
 
@@ -26,9 +28,10 @@ the owner-facing message warns that credits may have been used.
 
 Synthetic regression cases cover both OpenAI and xAI campaign adapters,
 owner-configured and explicitly written discounts, unrelated digits in names
-and service details, Russian discount wording, campaign-idea output, and the
-authenticated ideas API withholding rejected text. No live provider, Telegram,
-customer data, deployment, or merge is involved.
+and service details, English/Russian negation, Russian discount wording,
+campaign-idea output, and the authenticated ideas API withholding rejected
+text. No live provider, Telegram, customer data, deployment, or merge is
+involved.
 
 Focused marketing and API-error tests passed 24/24; the full suite passed
 179/179. Lint, typecheck, browser syntax, secret scan, and whitespace checks

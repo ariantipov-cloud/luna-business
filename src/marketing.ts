@@ -967,6 +967,7 @@ function campaignNumericClaimsGrounded(draft: string, brief: MarketingBrief): bo
 
 const DISCOUNT_PERCENT_PATTERN = /(\d+(?:[.,]\d+)?)\s*(?:%|percent(?:age)?(?!\p{L})|процент(?:а|ов)?(?!\p{L}))/giu;
 const DISCOUNT_TERMS = /\b(?:discount(?:s|ed|ing)?|save(?:s|d|ing)?|savings?|off|deal|offer|promo(?:tion)?|sale|reduction|reduced|less|lower)\b|скид\p{L}*|эконом\p{L}*|акци\p{L}*|сниж\p{L}*|дешевл\p{L}*|выгод\p{L}*|меньш\p{L}*|ниже/iu;
+const DISCOUNT_NEGATION_TERMS = /\b(?:no|not|never|without|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|can't|cannot)\b|(?<!\p{L})(?:не|нет|без|никогда)(?!\p{L})/iu;
 const SENTENCE_BOUNDARY_PATTERN = /[\r\n;!?]|\.(?=\s)/gu;
 
 function discountPercentagesInOwnerText(texts: readonly string[]): Set<string> {
@@ -977,6 +978,7 @@ function discountPercentagesInOwnerText(texts: readonly string[]): Set<string> {
       if (raw === undefined || !hasDiscountTermInSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) {
         continue;
       }
+      if (hasNegationInDiscountSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
       const value = Number(raw.replace(",", "."));
       if (Number.isFinite(value)) approved.add(String(value));
     }
@@ -1016,6 +1018,16 @@ function hasDiscountTermInSentence(text: string, claimStart: number, claimEnd: n
     if (index < claimStart) sentenceStart = index + boundary[0].length;
   }
   return DISCOUNT_TERMS.test(text.slice(sentenceStart));
+}
+
+function hasNegationInDiscountSentence(text: string, claimStart: number, claimEnd: number): boolean {
+  let sentenceStart = 0;
+  for (const boundary of text.matchAll(SENTENCE_BOUNDARY_PATTERN)) {
+    const index = boundary.index ?? 0;
+    if (index >= claimEnd) return DISCOUNT_NEGATION_TERMS.test(text.slice(sentenceStart, index));
+    if (index < claimStart) sentenceStart = index + boundary[0].length;
+  }
+  return DISCOUNT_NEGATION_TERMS.test(text.slice(sentenceStart));
 }
 
 function createMockDraft(brief: MarketingBrief): string {

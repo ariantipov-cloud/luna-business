@@ -471,9 +471,10 @@ These are deterministic filters, not semantic fact verification. The
 percentage-discount filter has a bounded English/Russian vocabulary; it does
 not reliably detect fixed-amount offers, every language, spelled-out numbers,
 wrong service-to-offer association, or other unsupported claims. Owner review
-remains required. Mission 086's automated checks use synthetic provider
-responses; no paid provider request, Telegram call, deployment, or merge was
-performed.
+remains required. Explicitly negated percentage mentions in a source sentence
+do not authorize an offer. Mission 086's automated checks use synthetic
+provider responses; no paid provider request, Telegram call, deployment, or
+merge was performed.
 
 ## Critical decisions before the current architecture is considered stable
 
