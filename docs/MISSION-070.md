@@ -1,7 +1,6 @@
 # Mission 070 — Durable workspace events and recoverable attention refresh
 
-Status: implementation and local verification complete; CI and automatic
-Development deployment are recorded in `docs/DEVELOPMENT.md` after push.
+Status: complete in Development; the PR remains draft and unmerged.
 
 ## Scope
 
@@ -49,11 +48,13 @@ instances claim work with `FOR UPDATE SKIP LOCKED`.
 ## Verification
 
 The full local suite passed 168/168. Lint, typecheck, browser syntax, secret
-scan, and `git diff --check` passed. CI, automatic Development deployment, and
-read-only health status are recorded in `docs/DEVELOPMENT.md` after push. The
-new focused tests cover transaction
+scan, and `git diff --check` passed. The new focused tests cover transaction
 rollback, idempotency, worker restart recovery, bounded retry/dead-letter
-behavior, tenant checks, and the count-only snapshot.
+behavior, tenant checks, and the count-only snapshot. GitHub CI passed, Railway
+Development applied migration `0016_workspace_event_outbox`, and `/health` and
+`/owner` returned HTTP 200. The Development API and PostgreSQL are online with
+no pending work. No paid AI or Telegram request was made; Production was not
+touched. See `docs/DEVELOPMENT.md` for commit, CI, and deployment identifiers.
 
 ## Rollback
 

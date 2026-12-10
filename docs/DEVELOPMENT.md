@@ -343,9 +343,14 @@ with bounded backoff up to five attempts. It rebuilds an internal count-only
 attention snapshot; the owner API continues to calculate its visible summary
 from current records. No new service, AI/Telegram call, customer message, or
 notification delivery was added. The full local suite passed 168/168; lint,
-typecheck, browser syntax, secret scan, and `git diff --check` passed. No paid
-AI or Telegram request was made. CI and automatic Development deployment are
-pending the push of this mission; read-only health will be checked afterward.
+typecheck, browser syntax, secret scan, and `git diff --check` passed. GitHub
+Actions CI run `48538423972` passed for commit
+`2925685598d863a3d13bfba302935b88149c1089`. Railway Development deployment
+`26ab0dd8-d7f4-40c3-9214-f29c60dc6f1c` succeeded and applied migration
+`0016_workspace_event_outbox`. The API and PostgreSQL are online with no
+failures or pending work; `/health` and `/owner` returned HTTP 200. PR #19
+remains draft and unmerged. No paid AI or Telegram request was made; Production
+and NEXUS were not touched.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
