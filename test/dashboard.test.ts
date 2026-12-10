@@ -218,11 +218,13 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(assistantScriptText, /processLocally = true/);
     assert.match(assistantScriptText, /Recognition\.available/);
     assert.match(assistantScriptText, /Recognition\.install/);
+    assert.match(assistantScriptText, /export function handleClientListLoadFailure/);
     const ownerDashboardScript = await fetch(`${origin}/owner-dashboard.js`);
     assert.equal(ownerDashboardScript.status, 200);
     const ownerDashboardScriptText = await ownerDashboardScript.text();
     assert.match(ownerDashboardScriptText, /from \"\.\/ai-provider-selection\.js\"/);
     assert.match(ownerDashboardScriptText, /from "\.\/ai-usage-summary\.js"/);
+    assert.match(ownerDashboardScriptText, /from "\.\/assistant-dashboard\.js"/);
     assert.match(ownerDashboardScriptText, /loadAiUsageSummary\(\)/);
     assert.match(ownerDashboardScriptText, /requestJson\(\"\/api\/owner\/attention\"\)/);
     assert.match(ownerDashboardScriptText, /Confirmed appointments in the next 24 hours/);
@@ -233,6 +235,7 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(ownerDashboardScriptText, /ownerAssistant\.refreshVoiceButtons\(\)/);
     assert.match(ownerDashboardScriptText, /ownerAssistant\.voiceInputInProgress\(\)/);
     assert.match(ownerDashboardScriptText, /function preserveClientNoteDraftsAndStopVoice\(\)/);
+    assert.match(ownerDashboardScriptText, /handleClientListLoadFailure\(\{\s*sessionActive: authenticated && !sessionExpired/);
     assert.match(ownerDashboardScriptText, /ownerAssistant\.voiceInputControlsWithin\(clientList\)/);
     assert.match(ownerDashboardScriptText, /ownerAssistant\.stopVoiceInputForTarget\(\s*clientList/);
     assert.match(ownerDashboardScriptText, /pendingClientNoteDrafts\.set\(clientId, noteInput\.value\)/);
@@ -243,7 +246,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(ownerDashboardScriptText, /card\.dataset\.clientId = client\.clientId/);
     assert.match(ownerDashboardScriptText, /noteVoiceStatus\.textContent = "Unsaved note text was restored after the client list refreshed/);
     assert.match(ownerDashboardScriptText, /function renderClients\(\) \{\s*preserveClientNoteDraftsAndStopVoice\(\);\s*clientList\.replaceChildren\(\)/);
-    assert.match(ownerDashboardScriptText, /catch \(error\) \{\s*preserveClientNoteDraftsAndStopVoice\(\);\s*renderLoadError\(clientList/);
+    const loadClientsHandler = ownerDashboardScriptText.match(/async function loadClients\(append = false\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+    assert.match(loadClientsHandler, /handleClientListLoadFailure/);
+    assert.match(loadClientsHandler, /sessionActive: authenticated && !sessionExpired/);
+    assert.match(loadClientsHandler, /if \(!showLoadError\) return/);
     assert.match(ownerDashboardScriptText, /data-client-note-form/);
     assert.match(ownerDashboardScriptText, /if \(pendingClientNoteDrafts\.size > 0\) return true/);
     const voiceButtonBinding = ownerDashboardScriptText.match(/function wireVoiceInputButton\([\s\S]*?\n\}/)?.[0] ?? "";

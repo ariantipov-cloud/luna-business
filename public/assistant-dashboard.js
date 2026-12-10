@@ -5,6 +5,24 @@ import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
 const PROVIDER_NAMES = { openai: "OpenAI", xai: "Grok" };
 const VOICE_HIDDEN_STATUS = "Dictation stopped because this page was hidden. Text already in the field is unchanged.";
 
+export function handleClientListLoadFailure({
+  sessionActive,
+  clearPendingDrafts,
+  stopVoiceInput,
+  preserveDrafts,
+  renderError
+}) {
+  if (!sessionActive) {
+    clearPendingDrafts();
+    stopVoiceInput();
+    return false;
+  }
+
+  preserveDrafts();
+  renderError();
+  return true;
+}
+
 export function createVoiceInputController({
   language: voiceLanguage,
   getRecognition,

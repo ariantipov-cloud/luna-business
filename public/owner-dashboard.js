@@ -7,7 +7,7 @@ import {
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
 import { shareMarketingContent } from "./marketing-sharing.js";
-import { createAssistantDashboard } from "./assistant-dashboard.js";
+import { createAssistantDashboard, handleClientListLoadFailure } from "./assistant-dashboard.js";
 import {
   createAiIdempotencyManager,
   fetchAiRequestWithIdempotency,
@@ -1674,8 +1674,14 @@ async function loadClients(append = false) {
       ? result.nextOffset : null;
     renderClients();
   } catch (error) {
-    preserveClientNoteDraftsAndStopVoice();
-    renderLoadError(clientList, "Could not load client cards.", () => loadClients(false));
+    const showLoadError = handleClientListLoadFailure({
+      sessionActive: authenticated && !sessionExpired,
+      clearPendingDrafts: () => pendingClientNoteDrafts.clear(),
+      stopVoiceInput: () => ownerAssistant.stopVoiceInput("Dictation stopped because the owner session is no longer active."),
+      preserveDrafts: preserveClientNoteDraftsAndStopVoice,
+      renderError: () => renderLoadError(clientList, "Could not load client cards.", () => loadClients(false))
+    });
+    if (!showLoadError) return;
     showApiFailure("Loading clients", error);
   }
 }
