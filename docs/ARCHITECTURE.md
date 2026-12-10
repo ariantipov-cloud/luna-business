@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 063. This is an evidence-based audit, not a production
+2026-12-10 through Mission 064. This is an evidence-based audit, not a production
 certification.
 Mission 063 removes an undocumented ASCII/64-character assumption from
 Telegram Business connection IDs. Application validation now treats them as
@@ -13,6 +13,18 @@ was inspected. CI #108 passed; Railway Development deployment
 `7d668b92-bd21-4c63-9723-44153e36193e` applied migration `0015`, and its
 `/health` and `/owner` pages returned HTTP 200. The service is healthy with no
 pending Development work; Production was not touched.
+Mission 064 audits provider-bound data in the owner AI workflows and the
+separate Telegram Business message path. Owner routes scope business facts to
+the authenticated workspace and avoid fetching client names/contact details
+for provider context; arbitrary owner-authored text can still include personal
+information, so exact-payload review remains necessary. Business-chat dispatch
+requires provider-specific per-chat consent and a final consent check. The
+current Development owner status still shows no workspace mapping. Sampled
+webhook HTTP 200 responses and the absence of a redacted connection-event log
+do not establish that a valid Telegram connection update was processed,
+because access logs omit update type/body. This is a documentation-only audit;
+no provider call, customer message, code change, or deployment occurred. See
+[Mission 064](MISSION-064.md).
 Mission 053 adds per-connection Telegram Business update watermarks and disabled
 connection tombstones. Synthetic checks cover stale enable-after-disable
 ordering and the documented weekly update-ID reset. The full local suite passed

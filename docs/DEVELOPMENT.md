@@ -180,3 +180,16 @@ mode, not a confirmed explanation for the owner's unlinked live chat.
 GitHub Actions CI #108 passed. Railway Development deployment
 `7d668b92-bd21-4c63-9723-44153e36193e` succeeded, applied migration `0015`,
 and served `/health` and `/owner` with HTTP 200.
+
+## Mission 064 — AI data-flow and Telegram mapping review
+
+[Mission 064](MISSION-064.md) records a read-only privacy-boundary audit of
+owner-triggered AI workflows and Telegram Business inbound processing. The
+review found that owner workflows use workspace-scoped business facts and do
+not fetch client names or contacts for provider context; owner-authored text
+can still contain personal information and must be reviewed in the exact-data
+preview. The separate Business-chat path requires provider-specific per-chat
+consent and rechecks it before dispatch. The Development owner status still
+shows the Business account unmapped; webhook HTTP 200 responses did not prove
+that a connection update was processed. No code, schema, or runtime behavior
+changed, and no provider request or customer message was sent.
