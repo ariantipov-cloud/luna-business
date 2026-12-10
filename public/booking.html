@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Request a booking</title>
+  <link rel="stylesheet" href="/booking.css">
+  <script src="/booking.js" defer></script>
+</head>
+<body>
+  <main class="booking-shell">
+    <header class="booking-header">
+      <a class="booking-brand" href="/" aria-label="LUNA Business home">LUNA</a>
+      <p class="eyebrow">SERVICE BOOKING</p>
+    </header>
+
+    <section class="booking-card" aria-labelledby="booking-title">
+      <h1 id="booking-title">Request a booking</h1>
+      <p class="intro-copy">Choose a service and a preferred time. Your request is not confirmed until the service owner approves it.</p>
+
+      <p id="booking-status" class="notice" role="status" aria-live="polite">Loading available services…</p>
+
+      <form id="booking-form" class="form-stack" hidden>
+        <label>Service
+          <select id="booking-service" name="publicServiceId" required></select>
+        </label>
+        <p id="booking-service-summary" class="field-hint"></p>
+
+        <div class="field-row">
+          <label>Preferred date<input id="booking-date" name="date" type="date" required></label>
+          <label>Preferred time<input id="booking-time" name="time" type="time" required></label>
+        </div>
+
+        <label>Your name<input name="clientName" type="text" maxlength="100" required autocomplete="name"></label>
+        <label>Contact method
+          <select id="booking-contact-method" name="contactMethod" required>
+            <option value="email">Email</option>
+            <option value="phone">Phone</option>
+          </select>
+        </label>
+        <label id="booking-contact-label">Email address
+          <input id="booking-contact-value" name="contactValue" type="email" maxlength="254" required autocomplete="email">
+        </label>
+
+        <section class="consent-card" aria-labelledby="booking-consent-title">
+          <h2 id="booking-consent-title">Booking request and privacy</h2>
+          <p id="booking-consent-purpose" class="field-hint"></p>
+          <details>
+            <summary>What is stored and how can I withdraw?</summary>
+            <ul id="booking-consent-fields" class="field-hint"></ul>
+            <p id="booking-consent-revocation" class="field-hint"></p>
+          </details>
+          <label class="checkbox-row">
+            <input name="consent" type="checkbox" value="yes" required>
+            <span>I agree to the booking request purpose described above.</span>
+          </label>
+          <p class="field-hint">Your booking details go to the service owner for this request. This form does not send your details to OpenAI, Grok, or another AI provider.</p>
+        </section>
+
+        <section class="consent-card" aria-labelledby="booking-follow-up-title">
+          <h2 id="booking-follow-up-title">Optional follow-up after a visit</h2>
+          <p id="booking-follow-up-purpose" class="field-hint"></p>
+          <p id="booking-follow-up-retention" class="field-hint"></p>
+          <p id="booking-follow-up-revocation" class="field-hint"></p>
+          <label class="checkbox-row">
+            <input id="booking-follow-up-consent" name="followUpConsent" type="checkbox" value="yes">
+            <span>I agree to this separate follow-up purpose. This is optional.</span>
+          </label>
+        </section>
+
+        <p class="field-hint">The owner will contact you using the method you chose. No payment is taken here.</p>
+        <button id="booking-submit" class="button button-primary" type="submit">Send booking request</button>
+      </form>
+
+      <section id="booking-success" class="booking-success" aria-labelledby="booking-success-title" tabindex="-1" hidden>
+        <h2 id="booking-success-title">Request sent</h2>
+        <p>The service owner will review your request. Your appointment is not confirmed yet.</p>
+        <p>Save this private code. LUNA shows it only once. You can use it to stop follow-up reminders without cancelling the booking, or withdraw the booking and remove your contact details.</p>
+        <div class="token-row">
+          <code id="booking-revocation-token"></code>
+          <button id="copy-booking-token" class="button button-quiet" type="button">Copy code</button>
+        </div>
+        <p><a href="/booking/follow-up-opt-out">Stop follow-up reminders</a></p>
+        <a href="/booking/revoke">Withdraw the booking request</a>
+      </section>
+    </section>
+    <footer class="booking-footer">LUNA Business</footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,18 @@
+ALTER TABLE business_chat_ai_suggestions
+  ADD CONSTRAINT business_chat_ai_suggestions_rollback_guard CHECK (FALSE) NOT VALID;
+ALTER TABLE business_chat_ai_suggestions
+  VALIDATE CONSTRAINT business_chat_ai_suggestions_rollback_guard;
+ALTER TABLE business_chat_ai_suggestions
+  DROP CONSTRAINT business_chat_ai_suggestions_rollback_guard;
+
+ALTER TABLE business_chat_ai_consents
+  ADD CONSTRAINT business_chat_ai_consents_rollback_guard CHECK (FALSE) NOT VALID;
+ALTER TABLE business_chat_ai_consents
+  VALIDATE CONSTRAINT business_chat_ai_consents_rollback_guard;
+ALTER TABLE business_chat_ai_consents
+  DROP CONSTRAINT business_chat_ai_consents_rollback_guard;
+
+DROP INDEX business_chat_ai_suggestions_workspace_created_idx;
+DROP INDEX business_chat_ai_suggestions_workspace_expiry_idx;
+DROP TABLE business_chat_ai_suggestions;
+DROP TABLE business_chat_ai_consents;

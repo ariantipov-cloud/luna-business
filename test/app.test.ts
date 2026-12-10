@@ -21,6 +21,7 @@ test("serves health and validates webhook, initData, and booking routes locally"
     botToken: SYNTHETIC_BOT_TOKEN,
     botUsername: "example_business_bot",
     repository,
+    onTelegramBusinessMessageDiagnostic: () => { throw new Error("synthetic diagnostic failure"); },
     nowSeconds: () => 1_800_000_000
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -34,7 +35,7 @@ test("serves health and validates webhook, initData, and booking routes locally"
   try {
     const health = await fetch(`${origin}/health`);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { status: "ok", mode: "synthetic-foundation" });
+    assert.deepEqual(await health.json(), { status: "ok" });
 
     const unauthorized = await fetch(`${origin}/telegram/webhook`, {
       method: "POST",

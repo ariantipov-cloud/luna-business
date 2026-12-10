@@ -18,7 +18,8 @@ ALTER TABLE booking_requests
       AND revoked_at IS NULL AND revocation_token_hash IS NOT NULL)
     OR
     (status = 'confirmed' AND service_id IS NOT NULL AND preferred_at IS NOT NULL AND preferred_offset_minutes IS NOT NULL
-      AND client_name IS NOT NULL AND contact_method IS NOT NULL AND contact_value IS NOT NULL
+      AND ((client_name IS NOT NULL AND contact_method IS NOT NULL AND contact_value IS NOT NULL)
+        OR (client_name IS NULL AND contact_method IS NULL AND contact_value IS NULL))
       AND revoked_at IS NULL AND revocation_token_hash IS NULL)
     OR
     (status = 'revoked' AND service_id IS NULL AND preferred_at IS NULL AND preferred_offset_minutes IS NULL

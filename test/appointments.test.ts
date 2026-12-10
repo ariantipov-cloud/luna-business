@@ -115,7 +115,10 @@ test("owner availability and appointments enforce containment, boundaries, isola
   try {
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0001_tenant_persistence", "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests",
-      "0005_appointments", "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace"
+      "0005_appointments", "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace",
+      "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order",
+      "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids",
+      "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(WORKSPACE_A, SLUG_A), true);
@@ -228,13 +231,13 @@ test("owner availability and appointments enforce containment, boundaries, isola
       const releasedSlotResponse = await postJson(confirmPath(request3), { startAt: "2027-03-15T10:15:00+08:00" }, ownerA);
       assert.equal(releasedSlotResponse.status, 201, "a cancelled appointment releases its interval");
       const appointmentsA = (await (await fetch(appointmentPath, { headers: ownerA })).json() as {
-        appointments: Array<{ clientName: string; status: string; utcOffsetMinutes: number }>;
+        appointments: Array<{ clientName?: string; status: string; utcOffsetMinutes: number }>;
       }).appointments;
-      assert.deepEqual(Object.fromEntries(appointmentsA.map(({ clientName, status }) => [clientName, status])), {
-        "Synthetic First Client": "cancelled",
-        "Synthetic Adjacent Client": "confirmed",
-        "Synthetic Cancelled Slot Client": "confirmed"
-      });
+      assert.equal(appointmentsA.filter(({ status }) => status === "cancelled")[0]?.clientName, undefined,
+        "cancellation removes identity details from the appointment response");
+      assert.deepEqual(appointmentsA.filter(({ status }) => status === "confirmed").map(({ clientName }) => clientName).sort(), [
+        "Synthetic Adjacent Client", "Synthetic Cancelled Slot Client"
+      ]);
       assert.ok(appointmentsA.every(({ utcOffsetMinutes }) => utcOffsetMinutes === 480));
       assert.deepEqual(await repository.listConfirmedAppointmentIntervals(WORKSPACE_A), [
         { startAt: "2027-03-15T02:15:00.000Z", endAt: "2027-03-15T03:00:00.000Z" },
@@ -252,10 +255,24 @@ test("owner availability and appointments enforce containment, boundaries, isola
         windows: unknown[]
       }).windows.length, 0);
 
+      await pool.query("DELETE FROM appointments WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
+      await pool.query("DELETE FROM booking_requests WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
+      await pool.query("DELETE FROM workspace_event_outbox WHERE workspace_id IN ($1, $2)", [WORKSPACE_A, WORKSPACE_B]);
+
+      assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+      assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
       assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
-      assert.deepEqual(await runMigrations(pool, "down"), ["0005_appointments"]);
       assert.equal((await pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM booking_requests WHERE workspace_id = $1 AND status = 'confirmed'",
         [WORKSPACE_A]

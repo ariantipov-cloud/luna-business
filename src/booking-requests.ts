@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 export const BOOKING_CONSENT_NOTICE = {
-  version: "booking-request-v2",
+  version: "booking-request-v3",
   purpose: "To let the service owner review and respond to this booking request using the contact method you choose.",
   fieldsStored: [
     "The selected active service, referenced internally by its database ID and publicly by an opaque service ID.",
@@ -9,11 +9,44 @@ export const BOOKING_CONSENT_NOTICE = {
     "Your name.",
     "One contact method (email or phone) and its value.",
     "This consent notice version and the server-recorded time of consent.",
-    "Operational metadata: an opaque request ID, workspace reference, request status, creation and revocation timestamps, and a SHA-256 hash of your one-time revocation token while it remains usable.",
+    "Operational metadata: an opaque request ID, workspace reference, request status, creation and revocation timestamps, and a SHA-256 hash of your private code while the booking can still be withdrawn.",
     "If the owner confirms your request, the appointment service and calendar interval may remain after revocation so the owner can keep an anonymous operational calendar record."
   ],
-  howToRevoke: "Keep the one-time revocation token shown after submission. Submit it to POST /api/public/booking-requests/revoke. Revocation removes your name and contact method/value. It also removes the selected service and preferred date/time from a pending request, which disappears from the owner's pending list. If the owner already confirmed an appointment, its service and calendar interval may remain on the owner's calendar as non-identifying operational metadata, without your name or contact. The request ID, workspace reference, status, consent version/time, and creation/revocation timestamps remain as non-identifying operational metadata. The one-time token is stored only as a SHA-256 hash, shown only once, and invalid after use. Luna Business never sends it through another channel."
+  howToRevoke: "Save the private code shown once after submission. Use it at /booking/revoke to withdraw the request and remove your name and contact details. If you separately opted into follow-up, the same code can stop those reminders at /booking/follow-up-opt-out without cancelling the booking. The code is stored only as a SHA-256 hash and remains usable for full withdrawal until you withdraw the booking. If the appointment was already confirmed, its service and calendar interval may remain as non-identifying operational metadata. LUNA Business never sends the code through another channel."
 } as const;
+
+export const BOOKING_FOLLOW_UP_CONSENT_NOTICE = {
+  version: "booking-follow-up-v1",
+  purpose: "Allow the service owner to keep your name and chosen contact method after a completed visit so they can prepare a return-visit reminder for their own review. LUNA does not send messages automatically and does not send your name or contact details to an AI provider.",
+  retention: "If you opt in, your name and contact details for this booking are kept until 12 months after this appointment's scheduled end. If you book again, you can give separate consent for that new request; it does not extend this booking's retention period. Cancelling or withdrawing the booking removes the follow-up consent.",
+  howToRevoke: "Use the private code shown after submission on /booking/follow-up-opt-out to stop reminders without cancelling the booking. You can use the same code on /booking/revoke to withdraw the booking and remove your name and contact details entirely."
+} as const;
+
+export type FollowUpConsentStatus = "not_given" | "active" | "revoked" | "expired";
+
+export interface FollowUpContactRecord {
+  requestId: string;
+  appointmentId: string;
+  serviceId: string;
+  clientName: string;
+  contactMethod: BookingContactMethod;
+  contactValue: string;
+  serviceTitle: string;
+  completedAt: string;
+  expiresAt: string;
+}
+
+export function followUpExpiryAfterVisit(visitEndAt: string): string | undefined {
+  const milliseconds = Date.parse(visitEndAt);
+  if (!Number.isFinite(milliseconds)) return undefined;
+  const expiresAt = new Date(milliseconds);
+  const targetYear = expiresAt.getUTCFullYear() + 1;
+  const month = expiresAt.getUTCMonth();
+  const day = expiresAt.getUTCDate();
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, month + 1, 0)).getUTCDate();
+  expiresAt.setUTCFullYear(targetYear, month, Math.min(day, daysInTargetMonth));
+  return expiresAt.toISOString();
+}
 
 export type BookingContactMethod = "email" | "phone";
 
@@ -28,6 +61,8 @@ export interface BookingRequestInput {
   consentVersion: string;
   consentedAtSeconds: number;
   revocationTokenHash: string;
+  followUpConsentVersion?: string;
+  followUpConsentedAtSeconds?: number;
 }
 
 export interface BookingRequestOwnerRecord {
@@ -43,6 +78,7 @@ export interface BookingRequestOwnerRecord {
   consentedAt: string;
   createdAt: string;
   status: "pending";
+  followUpConsentStatus: FollowUpConsentStatus;
 }
 
 const REQUEST_ID_PATTERN = /^br-[a-f0-9]{32}$/;
@@ -55,7 +91,9 @@ const REQUEST_FIELDS = new Set([
   "contactMethod",
   "contactValue",
   "consent",
-  "consentVersion"
+  "consentVersion",
+  "followUpConsent",
+  "followUpConsentVersion"
 ]);
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -119,8 +157,13 @@ export function parseBookingRequestInput(value: unknown): Omit<BookingRequestInp
   "requestId" | "consentedAtSeconds" | "revocationTokenHash"> | undefined {
   if (!isObject(value) || !hasOnlyFields(value) || value.consent !== true ||
       value.consentVersion !== BOOKING_CONSENT_NOTICE.version ||
+      (value.followUpConsent !== undefined && typeof value.followUpConsent !== "boolean") ||
       typeof value.publicServiceId !== "string" || !PUBLIC_SERVICE_ID_PATTERN.test(value.publicServiceId) ||
       !validDateTime(value.preferredAt)) return undefined;
+  const followUpConsent = value.followUpConsent === true;
+  if (followUpConsent
+    ? value.followUpConsentVersion !== BOOKING_FOLLOW_UP_CONSENT_NOTICE.version
+    : value.followUpConsentVersion !== undefined) return undefined;
   const clientName = normalizedName(value.clientName);
   const contact = normalizedContact(value.contactMethod, value.contactValue);
   if (clientName === undefined || contact === undefined) return undefined;
@@ -131,7 +174,8 @@ export function parseBookingRequestInput(value: unknown): Omit<BookingRequestInp
     clientName,
     contactMethod: contact.method,
     contactValue: contact.value,
-    consentVersion: BOOKING_CONSENT_NOTICE.version
+    consentVersion: BOOKING_CONSENT_NOTICE.version,
+    ...(followUpConsent ? { followUpConsentVersion: BOOKING_FOLLOW_UP_CONSENT_NOTICE.version } : {})
   };
 }
 

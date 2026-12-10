@@ -42,7 +42,13 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       "0005_appointments",
       "0006_confirmed_revocation",
       "0007_manual_ledger",
-      "0008_marketing_workspace"
+      "0008_marketing_workspace",
+      "0009_booking_follow_up_consent",
+      "0010_business_chat_ai",
+      "0011_ai_usage_budget",
+      "0012_business_chat_update_order",
+      "0013_business_chat_consent_v3",
+      "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
     assert.deepEqual(await runMigrations(pool, "up"), []);
     const repository = createPostgresTenantRepository(pool);
@@ -54,10 +60,15 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     assert.equal(await repository.bindOwner("700000002", "tenant_demo_002"), true);
 
     assert.equal((await processTelegramUpdate(syntheticConnectionUpdate, repository)).status, "accepted");
+    assert.equal(await repository.hasEnabledConnectionForWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.hasEnabledConnectionForWorkspace("tenant_demo_002"), false);
     const crossTenantAttempt = structuredClone(syntheticConnectionUpdate);
     crossTenantAttempt.update_id = 100_040;
     crossTenantAttempt.business_connection.user.id = 700_000_002;
-    assert.deepEqual(await processTelegramUpdate(crossTenantAttempt, repository), { status: "ignored" });
+    assert.deepEqual(await processTelegramUpdate(crossTenantAttempt, repository), {
+      status: "ignored",
+      connectionDiagnostic: { result: "unmapped" }
+    });
     assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
     await assert.rejects(pool.query(
       `INSERT INTO business_connections (connection_id, telegram_user_id, workspace_id, is_enabled)
@@ -68,16 +79,22 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
     const expectedColumns = new Map([
       ["workspaces", ["created_at", "public_slug", "workspace_id"]],
       ["telegram_owner_bindings", ["created_at", "telegram_user_id", "workspace_id"]],
-      ["business_connections", ["connection_id", "is_enabled", "telegram_user_id", "updated_at", "workspace_id"]],
+      ["business_connections", ["connection_id", "is_enabled", "last_update_id", "telegram_user_id", "updated_at", "workspace_id"]],
       ["processed_updates", ["connection_id", "event_type", "processed_at", "update_id"]],
       ["owner_sessions", ["created_at", "expires_at", "revoked_at", "telegram_user_id", "token_hash", "workspace_id"]],
       ["services", ["created_at", "currency", "description", "duration_minutes", "is_active", "price_minor", "public_service_id", "service_id", "title", "updated_at", "workspace_id"]],
-      ["booking_requests", ["client_name", "consent_version", "consented_at", "contact_method", "contact_value", "created_at", "preferred_at", "preferred_offset_minutes", "request_id", "revocation_token_hash", "revoked_at", "service_id", "status", "workspace_id"]],
+      ["booking_requests", ["client_name", "consent_version", "consented_at", "contact_method", "contact_value", "created_at", "follow_up_consent_status", "follow_up_consent_version", "follow_up_consented_at", "follow_up_expires_at", "follow_up_revoked_at", "preferred_at", "preferred_offset_minutes", "request_id", "revocation_token_hash", "revoked_at", "service_id", "status", "workspace_id"]],
       ["availability_windows", ["created_at", "ends_at", "starts_at", "window_id", "workspace_id"]],
-      ["appointments", ["appointment_id", "cancelled_at", "created_at", "end_at", "request_id", "service_id", "start_at", "status", "utc_offset_minutes", "workspace_id"]],
+      ["appointments", ["appointment_id", "cancelled_at", "completed_at", "created_at", "end_at", "request_id", "service_id", "start_at", "status", "utc_offset_minutes", "workspace_id"]],
       ["ledger_entries", ["amount_minor", "business_date", "category", "created_at", "currency", "description", "entry_id", "kind", "updated_at", "workspace_id"]],
       ["marketing_brand_profiles", ["brand_voice", "business_name", "business_summary", "constraints_text", "default_audience", "updated_at", "workspace_id"]],
-      ["marketing_campaigns", ["brief", "campaign_id", "created_at", "draft", "feedback_note", "feedback_rating", "feedback_updated_at", "provider", "workspace_id"]]
+      ["marketing_campaigns", ["brief", "campaign_id", "created_at", "draft", "feedback_note", "feedback_rating", "feedback_updated_at", "provider", "workspace_id"]],
+      ["business_chat_ai_consents", ["chat_hash", "client_label", "connection_id", "consent_version", "expires_at", "granted_at", "granted_message_id", "provider", "workspace_id"]],
+      ["business_chat_ai_consent_commands", ["chat_hash", "connection_id", "expires_at", "last_message_id", "workspace_id"]],
+      ["business_chat_ai_suggestions", ["agreed_price", "booking_status", "chat_hash", "client_label", "connection_id", "created_at", "expires_at", "provider", "service_request", "source_fingerprint", "source_message_id", "source_state", "status", "suggestion_id", "workspace_id"]],
+      ["ai_usage_global_months", ["monthly_limit_micro_usd", "period_start", "policy_hash", "request_count", "reserved_micro_usd", "spent_micro_usd"]],
+      ["ai_usage_workspace_months", ["monthly_limit_micro_usd", "period_start", "policy_hash", "request_count", "reserved_micro_usd", "spent_micro_usd", "workspace_id"]],
+      ["ai_usage_events", ["actual_micro_usd", "created_at", "estimated_input_tokens", "feature", "finalized_at", "idempotency_key_hash", "input_tokens", "max_output_tokens", "model", "output_tokens", "period_start", "provider", "request_id", "reserved_micro_usd", "status", "workspace_id"]]
     ]);
     for (const [tableName, expected] of expectedColumns) {
       const columns = await pool.query<{ column_name: string }>(
@@ -86,6 +103,93 @@ test("PostgreSQL migration tests verify owner and connection tenant constraints"
       );
       assert.deepEqual(columns.rows.map((row) => row.column_name), expected);
     }
+  } finally {
+    await pool.end();
+  }
+});
+
+test("PostgreSQL stores bounded opaque Telegram Business connection IDs safely", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    const connectionId = "synthetic:business/connection+001=雪";
+    assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+    assert.deepEqual(await repository.applyBusinessConnectionUpdate(
+      connectionId, SYNTHETIC_OWNER_ID, true, 990_000_001, 1_800_000_000
+    ), { workspaceId: SYNTHETIC_TENANT_ID, applied: true });
+    const maxLengthId = "x".repeat(256);
+    assert.deepEqual(await repository.applyBusinessConnectionUpdate(
+      maxLengthId, SYNTHETIC_OWNER_ID, true, 990_000_003, 1_800_000_001
+    ), { workspaceId: SYNTHETIC_TENANT_ID, applied: true });
+    assert.equal(await repository.tenantForEnabledConnection(connectionId), SYNTHETIC_TENANT_ID);
+    assert.equal(await repository.tenantForEnabledConnection(maxLengthId), SYNTHETIC_TENANT_ID);
+    assert.equal(await repository.claimProcessedUpdate(990_000_002, "business_message", connectionId), true);
+
+    for (const invalidId of ["x".repeat(257), "synthetic\nconnection"]) {
+      await assert.rejects(pool.query(
+        `INSERT INTO business_connections (connection_id, telegram_user_id, workspace_id, is_enabled)
+         VALUES ($1, $2, $3, TRUE)`,
+        [invalidId, SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID]
+      ), /check constraint|violates check/i);
+    }
+
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
+      "rollback must not reintroduce the old ID format while opaque IDs are stored");
+    assert.equal(await repository.tenantForEnabledConnection(connectionId), SYNTHETIC_TENANT_ID);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("PostgreSQL ignores stale Business connection changes and accepts Telegram sequence resets", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+
+    const nowSeconds = Math.floor(Date.now() / 1_000);
+    const processAt = (update: unknown, time: number) => processTelegramUpdate(update, repository, {
+      nowSeconds: time,
+      chatHashSecret: "",
+      aiReadyProviders: []
+    });
+    const disabled = {
+      update_id: 100_020,
+      business_connection: { ...syntheticConnectionUpdate.business_connection, is_enabled: false }
+    };
+    const staleEnable = structuredClone(syntheticConnectionUpdate);
+    staleEnable.update_id = 100_010;
+
+    assert.equal((await processAt(disabled, nowSeconds)).status, "accepted");
+    assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+    assert.deepEqual(await processAt(staleEnable, nowSeconds + 1), {
+      status: "ignored",
+      connectionDiagnostic: { result: "stale" }
+    });
+    assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), undefined);
+
+    await pool.query(
+      "UPDATE business_connections SET updated_at = to_timestamp($2) WHERE connection_id = $1",
+      [SYNTHETIC_CONNECTION_ID, nowSeconds - 8 * 24 * 60 * 60]
+    );
+    const resetEnable = structuredClone(syntheticConnectionUpdate);
+    resetEnable.update_id = 10;
+    assert.equal((await processAt(resetEnable, nowSeconds + 2)).status, "accepted");
+    assert.equal(await repository.tenantForEnabledConnection(SYNTHETIC_CONNECTION_ID), SYNTHETIC_TENANT_ID);
+    const watermark = await pool.query<{ last_update_id: string; is_enabled: boolean }>(
+      "SELECT last_update_id::text, is_enabled FROM business_connections WHERE connection_id = $1",
+      [SYNTHETIC_CONNECTION_ID]
+    );
+    assert.deepEqual(watermark.rows[0], { last_update_id: "10", is_enabled: true });
   } finally {
     await pool.end();
   }
@@ -176,6 +280,17 @@ test("marketing profiles, campaign history and feedback persist within their wor
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignB.campaignId), false);
     assert.equal(await repository.removeMarketingCampaign(workspaceA, campaignA.campaignId), true);
     assert.deepEqual(await repository.listMarketingCampaigns(workspaceA, { limit: 25, offset: 0 }), []);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.equal((await pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.marketing_campaigns') AS table_name"
@@ -184,7 +299,7 @@ test("marketing profiles, campaign history and feedback persist within their wor
       "SELECT to_regclass('public.marketing_brand_profiles') AS table_name"
     )).rows[0]?.table_name, null);
     assert.equal(await repository.workspaceExists(workspaceA), true);
-    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
     assert.equal((await repository.getMarketingBrandProfile(workspaceA))?.businessName, "");
   } finally {
     await pool.end();
@@ -197,21 +312,30 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
   const publicSlug = `ws-${"e".repeat(32)}`;
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
     const repository = createPostgresTenantRepository(pool);
     assert.equal(await repository.createWorkspace(workspaceId, publicSlug), true);
+    assert.equal(await repository.createWorkspace("legacy_other_workspace", `ws-${"d".repeat(32)}`), true);
     const service = await repository.createService(workspaceId, {
       title: "Synthetic legacy consultation", description: "Synthetic", durationMinutes: 30,
       priceMinor: 1_000, currency: "USD"
     });
     assert.ok(service !== undefined);
-    const publicService = (await repository.publicServicesForSlug(publicSlug))?.[0];
-    assert.ok(publicService !== undefined);
     const makeLegacyRequest = (id: string) => ({
       requestId: `br-${id.repeat(32)}`,
-      publicServiceId: publicService.publicServiceId,
       preferredAt: "2027-03-15T02:30:00.000Z",
       timezoneOffsetMinutes: 480,
       clientName: "Synthetic Legacy Client",
@@ -223,8 +347,18 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
     });
     const pending = makeLegacyRequest("1");
     const confirmed = makeLegacyRequest("2");
-    assert.equal(await repository.createBookingRequest(publicSlug, pending), true);
-    assert.equal(await repository.createBookingRequest(publicSlug, confirmed), true);
+    for (const legacyRequest of [pending, confirmed]) {
+      await pool.query(
+        `INSERT INTO booking_requests (
+           request_id, workspace_id, service_id, preferred_at, preferred_offset_minutes,
+           client_name, contact_method, contact_value, consent_version, consented_at, revocation_token_hash
+         ) VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, to_timestamp($10), $11)`,
+        [legacyRequest.requestId, workspaceId, service.serviceId, legacyRequest.preferredAt,
+          legacyRequest.timezoneOffsetMinutes, legacyRequest.clientName, legacyRequest.contactMethod,
+          legacyRequest.contactValue, legacyRequest.consentVersion, legacyRequest.consentedAtSeconds,
+          legacyRequest.revocationTokenHash]
+      );
+    }
     await pool.query(
       "UPDATE booking_requests SET status = 'confirmed', revocation_token_hash = NULL WHERE request_id = $1",
       [confirmed.requestId]
@@ -237,7 +371,7 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
     );
 
     assert.deepEqual(await runMigrations(pool, "up"), [
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
     const pendingRequest = (await repository.listPendingBookingRequests(workspaceId))[0];
     assert.equal(pendingRequest?.requestId, pending.requestId);
@@ -250,6 +384,19 @@ test("migration 0006 preserves v1 pending and confirmed requests created under t
       status: "confirmed", consent_version: "booking-request-v1", revocation_token_hash: null
     });
     assert.equal((await repository.listAppointments(workspaceId))[0]?.clientName, "Synthetic Legacy Client");
+    assert.deepEqual(await repository.summarizeAppointments(workspaceId, {
+      fromDate: "2027-03-15",
+      toDate: "2027-03-15"
+    }), [{
+      localDate: "2027-03-15",
+      confirmedCount: 1,
+      completedCount: 0,
+      cancelledCount: 0
+    }]);
+    assert.deepEqual(await repository.summarizeAppointments("legacy_other_workspace", {
+      fromDate: "2027-03-15",
+      toDate: "2027-03-15"
+    }), []);
     assert.deepEqual(await repository.listConfirmedAppointmentIntervals(workspaceId), [{
       startAt: "2027-03-15T02:30:00.000Z",
       endAt: "2027-03-15T03:00:00.000Z"
@@ -347,6 +494,17 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
   const { pool } = createPostgresHarness();
   try {
     await runMigrations(pool, "up");
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
@@ -356,7 +514,7 @@ test("catalog migration backfills distinct stable slugs for existing workspaces"
     await pool.query("INSERT INTO workspaces (workspace_id) VALUES ($1), ($2)", ["legacy_workspace_a", "legacy_workspace_b"]);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
     const rows = await pool.query<{ workspace_id: string; public_slug: string }>(
       "SELECT workspace_id, public_slug FROM workspaces ORDER BY workspace_id"
@@ -441,6 +599,17 @@ test("migration rollback removes only the latest migration and supports reapply"
       priceMinor: 2_500,
       currency: "USD"
     }));
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
@@ -459,8 +628,19 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.equal((await pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM workspaces")).rows[0]?.count, "1");
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0003_service_catalog", "0004_booking_requests", "0005_appointments", "0006_confirmed_revocation",
-      "0007_manual_ledger", "0008_marketing_workspace"
+      "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
@@ -474,8 +654,19 @@ test("migration rollback removes only the latest migration and supports reapply"
     assert.notEqual(tables.rows[0]?.table_name, null);
     assert.deepEqual(await runMigrations(pool, "up"), [
       "0002_owner_sessions", "0003_service_catalog", "0004_booking_requests", "0005_appointments",
-      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace"
+      "0006_confirmed_revocation", "0007_manual_ledger", "0008_marketing_workspace", "0009_booking_follow_up_consent", "0010_business_chat_ai", "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0015_opaque_business_connection_ids"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0013_business_chat_consent_v3"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0012_business_chat_update_order"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0011_ai_usage_budget"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0010_business_chat_ai"]);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0009_booking_follow_up_consent"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0008_marketing_workspace"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0007_manual_ledger"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0006_confirmed_revocation"]);
@@ -495,7 +686,10 @@ test("migration rollback removes only the latest migration and supports reapply"
       "0005_appointments",
       "0006_confirmed_revocation",
       "0007_manual_ledger",
-      "0008_marketing_workspace"
+      "0008_marketing_workspace",
+      "0009_booking_follow_up_consent",
+      "0010_business_chat_ai",
+      "0011_ai_usage_budget", "0012_business_chat_update_order", "0013_business_chat_consent_v3", "0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"
     ]);
   } finally {
     await pool.end();

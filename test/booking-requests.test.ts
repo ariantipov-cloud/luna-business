@@ -111,7 +111,7 @@ test("booking requests require current consent, use opaque services, isolate own
       const notice = await noticeResponse.json() as typeof BOOKING_CONSENT_NOTICE;
       assert.equal(notice.version, BOOKING_CONSENT_NOTICE.version);
       assert.match(notice.purpose, /booking request/i);
-      assert.match(notice.howToRevoke, /one-time revocation token/i);
+      assert.match(notice.howToRevoke, /private code/i);
 
       const withoutConsent = await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
         consent: false,
@@ -131,6 +131,9 @@ test("booking requests require current consent, use opaque services, isolate own
       assert.equal((await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
         preferredAt: "2027-02-30T10:30:00+08:00"
       }))).status, 400);
+      assert.equal((await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
+        preferredAt: "2026-12-01T10:30:00+08:00"
+      }))).status, 400, "past preferred dates must not create booking requests");
       assert.equal((await requestJson(publicPathA, syntheticRequest(serviceA.publicServiceId, {
         contactMethod: "email",
         contactValue: "not-an-email"

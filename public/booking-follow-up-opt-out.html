@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Stop follow-up reminders</title>
+  <link rel="stylesheet" href="/booking.css">
+  <script src="/booking-follow-up-opt-out.js" defer></script>
+</head>
+<body>
+  <main class="booking-shell">
+    <header class="booking-header">
+      <a class="booking-brand" href="/" aria-label="LUNA Business home">LUNA</a>
+      <p class="eyebrow">PRIVACY</p>
+    </header>
+
+    <section class="booking-card" aria-labelledby="opt-out-title">
+      <h1 id="opt-out-title">Stop follow-up reminders</h1>
+      <p class="intro-copy">Enter the private code shown after you submitted your booking request. This removes your optional follow-up consent without cancelling a pending or confirmed booking.</p>
+      <p class="field-hint">If the appointment is already complete, your name and contact details will also be removed. To withdraw the booking itself, use the separate booking withdrawal page.</p>
+      <p id="opt-out-status" class="notice" role="status" aria-live="polite"></p>
+      <form id="opt-out-form" class="form-stack">
+        <label>Private code
+          <input id="opt-out-token" name="revocationToken" type="text" minlength="43" maxlength="43" required autocomplete="off" spellcheck="false" autocapitalize="off">
+        </label>
+        <button id="opt-out-submit" class="button button-primary" type="submit">Stop follow-up reminders</button>
+      </form>
+      <a href="/booking/revoke">Withdraw the booking request instead</a>
+    </section>
+    <footer class="booking-footer">LUNA Business</footer>
+  </main>
+</body>
+</html>

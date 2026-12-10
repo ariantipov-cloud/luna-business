@@ -6,18 +6,68 @@ import {
   minorUnitsToDecimalText
 } from "./ledger-dashboard.js";
 import { createMarketingCardModel, drawMarketingCard } from "./marketing-visuals.js";
+import { shareMarketingContent } from "./marketing-sharing.js";
+import { createAssistantDashboard } from "./assistant-dashboard.js";
+import {
+  createAiIdempotencyManager,
+  fetchAiRequestWithIdempotency,
+  isAiRequestPath
+} from "./ai-idempotency.js";
+import {
+  ApiError,
+  aiFailureMessage,
+  apiErrorFromResponse,
+  telegramWebhookFailureMessage
+} from "./api-errors.js";
+import { confirmProviderReview } from "./ai-provider-review.js";
+import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
+import { formatAiUsageSummary } from "./ai-usage-summary.js";
+import { formatTelegramBusinessConnectionDiagnostic, formatTelegramRefreshResult } from "./telegram-status.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
 const dashboard = document.getElementById("dashboard");
 const notice = document.getElementById("notice");
+const ownerAttentionStatus = document.getElementById("owner-attention-status");
+const ownerAttentionList = document.getElementById("owner-attention-list");
+const ownerAttentionRefreshButton = document.getElementById("owner-attention-refresh");
+const aiUsageStatus = document.getElementById("ai-usage-status");
+const aiUsageRefreshButton = document.getElementById("ai-usage-refresh");
 const logoutButton = document.getElementById("logout-button");
 const serviceList = document.getElementById("service-list");
+const publicBookingLinkPanel = document.getElementById("public-booking-link-panel");
+const publicBookingLink = document.getElementById("public-booking-link");
+const copyPublicBookingLinkButton = document.getElementById("copy-public-booking-link");
+const publicBookingLinkStatus = document.getElementById("public-booking-link-status");
 const requestList = document.getElementById("request-list");
+const clientList = document.getElementById("client-list");
+const clientCreateForm = document.getElementById("client-create-form");
+const clientFormStatus = document.getElementById("client-form-status");
+const clientLoadMoreButton = document.getElementById("client-load-more");
 const availabilityList = document.getElementById("availability-list");
 const appointmentList = document.getElementById("appointment-list");
+const followUpContactList = document.getElementById("follow-up-contact-list");
+const businessChatAiStatusLabel = document.getElementById("business-chat-ai-status");
+const telegramWebhookStatusLabel = document.getElementById("telegram-webhook-status");
+const telegramBusinessMappingStatusLabel = document.getElementById("telegram-business-mapping-status");
+const telegramBusinessConnectionDiagnosticLabel = document.getElementById("telegram-business-connection-diagnostic");
+const telegramWebhookCheckButton = document.getElementById("telegram-webhook-check");
+const telegramStatusRefreshResult = document.getElementById("telegram-status-refresh-result");
+const telegramWebhookConnectButton = document.getElementById("telegram-webhook-connect");
+const telegramWebhookDisconnectButton = document.getElementById("telegram-webhook-disconnect");
+const businessChatAiProviderSelect = document.getElementById("business-chat-ai-provider");
+const businessChatAiLanguageSelect = document.getElementById("business-chat-ai-language");
+const businessChatAiPrepareConsentButton = document.getElementById("business-chat-ai-prepare-consent");
+const businessChatAiConsentStatus = document.getElementById("business-chat-ai-consent-status");
+const businessChatAiConsentPreview = document.getElementById("business-chat-ai-consent-preview");
+const businessChatAiConsentText = document.getElementById("business-chat-ai-consent-text");
+const businessChatAiCopyConsentButton = document.getElementById("business-chat-ai-copy-consent");
+const businessChatAiSuggestionsList = document.getElementById("business-chat-ai-suggestions");
 const serviceCreateForm = document.getElementById("service-create-form");
 const availabilityForm = document.getElementById("availability-form");
+const assistantAvailabilityForm = document.getElementById("assistant-availability-form");
+const assistantLedgerEntryForm = document.getElementById("assistant-ledger-entry-form");
+const assistantMessageForm = document.getElementById("assistant-message-form");
 const ledgerPeriodForm = document.getElementById("ledger-period-form");
 const ledgerEntryForm = document.getElementById("ledger-entry-form");
 const ledgerSummaryList = document.getElementById("ledger-summary-list");
@@ -38,6 +88,7 @@ const marketingResult = document.getElementById("marketing-result");
 const marketingDraft = document.getElementById("marketing-draft");
 const marketingSaveButton = document.getElementById("marketing-save");
 const marketingCopyButton = document.getElementById("marketing-copy");
+const marketingShareButton = document.getElementById("marketing-share");
 const marketingVisualOpenButton = document.getElementById("marketing-visual-open");
 const marketingVisualPanel = document.getElementById("marketing-visual-panel");
 const marketingVisualService = document.getElementById("marketing-visual-service");
@@ -45,6 +96,7 @@ const marketingVisualPalette = document.getElementById("marketing-visual-palette
 const marketingVisualCanvas = document.getElementById("marketing-visual-canvas");
 const marketingVisualSummary = document.getElementById("marketing-visual-summary");
 const marketingVisualDownloadButton = document.getElementById("marketing-visual-download");
+const marketingVisualShareButton = document.getElementById("marketing-visual-share");
 const marketingCampaignList = document.getElementById("marketing-campaign-list");
 const marketingHistoryMoreButton = document.getElementById("marketing-history-more");
 const marketingExampleStatus = document.getElementById("marketing-example-status");
@@ -53,24 +105,41 @@ let authenticated = false;
 let sessionExpired = false;
 let services = [];
 let requests = [];
+let clients = [];
+let clientsNextOffset = null;
+const clientNotesById = new Map();
 let availabilityWindows = [];
 let appointments = [];
+let followUpContacts = [];
+let businessChatAiStatus = null;
+let telegramWebhookStatus = null;
+let telegramBusinessConnectionDiagnostic = null;
+let telegramStatusRefreshInProgress = false;
+let telegramWebhookFailureCode = null;
+let businessChatAiSuggestions = [];
 let marketingStatus = null;
 let marketingProfile = null;
 let marketingCampaigns = [];
 let marketingCampaignsHaveMore = false;
 let currentMarketingCampaign = null;
 let currentMarketingVisualBrief = null;
+let currentMarketingVisualCaption = "";
 const selectedMarketingExampleIds = new Set();
 const selectedMarketingAvailabilityIds = new Set();
 const dirtyForms = new Set();
-
-class ApiError extends Error {
-  constructor(status) {
-    super(`HTTP ${status}`);
-    this.status = status;
+const aiIdempotency = createAiIdempotencyManager();
+const ownerAssistant = createAssistantDashboard({
+  requestJson,
+  requireActiveSession,
+  onAvailabilityCreated: async () => {
+    clearDirty(assistantAvailabilityForm);
+    await loadAvailability();
+  },
+  onLedgerEntryCreated: async () => {
+    clearDirty(assistantLedgerEntryForm);
+    await loadLedger();
   }
-}
+});
 
 function setNotice(message, kind = "info") {
   notice.textContent = message;
@@ -119,25 +188,65 @@ async function api(path, options = {}) {
 
   const headers = new Headers(options.headers || {});
   if (options.body !== undefined) headers.set("content-type", "application/json");
-  const response = await fetch(`${target.pathname}${target.search}`, {
+  const method = (options.method ?? "GET").toUpperCase();
+  const generatedAiKey = method === "POST" && isAiRequestPath(target.pathname) &&
+    !headers.has("idempotency-key");
+  const requestInput = `${target.pathname}${target.search}`;
+  const requestInit = {
     ...options,
     headers,
     credentials: "same-origin",
     cache: "no-store"
-  });
+  };
+  let response;
+  try {
+    response = generatedAiKey
+      ? await fetchAiRequestWithIdempotency({
+        manager: aiIdempotency,
+        fetcher: fetch,
+        input: requestInput,
+        init: requestInit,
+        pathname: target.pathname,
+        body: String(options.body ?? "")
+      })
+      : await fetch(requestInput, requestInit);
+  } catch (error) {
+    throw error;
+  }
   if (response.status === 401) markSessionExpired();
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) throw await apiErrorFromResponse(response);
   return response;
 }
 
+function isOwnerAiRequest(path, options) {
+  const method = (options?.method ?? "GET").toUpperCase();
+  if (method !== "POST") return false;
+  return isAiRequestPath(new URL(path, window.location.href).pathname);
+}
+
 async function requestJson(path, options) {
-  const response = await api(path, options);
-  return response.json();
+  const refreshAiUsage = isOwnerAiRequest(path, options);
+  try {
+    const response = await api(path, options);
+    return await response.json();
+  } finally {
+    if (refreshAiUsage) await loadAiUsageSummary();
+  }
 }
 
 function showApiFailure(action, error) {
   if (error instanceof ApiError && error.status === 401) {
     markSessionExpired();
+    return;
+  }
+  const aiMessage = error instanceof ApiError ? aiFailureMessage(error.code) : undefined;
+  if (aiMessage !== undefined) {
+    setNotice(aiMessage, "error");
+    return;
+  }
+  const telegramMessage = error instanceof ApiError ? telegramWebhookFailureMessage(error.code) : undefined;
+  if (telegramMessage !== undefined) {
+    setNotice(telegramMessage, "error");
     return;
   }
   const detail = error instanceof ApiError ? ` (HTTP ${error.status})` : "";
@@ -185,6 +294,81 @@ function textElement(tagName, value, className = "") {
   element.textContent = value;
   if (className) element.className = className;
   return element;
+}
+
+const OWNER_ATTENTION_COPY = {
+  booking_requests: {
+    title: "Booking requests to review",
+    description: "Requests stay unconfirmed until you choose an appointment time.",
+    action: "Review requests",
+    href: "#requests-title"
+  },
+  upcoming_appointments: {
+    title: "Confirmed appointments in the next 24 hours",
+    description: "Check the appointments coming up in your calendar.",
+    action: "Open calendar",
+    href: "#calendar-title"
+  },
+  ai_suggestions: {
+    title: "AI suggestions to review",
+    description: "LUNA prepares suggestions for you; it does not send replies.",
+    action: "Review suggestions",
+    href: "#business-chat-ai-suggestions-title"
+  },
+  follow_up_contacts: {
+    title: "Clients who opted in to follow-up",
+    description: "Review these contacts and decide yourself whether to reach out.",
+    action: "Open contacts",
+    href: "#follow-up-contacts-title"
+  }
+};
+
+function renderOwnerAttention(summary) {
+  ownerAttentionList.replaceChildren();
+  if (!Array.isArray(summary.items) || summary.items.length === 0) {
+    ownerAttentionList.append(emptyState("You're all caught up. No pending requests, near-term appointments, AI suggestions, or follow-up contacts need review."));
+    return;
+  }
+
+  for (const item of summary.items) {
+    const copy = OWNER_ATTENTION_COPY[item.category];
+    if (copy === undefined || !Number.isSafeInteger(item.count) || item.count < 1) continue;
+    const card = document.createElement("article");
+    card.className = "owner-attention-item";
+    card.append(textElement("span", String(item.count), "owner-attention-count"));
+    const content = document.createElement("div");
+    content.append(textElement("h3", copy.title));
+    content.append(textElement("p", copy.description));
+    card.append(content);
+    const link = document.createElement("a");
+    link.href = copy.href;
+    link.textContent = copy.action;
+    card.append(link);
+    ownerAttentionList.append(card);
+  }
+
+  if (ownerAttentionList.childElementCount === 0) {
+    ownerAttentionList.append(emptyState("Your current workspace data could not be summarized."));
+  }
+}
+
+async function loadOwnerAttention() {
+  ownerAttentionRefreshButton.disabled = true;
+  ownerAttentionStatus.textContent = "Checking your current workspace…";
+  try {
+    const summary = await requestJson("/api/owner/attention");
+    renderOwnerAttention(summary);
+    const generatedAt = new Date(summary.generatedAt);
+    ownerAttentionStatus.textContent = Number.isFinite(generatedAt.getTime())
+      ? "Updated " + generatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) +
+        ". These counts use current LUNA records."
+      : "Updated from your current LUNA records.";
+  } catch {
+    ownerAttentionStatus.textContent = "Your summary could not be refreshed.";
+    renderLoadError(ownerAttentionList, "Current workspace activity is unavailable.", loadOwnerAttention);
+  } finally {
+    ownerAttentionRefreshButton.disabled = false;
+  }
 }
 
 function emptyState(message) {
@@ -433,14 +617,32 @@ async function loadServices() {
   try {
     const result = await requestJson("/api/owner/services");
     services = result.services;
+    if (typeof result.publicSlug === "string" && /^ws-[a-f0-9]{32}$/.test(result.publicSlug)) {
+      publicBookingLink.href = `${window.location.origin}/booking?workspace=${encodeURIComponent(result.publicSlug)}`;
+      publicBookingLink.textContent = publicBookingLink.href;
+      publicBookingLinkPanel.hidden = false;
+    } else {
+      publicBookingLinkPanel.hidden = true;
+    }
     renderServices();
     renderMarketingServices();
   } catch (error) {
     renderLoadError(serviceList, "Could not load services.", loadServices);
+    publicBookingLinkPanel.hidden = true;
     marketingServiceOptions.replaceChildren(emptyState("Could not load services for the campaign."));
     showApiFailure("Loading services", error);
   }
 }
+
+copyPublicBookingLinkButton.addEventListener("click", async () => {
+  if (!publicBookingLink.href || publicBookingLinkPanel.hidden) return;
+  try {
+    await navigator.clipboard.writeText(publicBookingLink.href);
+    publicBookingLinkStatus.textContent = "Booking link copied.";
+  } catch {
+    publicBookingLinkStatus.textContent = "Could not copy automatically. Select the link and copy it manually.";
+  }
+});
 
 function renderMarketingServices() {
   marketingServiceOptions.replaceChildren();
@@ -521,21 +723,44 @@ function renderMarketingProviderStatus() {
   if (!(providerSelect instanceof HTMLSelectElement) || marketingStatus === null) return;
   const openai = providerSelect.querySelector("option[value='openai']");
   const xai = providerSelect.querySelector("option[value='xai']");
-  openai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.openai.configured;
-  xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.providers.xai.configured;
+  openai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.costGuardConfigured ||
+    !marketingStatus.providers.openai.configured || !marketingStatus.providers.openai.costGuardConfigured;
+  xai.disabled = !marketingStatus.liveRequestsEnabled || !marketingStatus.costGuardConfigured ||
+    !marketingStatus.providers.xai.configured || !marketingStatus.providers.xai.costGuardConfigured;
+  providerSelect.value = chooseAiProviderAfterStatus(
+    providerSelect.value,
+    providerSelect.dataset.userSelected === "true",
+    { openai: !openai.disabled, xai: !xai.disabled }
+  );
 
   if (!marketingStatus.liveRequestsEnabled) {
     marketingProviderStatus.textContent = "Preview mode is active. Live AI requests are disabled; no provider credits can be spent.";
+  } else if (!marketingStatus.costGuardConfigured) {
+    marketingProviderStatus.textContent = "Live AI is blocked until monthly spend limits and prices for both selected models are configured.";
   } else {
     const available = [
-      marketingStatus.providers.openai.configured ? "OpenAI" : "",
-      marketingStatus.providers.xai.configured ? "Grok" : ""
+      marketingStatus.providers.openai.configured && marketingStatus.providers.openai.costGuardConfigured ? "OpenAI" : "",
+      marketingStatus.providers.xai.configured && marketingStatus.providers.xai.costGuardConfigured ? "Grok" : ""
     ].filter(Boolean);
     marketingProviderStatus.textContent = available.length > 0
       ? `Live generation is enabled for ${available.join(" and ")}. A selected request uses that provider's API credits.`
       : "Live generation is enabled, but no provider API keys are configured.";
   }
   updateMarketingProviderHint();
+}
+
+async function loadAiUsageSummary() {
+  aiUsageRefreshButton.disabled = true;
+  aiUsageStatus.textContent = "Loading AI usage…";
+  try {
+    const result = await requestJson("/api/owner/ai-usage/status");
+    aiUsageStatus.textContent = formatAiUsageSummary(result.usage);
+  } catch {
+    aiUsageStatus.textContent =
+      "AI usage totals could not be loaded. LUNA blocks paid requests when budget accounting cannot be verified.";
+  } finally {
+    aiUsageRefreshButton.disabled = false;
+  }
 }
 
 async function loadMarketingStatus() {
@@ -668,9 +893,10 @@ function marketingCampaignCard(campaign) {
     () => { void saveMarketingCampaignFeedback(campaign, "needs_changes", note.value); }
   );
   const copy = makeButton("Copy", "button button-quiet button-small", () => { void copySavedMarketingCampaign(campaign); });
-  const createCard = makeButton("Create image card", "button button-quiet button-small", () => openMarketingVisuals(campaign.brief));
+  const share = makeButton("Share", "button button-quiet button-small", () => { void shareMarketingDraft(campaign.draft); });
+  const createCard = makeButton("Create image card", "button button-quiet button-small", () => openMarketingVisuals(campaign.brief, campaign.draft));
   const remove = makeButton("Delete", "button button-danger button-small", () => { void deleteMarketingCampaign(campaign); });
-  actions.append(useful, needsChanges, copy, createCard, remove);
+  actions.append(useful, needsChanges, copy, share, createCard, remove);
   card.append(actions);
   updateMarketingExampleSelection();
   return card;
@@ -686,6 +912,7 @@ function renderMarketingVisualCard() {
   if (!model || !context || !drawMarketingCard(context, model)) {
     marketingVisualSummary.textContent = "Select a service with a name and price to create the card.";
     marketingVisualDownloadButton.disabled = true;
+    marketingVisualShareButton.disabled = true;
     return;
   }
   marketingVisualSummary.textContent = model.discountPercent && model.discountedPrice
@@ -693,14 +920,16 @@ function renderMarketingVisualCard() {
     : `${model.businessName} · ${model.serviceTitle} · ${model.price}`;
   marketingVisualCanvas.setAttribute("aria-label", `Campaign image preview: ${marketingVisualSummary.textContent}`);
   marketingVisualDownloadButton.disabled = false;
+  marketingVisualShareButton.disabled = false;
 }
 
-function openMarketingVisuals(brief) {
+function openMarketingVisuals(brief, caption = "") {
   if (!brief || !Array.isArray(brief.services) || brief.services.length === 0) {
     setNotice("This campaign has no service facts for an image card.", "error");
     return;
   }
   currentMarketingVisualBrief = brief;
+  currentMarketingVisualCaption = caption;
   marketingVisualService.replaceChildren();
   brief.services.forEach((service, index) => {
     const option = document.createElement("option");
@@ -739,6 +968,66 @@ function downloadMarketingVisualCard() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setNotice("Campaign image downloaded as a PNG.", "success");
   }, "image/png");
+}
+
+async function shareMarketingDraft(text) {
+  const result = await shareMarketingContent(navigator, {
+    title: "LUNA campaign draft",
+    text
+  });
+  showMarketingShareResult(result, "Campaign draft");
+}
+
+function showMarketingShareResult(result, sharedItem) {
+  if (result === "cancelled") return;
+  if (result === "unavailable") {
+    setNotice("Sharing is not available here. Use Copy draft or Download PNG instead.", "error");
+  } else if (result === "failed") {
+    setNotice("The share sheet could not be opened. Copy the draft or download the image instead.", "error");
+  } else if (result === "shared_file") {
+    setNotice(`${sharedItem} image and text shared.`, "success");
+  } else if (result === "shared_text") {
+    setNotice(sharedItem === "Campaign image"
+      ? "This device cannot share images here. Campaign text was shared; download the PNG to attach it manually."
+      : "Campaign draft shared.", "success");
+  }
+}
+
+function marketingVisualPngFile(model) {
+  if (typeof File !== "function") return undefined;
+  try {
+    const dataUrl = marketingVisualCanvas.toDataURL("image/png");
+    if (!dataUrl.startsWith("data:image/png;base64,")) return undefined;
+    const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const slug = `${model.businessName}-${model.serviceTitle}`
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/gi, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 72)
+      .toLowerCase() || "luna-campaign";
+    return new File([bytes], `${slug}-campaign.png`, { type: "image/png" });
+  } catch {
+    return undefined;
+  }
+}
+
+async function shareMarketingVisualCard() {
+  const model = createMarketingCardModel(
+    currentMarketingVisualBrief,
+    Number(marketingVisualService.value),
+    marketingVisualPalette.value
+  );
+  if (!model || marketingVisualShareButton.disabled) return;
+  const file = marketingVisualPngFile(model);
+  const result = await shareMarketingContent(navigator, {
+    title: "LUNA campaign image",
+    text: currentMarketingVisualCaption || marketingVisualSummary.textContent,
+    ...(file ? { files: [file] } : {})
+  });
+  showMarketingShareResult(result, "Campaign image");
 }
 
 function updateMarketingExampleSelection() {
@@ -906,10 +1195,13 @@ async function suggestMarketingIdeas() {
     if (provider !== "mock") {
       const preview = await requestJson("/api/owner/marketing/ideas", {
         method: "POST",
-        body: JSON.stringify({ provider: "mock", serviceIds })
+        body: JSON.stringify({ provider: "mock", serviceIds, estimateProvider: provider })
       });
       if (typeof preview.factsHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.factsHash)) {
         throw new Error("Campaign facts could not be confirmed.");
+      }
+      if (preview.usageQuote?.provider !== provider || typeof preview.usageQuote.quoteHash !== "string") {
+        throw new Error("The request cost could not be estimated. No provider request was sent.");
       }
       approvedFactsHash = preview.factsHash;
       const profileDetails = [
@@ -922,10 +1214,14 @@ async function suggestMarketingIdeas() {
       const serviceDetails = preview.facts.services
         .map((service) => `${JSON.stringify(service.title)}${service.description ? ` — ${JSON.stringify(service.description)}` : ""}`)
         .join("\n");
-      const providerName = provider === "openai" ? "OpenAI" : "Grok";
-      if (!window.confirm(
-        `This sends the saved business profile and selected service names and descriptions to ${providerName} and uses paid API credits. It does not send prices, calendar data, client details, or chat messages.\n\n${profileDetails}\n\nSelected services:\n${serviceDetails}\n\nContinue?`
-      )) {
+      if (!await confirmProviderReview({
+        provider,
+        usageQuote: preview.usageQuote,
+        sections: [
+          { title: "Business profile", content: profileDetails || "(none provided)" },
+          { title: "Selected services", content: serviceDetails || "(none selected)" }
+        ]
+      })) {
         marketingIdeasStatus.textContent = "No provider request was sent.";
         return;
       }
@@ -935,7 +1231,12 @@ async function suggestMarketingIdeas() {
       method: "POST",
       body: JSON.stringify(provider === "mock"
         ? { provider, serviceIds }
-        : { provider, serviceIds, approvedFactsHash })
+        : {
+          provider,
+          serviceIds,
+          approvedFactsHash,
+          approvedUsageQuoteHash: preview.usageQuote.quoteHash
+        })
     });
     renderMarketingIdeas(result.ideas);
     marketingIdeasStatus.textContent = result.provider === "mock"
@@ -943,9 +1244,12 @@ async function suggestMarketingIdeas() {
       : `Ideas created by ${result.provider === "openai" ? "OpenAI" : "Grok"}. Review before applying.`;
     setNotice(result.provider === "mock" ? "Campaign ideas are ready to review." : "AI campaign ideas are ready to review.", "success");
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
+    if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       marketingIdeasStatus.textContent = "The profile or selected services changed after review. Try again.";
       setNotice("Campaign facts changed after review. Check the profile and try again.", "error");
+    } else if (error instanceof ApiError && error.code === "ai_cost_estimate_changed") {
+      marketingIdeasStatus.textContent = "The provider cost estimate changed. Review the updated estimate before sending.";
+      setNotice("The provider cost estimate changed. Start again to review the new estimate; no request was sent.", "error");
     } else {
       marketingIdeasStatus.textContent = "Campaign ideas could not be prepared.";
       showApiFailure("Suggesting campaign ideas", error);
@@ -982,46 +1286,96 @@ async function createMarketingDraft(event) {
   };
   setBusy(form, true);
   let approvedBriefHash;
+  let approvedUsageQuoteHash;
   try {
     if (provider !== "mock") {
       const preview = await requestJson("/api/owner/marketing/generate", {
         method: "POST",
-        body: JSON.stringify({ ...requestBody, provider: "mock", campaignExampleIds: [] })
+        body: JSON.stringify({
+          ...requestBody,
+          provider: "mock",
+          estimateProvider: provider,
+          campaignExampleIds: exampleIds
+        })
       });
-      const providerName = provider === "openai" ? "OpenAI" : "Grok";
       if (typeof preview.briefHash !== "string" || !/^[a-f0-9]{64}$/.test(preview.briefHash)) {
         throw new Error("Campaign preview could not be confirmed.");
       }
+      if (preview.usageQuote?.provider !== provider || typeof preview.usageQuote.quoteHash !== "string") {
+        throw new Error("The request cost could not be estimated. No provider request was sent.");
+      }
       approvedBriefHash = preview.briefHash;
-      const serviceDetails = preview.brief.services.map((service) =>
-        `${service.title}: ${service.price}` + (service.discountPercent === undefined
-          ? "" : ` → ${service.discountedPrice} (${service.discountPercent}% off)`)
-      ).join("\n");
-      const openingDetails = (preview.brief.availabilityWindows || [])
-        .map((opening) => `${opening.startsAt} — ${opening.endsAt}`)
-        .join("\n");
-      const exampleDisclosure = exampleIds.length > 0
-        ? `\n\nIt will also send ${exampleIds.length} selected Useful campaign example${exampleIds.length === 1 ? "" : "s"} (up to 3,000 characters each) to ${providerName} for tone and structure only.`
-        : "";
-      const openingDisclosure = openingDetails
-        ? `\n\nSelected free calendar periods in UTC (availability may change):\n${openingDetails}`
-        : "";
-      if (!window.confirm(
-        `This sends your saved business profile, selected service facts, and campaign brief to ${providerName} and uses paid API credits. The provider sees no client or appointment details.\n\nService prices:\n${serviceDetails}${openingDisclosure}${exampleDisclosure}\n\nContinue?`
-      )) return;
+      approvedUsageQuoteHash = preview.usageQuote.quoteHash;
+      const reviewedExamples = exampleIds.map((id) => marketingCampaigns.find((campaign) =>
+        campaign.campaignId === id && campaign.feedback?.rating === "helpful"));
+      if (reviewedExamples.some((campaign) => campaign === undefined)) {
+        setNotice("A selected style example is no longer available in saved history. Reload history and review your selection.", "error");
+        return;
+      }
+      const brief = preview.brief;
+      const profileDetails = [
+        `Business name: ${JSON.stringify(brief.businessName)}`,
+        `Business facts: ${JSON.stringify(brief.businessSummary)}`
+      ].join("\n");
+      const serviceDetails = brief.services.map((service) => [
+        `Service: ${JSON.stringify(service.title)}`,
+        `Description: ${JSON.stringify(service.description)}`,
+        `Price: ${service.price}`,
+        ...(service.discountPercent === undefined ? [] : [
+          `Owner-set discount: ${service.discountPercent}%`,
+          `Calculated promotional price: ${service.discountedPrice}`
+        ])
+      ].join("\n")).join("\n\n");
+      const campaignDetails = [
+        `Goal: ${JSON.stringify(brief.goal)}`,
+        `Audience: ${JSON.stringify(brief.audience)}`,
+        `Brand voice: ${JSON.stringify(brief.brandVoice)}`,
+        `Restrictions: ${JSON.stringify(brief.constraints)}`
+      ].join("\n");
+      const openings = brief.availabilityWindows || [];
+      const openingDetails = openings.length === 0
+        ? "(none selected)"
+        : openings.map((opening) => `${opening.startsAt} — ${opening.endsAt} UTC`).join("\n");
+      const exampleDetails = reviewedExamples.length === 0
+        ? "(none selected)"
+        : reviewedExamples.map((campaign, index) => {
+          const exampleText = campaign.draft.slice(0, 3_000);
+          const excerpt = campaign.draft.length > 3_000 ? "first 3,000 characters" : "full draft";
+          return `Example ${index + 1} (${excerpt}, tone and structure only):\n${JSON.stringify(exampleText)}`;
+        }).join("\n\n");
+      if (!await confirmProviderReview({
+        provider,
+        usageQuote: preview.usageQuote,
+        sections: [
+          { title: "Business profile sent", content: profileDetails },
+          { title: "Campaign brief sent", content: campaignDetails },
+          { title: "Selected active services sent", content: serviceDetails },
+          { title: "Selected free calendar periods sent (availability may change)", content: openingDetails },
+          { title: "Selected campaign examples sent", content: exampleDetails }
+        ]
+      })) {
+        setNotice("No provider request was sent.", "info");
+        return;
+      }
       selectedMarketingExampleIds.clear();
       renderMarketingCampaigns();
     }
     const result = await requestJson("/api/owner/marketing/generate", {
       method: "POST",
-      body: JSON.stringify(provider === "mock" ? requestBody : { ...requestBody, approvedBriefHash })
+      body: JSON.stringify(provider === "mock" ? requestBody : {
+        ...requestBody,
+        approvedBriefHash,
+        approvedUsageQuoteHash
+      })
     });
     marketingDraft.textContent = result.draft;
     marketingResult.hidden = false;
     marketingDraft.dataset.provider = result.provider;
     currentMarketingCampaign = { provider: result.provider, brief: result.brief, draft: result.draft };
     currentMarketingVisualBrief = null;
+    currentMarketingVisualCaption = "";
     marketingVisualPanel.hidden = true;
+    marketingVisualShareButton.disabled = true;
     marketingSaveButton.disabled = false;
     marketingSaveButton.textContent = "Save to history";
     setNotice(result.provider === "mock"
@@ -1030,8 +1384,10 @@ async function createMarketingDraft(event) {
         ? `Campaign draft created using ${result.exampleCount} selected style example${result.exampleCount === 1 ? "" : "s"}.`
         : "Campaign draft created.", "success");
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) {
+    if (error instanceof ApiError && error.code === "marketing_facts_changed") {
       setNotice("The selected prices or calendar periods changed after review. Check the current campaign details and confirm again.", "error");
+    } else if (error instanceof ApiError && error.code === "ai_cost_estimate_changed") {
+      setNotice("The provider cost estimate changed. Review the updated estimate before sending; no request was sent.", "error");
     } else {
       showApiFailure("Creating the campaign draft", error);
     }
@@ -1058,6 +1414,8 @@ function requestCard(request) {
   card.append(textElement("p", request.serviceTitle));
   card.append(textElement("p", `${request.contactMethod === "phone" ? "Phone" : "Email"}: ${request.contactValue}`));
   card.append(textElement("p", `Requested time: ${formatAtOffset(request.preferredAt, request.timezoneOffsetMinutes)}`));
+  card.append(textElement("p", request.followUpConsentStatus === "active"
+    ? "Optional follow-up consent: given" : "Optional follow-up consent: not given", "field-hint"));
 
   const form = document.createElement("form");
   form.className = "form-stack confirm-form";
@@ -1099,6 +1457,192 @@ function renderRequests() {
   for (const request of requests) requestList.append(requestCard(request));
 }
 
+function clientCard(client) {
+  const card = document.createElement("article");
+  card.className = "item-card";
+  card.append(textElement("h3", client.name));
+  card.append(textElement("p", client.sourceDetail ? `${client.source} · ${client.sourceDetail}` : client.source, "field-hint"));
+  if (client.contactLabel && client.contactValue) {
+    card.append(textElement("p", `${client.contactLabel}: ${client.contactValue}`));
+  }
+  if (client.profileUrl) {
+    const link = document.createElement("a");
+    link.href = client.profileUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open profile or conversation";
+    card.append(link);
+  }
+  const notes = document.createElement("details");
+  notes.className = "form-disclosure client-notes-disclosure";
+  notes.addEventListener("toggle", () => {
+    if (notes.open && notes.dataset.loaded !== "true") void loadClientNotes(client, notesList, loadOlderButton);
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = "Private notes";
+  notes.append(summary);
+  notes.append(textElement("p", "These notes stay in this workspace and are not sent to AI.", "field-hint"));
+
+  const noteForm = document.createElement("form");
+  noteForm.className = "form-stack";
+  const noteLabel = document.createElement("label");
+  noteLabel.textContent = "Add a note";
+  const noteInput = document.createElement("textarea");
+  noteInput.name = "body";
+  noteInput.rows = 3;
+  noteInput.maxLength = 3_000;
+  noteInput.required = true;
+  noteInput.autocomplete = "off";
+  noteLabel.append(noteInput);
+  noteForm.append(noteLabel);
+  const submitButton = document.createElement("button");
+  submitButton.type = "submit";
+  submitButton.className = "button button-primary";
+  submitButton.textContent = "Save note";
+  noteForm.append(submitButton);
+  const noteStatus = textElement("p", "", "field-hint");
+  noteStatus.setAttribute("role", "status");
+  noteStatus.setAttribute("aria-live", "polite");
+  noteForm.append(noteStatus);
+  const notesList = document.createElement("div");
+  notesList.className = "stack-list client-note-list";
+  notesList.append(emptyState("Open this section to load notes."));
+  const loadOlderButton = makeButton("Load older notes", "button button-quiet button-small", () => {
+    void loadClientNotes(client, notesList, loadOlderButton, true);
+  });
+  loadOlderButton.hidden = true;
+  watchForm(noteForm);
+  noteForm.addEventListener("submit", (event) => {
+    void createClientNote(event, client, noteForm, notesList, loadOlderButton, noteStatus);
+  });
+  notes.append(noteForm, notesList, loadOlderButton);
+  card.append(notes);
+  return card;
+}
+
+function renderClientNotes(clientId, notesList, loadOlderButton) {
+  const state = clientNotesById.get(clientId);
+  notesList.replaceChildren();
+  if (!state || state.notes.length === 0) {
+    notesList.append(emptyState("No notes for this client yet."));
+  } else {
+    for (const note of state.notes) {
+      const noteCard = document.createElement("article");
+      noteCard.className = "item-card client-note-card";
+      const date = new Date(note.createdAt);
+      noteCard.append(textElement("p", Number.isFinite(date.getTime()) ? date.toLocaleString() : "Saved note", "field-hint"));
+      const body = textElement("p", note.body, "client-note-body");
+      noteCard.append(body);
+      notesList.append(noteCard);
+    }
+  }
+  loadOlderButton.hidden = !state || state.nextOffset === null;
+}
+
+async function loadClientNotes(client, notesList, loadOlderButton, append = false) {
+  const current = clientNotesById.get(client.clientId);
+  const offset = append && current && Number.isSafeInteger(current.nextOffset) ? current.nextOffset : 0;
+  if (!append) notesList.replaceChildren(textElement("p", "Loading private notes…", "muted"));
+  loadOlderButton.disabled = true;
+  try {
+    const result = await requestJson(`/api/owner/clients/${encodeURIComponent(client.clientId)}/notes?offset=${offset}`);
+    const notes = append && current ? current.notes.concat(result.notes) : result.notes;
+    clientNotesById.set(client.clientId, {
+      notes,
+      nextOffset: result.hasMore === true && Number.isSafeInteger(result.nextOffset) ? result.nextOffset : null
+    });
+    const details = notesList.closest("details");
+    if (details instanceof HTMLDetailsElement) details.dataset.loaded = "true";
+    renderClientNotes(client.clientId, notesList, loadOlderButton);
+  } catch (error) {
+    renderLoadError(notesList, "Could not load private notes.", () => {
+      void loadClientNotes(client, notesList, loadOlderButton, append);
+    });
+    showApiFailure("Loading private notes", error);
+  } finally {
+    loadOlderButton.disabled = false;
+  }
+}
+
+async function createClientNote(event, client, form, notesList, loadOlderButton, noteStatus) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  setBusy(form, true);
+  noteStatus.textContent = "";
+  try {
+    const result = await requestJson(`/api/owner/clients/${encodeURIComponent(client.clientId)}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ body: formValue(form, "body") })
+    });
+    clearDirty(form);
+    form.reset();
+    const current = clientNotesById.get(client.clientId) ?? { notes: [], nextOffset: null };
+    current.notes = [result.note, ...current.notes].slice(0, 50);
+    clientNotesById.set(client.clientId, current);
+    noteStatus.textContent = "Private note saved.";
+    renderClientNotes(client.clientId, notesList, loadOlderButton);
+    const details = notesList.closest("details");
+    if (details instanceof HTMLDetailsElement) details.dataset.loaded = "true";
+  } catch (error) {
+    showApiFailure("Saving the private note", error);
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+function renderClients() {
+  clientList.replaceChildren();
+  if (clients.length === 0) {
+    clientList.append(emptyState("No clients yet. Add your first client above."));
+  } else {
+    for (const client of clients) clientList.append(clientCard(client));
+  }
+  clientLoadMoreButton.hidden = clientsNextOffset === null;
+}
+
+async function loadClients(append = false) {
+  const offset = append && Number.isSafeInteger(clientsNextOffset) ? clientsNextOffset : 0;
+  try {
+    const result = await requestJson(`/api/owner/clients?offset=${offset}`);
+    clients = append ? clients.concat(result.clients) : result.clients;
+    clientsNextOffset = result.hasMore === true && Number.isSafeInteger(result.nextOffset)
+      ? result.nextOffset : null;
+    renderClients();
+  } catch (error) {
+    renderLoadError(clientList, "Could not load client cards.", () => loadClients(false));
+    showApiFailure("Loading clients", error);
+  }
+}
+
+async function createClient(event) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  setBusy(clientCreateForm, true);
+  clientFormStatus.textContent = "";
+  const body = {
+    name: formValue(clientCreateForm, "name"),
+    source: formValue(clientCreateForm, "source"),
+    sourceDetail: formValue(clientCreateForm, "sourceDetail"),
+    contactLabel: formValue(clientCreateForm, "contactLabel"),
+    contactValue: formValue(clientCreateForm, "contactValue"),
+    profileUrl: formValue(clientCreateForm, "profileUrl")
+  };
+  try {
+    const result = await requestJson("/api/owner/clients", { method: "POST", body: JSON.stringify(body) });
+    clearDirty(clientCreateForm);
+    clientCreateForm.reset();
+    clients.unshift(result.client);
+    clients = clients.slice(0, 50);
+    if (clientsNextOffset !== null) clientsNextOffset = 50;
+    clientFormStatus.textContent = "Client saved.";
+    renderClients();
+  } catch (error) {
+    showApiFailure("Saving the client", error);
+  } finally {
+    setBusy(clientCreateForm, false);
+  }
+}
+
 async function loadRequests() {
   try {
     const result = await requestJson("/api/owner/booking-requests");
@@ -1128,7 +1672,7 @@ async function confirmRequest(form, request, card) {
     card.remove();
     if (requests.length === 0) requestList.replaceChildren(emptyState("No pending requests."));
     setNotice("Appointment confirmed.", "success");
-    await loadAppointments();
+    await Promise.all([loadAppointments(), loadOwnerAttention()]);
   } catch (error) {
     showApiFailure("Confirming the appointment", error);
   } finally {
@@ -1188,8 +1732,10 @@ function appointmentCard(appointment) {
   const card = document.createElement("article");
   card.className = "item-card";
   const title = textElement("h4", appointment.serviceTitle);
-  const status = textElement("span", appointment.status === "confirmed" ? "Confirmed" : "Cancelled",
-    appointment.status === "confirmed" ? "pill" : "pill pill-cancelled");
+  const statusLabel = appointment.status === "completed" ? "Completed"
+    : appointment.status === "cancelled" ? "Cancelled" : "Confirmed";
+  const status = textElement("span", statusLabel,
+    appointment.status === "cancelled" ? "pill pill-cancelled" : "pill");
   card.append(title, status);
   if (appointment.clientName) card.append(textElement("p", `Client: ${appointment.clientName}`));
   card.append(textElement("p", `${formatAtOffset(appointment.startAt, appointment.utcOffsetMinutes)} — ${formatAtOffset(appointment.endAt, appointment.utcOffsetMinutes)}`));
@@ -1198,6 +1744,12 @@ function appointmentCard(appointment) {
       if (!window.confirm("Cancel this appointment? The appointment will remain in the calendar as cancelled.")) return;
       void cancelAppointment(appointment, card, status);
     }));
+    if (Date.parse(appointment.endAt) <= Date.now()) {
+      card.append(makeButton("Mark visit complete", "button button-primary button-small", () => {
+        if (!window.confirm("Mark this visit complete? Contact details will be kept only if the client opted in.")) return;
+        void completeAppointment(appointment);
+      }));
+    }
   }
   return card;
 }
@@ -1238,9 +1790,331 @@ async function loadAppointments() {
     appointments = result.appointments;
     renderAppointments();
     renderMarketingAvailability();
+    await loadFollowUpContacts();
   } catch (error) {
     renderLoadError(appointmentList, "Could not load appointments.", loadAppointments);
     showApiFailure("Loading appointments", error);
+  }
+}
+
+function renderFollowUpContacts() {
+  followUpContactList.replaceChildren();
+  if (followUpContacts.length === 0) {
+    followUpContactList.append(emptyState("No completed visits with active follow-up consent."));
+    return;
+  }
+  for (const contact of followUpContacts) {
+    const card = document.createElement("article");
+    card.className = "item-card";
+    card.append(textElement("h3", contact.clientName));
+    card.append(textElement("p", contact.serviceTitle));
+    card.append(textElement("p", `${contact.contactMethod === "phone" ? "Phone" : "Email"}: ${contact.contactValue}`));
+    card.append(textElement("p", `Visit completed: ${formatUtc(contact.completedAt)}`));
+    card.append(textElement("p", `Contact details are removed after: ${formatUtc(contact.expiresAt)}`, "field-hint"));
+    card.append(makeButton("Prepare AI return-visit draft", "button button-quiet", () => {
+      ownerAssistant.openReturnVisitDraft(contact.serviceId);
+    }));
+    followUpContactList.append(card);
+  }
+}
+
+async function loadFollowUpContacts() {
+  try {
+    const result = await requestJson("/api/owner/follow-up-contacts");
+    followUpContacts = result.contacts;
+    renderFollowUpContacts();
+  } catch (error) {
+    renderLoadError(followUpContactList, "Could not load follow-up contacts.", loadFollowUpContacts);
+    showApiFailure("Loading follow-up contacts", error);
+  }
+}
+
+function selectedBusinessChatAiProviderReady() {
+  const provider = businessChatAiProviderSelect.value;
+  return businessChatAiStatus?.enabled === true &&
+    businessChatAiStatus.providers?.[provider]?.enabled === true;
+}
+
+function renderBusinessChatAiStatus() {
+  const providers = businessChatAiStatus?.providers ?? {};
+  telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
+    ? "The Telegram Business account is linked to this LUNA workspace. Each chat still needs its own client opt-in before AI analysis."
+    : "The Telegram Business account is not linked to this workspace yet. This link is saved only after LUNA receives Telegram’s Business connection update for the same Telegram account that opened this workspace. Press “Refresh status” below to recheck it. “Read messages” only controls marking messages as read and will not create the workspace link. Do not reconnect again unless the diagnostic confirms the account link is missing.";
+  const enabledNames = [
+    providers.openai?.enabled ? "OpenAI" : "",
+    providers.xai?.enabled ? "xAI (Grok)" : ""
+  ].filter(Boolean);
+  const configuredNames = [
+    providers.openai?.configured ? "OpenAI" : "",
+    providers.xai?.configured ? "xAI (Grok)" : ""
+  ].filter(Boolean);
+  businessChatAiStatusLabel.textContent = businessChatAiStatus?.telegramWebhookSecretConfigured !== true
+    ? "Telegram webhook security is not configured, so chat consent cannot be received. No client messages will be sent to an AI provider."
+    : businessChatAiStatus?.costGuardConfigured !== true
+    ? "AI chat analysis is blocked until monthly spend limits and prices for both selected models are configured. No client messages will be sent to an AI provider."
+    : enabledNames.length > 0
+    ? `AI chat analysis is enabled for: ${enabledNames.join(", ")}. A client opt-in is still required for each chat.`
+    : configuredNames.length > 0
+      ? "AI chat analysis is currently switched off. No client messages will be sent to an AI provider."
+      : "AI chat analysis is not configured. No client messages will be sent to an AI provider.";
+  for (const option of businessChatAiProviderSelect.options) {
+    option.disabled = providers[option.value]?.enabled !== true;
+  }
+  if (!selectedBusinessChatAiProviderReady()) {
+    const available = [...businessChatAiProviderSelect.options].find((option) => !option.disabled);
+    if (available) businessChatAiProviderSelect.value = available.value;
+  }
+  businessChatAiPrepareConsentButton.disabled = !selectedBusinessChatAiProviderReady();
+}
+
+async function loadBusinessChatAiStatus() {
+  try {
+    businessChatAiStatus = await requestJson("/api/owner/business-chat-ai/status");
+    renderBusinessChatAiStatus();
+    return true;
+  } catch (error) {
+    businessChatAiStatus = null;
+    businessChatAiStatusLabel.textContent = "Could not verify AI chat settings. Chat analysis remains unavailable.";
+    telegramBusinessMappingStatusLabel.textContent = "Could not verify the Telegram Business account link. No changes were made.";
+    businessChatAiPrepareConsentButton.disabled = true;
+    showApiFailure("Checking AI chat settings", error);
+    return false;
+  }
+}
+
+function renderTelegramWebhookStatus() {
+  if (telegramWebhookStatus === null) {
+    telegramWebhookStatusLabel.textContent = telegramWebhookFailureMessage(telegramWebhookFailureCode) ??
+      "Telegram connection could not be checked. No changes were made.";
+    telegramWebhookConnectButton.disabled = true;
+    telegramWebhookDisconnectButton.disabled = true;
+    return;
+  }
+  if (!telegramWebhookStatus.botTokenConfigured || !telegramWebhookStatus.urlConfigured) {
+    telegramWebhookStatusLabel.textContent = "Telegram bot connection is not fully configured on the server.";
+  } else if (telegramWebhookStatus.conflict) {
+    telegramWebhookStatusLabel.textContent = "This bot already sends updates to another address. LUNA left that connection unchanged.";
+  } else if (!telegramWebhookStatus.secretConfigured) {
+    telegramWebhookStatusLabel.textContent = "The protected webhook setting is missing on the server. Connection is not ready.";
+  } else if (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled) {
+    telegramWebhookStatusLabel.textContent = "The server webhook is connected for Telegram Business updates. This confirms update delivery only; the selected Business account must also be linked below.";
+  } else if (telegramWebhookStatus.registered) {
+    telegramWebhookStatusLabel.textContent = "LUNA is connected, but Telegram Business update types need to be enabled.";
+  } else {
+    telegramWebhookStatusLabel.textContent = "Telegram is not connected to LUNA yet.";
+  }
+  telegramWebhookConnectButton.disabled = !telegramWebhookStatus.configured ||
+    telegramWebhookStatus.conflict ||
+    (telegramWebhookStatus.registered && telegramWebhookStatus.businessUpdatesEnabled);
+  telegramWebhookConnectButton.textContent = telegramWebhookStatus.registered
+    ? "Update LUNA connection" : "Connect for test";
+  telegramWebhookDisconnectButton.disabled = !telegramWebhookStatus.registered || telegramWebhookStatus.conflict;
+}
+
+async function loadTelegramWebhookStatus() {
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook");
+    telegramWebhookFailureCode = null;
+    return true;
+  } catch (error) {
+    telegramWebhookStatus = null;
+    telegramWebhookFailureCode = error instanceof ApiError ? error.code ?? null : null;
+    showApiFailure("Checking Telegram connection", error);
+    return false;
+  } finally {
+    renderTelegramWebhookStatus();
+  }
+}
+
+async function loadTelegramBusinessConnectionDiagnostic() {
+  try {
+    telegramBusinessConnectionDiagnostic = await requestJson("/api/owner/telegram/business-connection");
+    telegramBusinessConnectionDiagnosticLabel.textContent =
+      formatTelegramBusinessConnectionDiagnostic(telegramBusinessConnectionDiagnostic);
+    return true;
+  } catch {
+    telegramBusinessConnectionDiagnostic = null;
+    telegramBusinessConnectionDiagnosticLabel.textContent =
+      "The saved Telegram Business connection and its permissions could not be verified.";
+    return false;
+  }
+}
+
+async function refreshTelegramStatus() {
+  if (telegramStatusRefreshInProgress) return;
+  telegramStatusRefreshInProgress = true;
+  telegramWebhookCheckButton.disabled = true;
+  telegramWebhookCheckButton.textContent = "Checking…";
+  telegramStatusRefreshResult.textContent = "Checking Telegram connection and account link…";
+  telegramWebhookStatusLabel.textContent = "Checking Telegram connection…";
+  telegramBusinessMappingStatusLabel.textContent = "Checking Telegram Business account link…";
+  telegramBusinessConnectionDiagnosticLabel.textContent = "Checking the saved connection with Telegram…";
+  try {
+    const [webhookChecked, businessAccountChecked, connectionDiagnosticChecked, suggestionsRefreshed] = await Promise.all([
+      loadTelegramWebhookStatus(),
+      loadBusinessChatAiStatus(),
+      loadTelegramBusinessConnectionDiagnostic(),
+      loadBusinessChatAiSuggestions()
+    ]);
+    telegramStatusRefreshResult.textContent = formatTelegramRefreshResult({
+      webhookChecked,
+      businessAccountChecked,
+      connectionDiagnosticChecked,
+      suggestionsRefreshed,
+      webhookStatus: telegramWebhookStatus,
+      businessChatAiStatus,
+      connectionDiagnostic: telegramBusinessConnectionDiagnostic
+    });
+  } catch {
+    telegramStatusRefreshResult.textContent = "The check could not be completed. No settings were changed. Try again.";
+  } finally {
+    telegramWebhookCheckButton.disabled = false;
+    telegramWebhookCheckButton.textContent = "Refresh status";
+    telegramStatusRefreshInProgress = false;
+  }
+}
+
+async function connectTelegramWebhook() {
+  if (!requireActiveSession() || telegramWebhookStatus === null ||
+      !telegramWebhookStatus.configured || telegramWebhookStatus.conflict) return;
+  const confirmed = window.confirm(
+    "Telegram will send new Business updates to this LUNA server. Continue only if this bot is dedicated to LUNA and you are ready to test with synthetic messages. AI analysis stays off and LUNA will not send replies."
+  );
+  if (!confirmed) return;
+
+  telegramWebhookConnectButton.disabled = true;
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook/register", { method: "POST" });
+    setNotice("Telegram Business connection updated.", "success");
+  } catch (error) {
+    showApiFailure("Connecting Telegram", error);
+    await loadTelegramWebhookStatus();
+  } finally {
+    renderTelegramWebhookStatus();
+  }
+}
+
+async function disconnectTelegramWebhook() {
+  if (!requireActiveSession() || telegramWebhookStatus === null ||
+      !telegramWebhookStatus.registered || telegramWebhookStatus.conflict) return;
+  const confirmed = window.confirm(
+    "Telegram will stop sending new updates to LUNA. Pending updates will be preserved. This does not send messages or change AI settings. Continue?"
+  );
+  if (!confirmed) return;
+
+  telegramWebhookDisconnectButton.disabled = true;
+  try {
+    telegramWebhookStatus = await requestJson("/api/owner/telegram/webhook", { method: "DELETE" });
+    setNotice("Telegram webhook disconnected. Pending updates were preserved.", "success");
+  } catch (error) {
+    showApiFailure("Disconnecting Telegram", error);
+    await loadTelegramWebhookStatus();
+  } finally {
+    renderTelegramWebhookStatus();
+  }
+}
+
+function renderBusinessChatAiSuggestions() {
+  businessChatAiSuggestionsList.replaceChildren();
+  if (businessChatAiSuggestions.length === 0) {
+    businessChatAiSuggestionsList.append(emptyState("No AI suggestions are available."));
+    return;
+  }
+  for (const suggestion of businessChatAiSuggestions) {
+    const card = document.createElement("article");
+    card.className = "item-card";
+    card.append(textElement("h4", suggestion.clientLabel));
+    card.append(textElement("p", `${suggestion.provider === "openai" ? "OpenAI" : "xAI (Grok)"} · ${formatUtc(suggestion.createdAt)}`, "field-hint"));
+    if (suggestion.sourceState === "stale") {
+      card.append(textElement("p", "The source message changed or was deleted. This suggestion was withdrawn."));
+    } else if (suggestion.status === "pending") {
+      card.append(textElement("p", "Processing one new message…"));
+    } else if (suggestion.status === "unavailable") {
+      card.append(textElement("p", "The message could not be analyzed. It was not retried automatically."));
+    } else {
+      card.append(textElement("p", `Booking status: ${suggestion.bookingStatus ?? "unclear"}`));
+      if (suggestion.serviceRequest) card.append(textElement("p", `Service request: ${suggestion.serviceRequest}`));
+      if (suggestion.agreedPrice) card.append(textElement("p", `Agreed price: ${suggestion.agreedPrice}`));
+      if (!suggestion.serviceRequest && !suggestion.agreedPrice) {
+        card.append(textElement("p", "No explicit service request or agreed price was found."));
+      }
+    }
+    card.append(textElement("p", `Suggestion is removed after: ${formatUtc(suggestion.expiresAt)}`, "field-hint"));
+    card.append(makeButton("Delete suggestion", "button button-quiet button-small", () => {
+      void deleteBusinessChatAiSuggestion(suggestion);
+    }));
+    businessChatAiSuggestionsList.append(card);
+  }
+}
+
+async function loadBusinessChatAiSuggestions() {
+  try {
+    const result = await requestJson("/api/owner/business-chat-ai/suggestions");
+    businessChatAiSuggestions = result.suggestions;
+    renderBusinessChatAiSuggestions();
+    return true;
+  } catch (error) {
+    renderLoadError(businessChatAiSuggestionsList, "Could not load AI suggestions.", loadBusinessChatAiSuggestions);
+    showApiFailure("Loading AI chat suggestions", error);
+    return false;
+  }
+}
+
+async function prepareBusinessChatAiConsent() {
+  if (!requireActiveSession() || !selectedBusinessChatAiProviderReady()) return;
+  businessChatAiPrepareConsentButton.disabled = true;
+  businessChatAiConsentStatus.textContent = "Preparing the consent text…";
+  try {
+    const result = await requestJson("/api/owner/business-chat-ai/consent-notice", {
+      method: "POST",
+      body: JSON.stringify({ provider: businessChatAiProviderSelect.value, language: businessChatAiLanguageSelect.value })
+    });
+    businessChatAiConsentText.textContent = result.notice.text;
+    businessChatAiConsentPreview.hidden = false;
+    businessChatAiConsentStatus.textContent = "Review the notice, then copy and send it yourself to one Telegram chat.";
+  } catch (error) {
+    showApiFailure("Preparing the client consent text", error);
+    businessChatAiConsentStatus.textContent = "Could not prepare the consent text.";
+  } finally {
+    businessChatAiPrepareConsentButton.disabled = !selectedBusinessChatAiProviderReady();
+  }
+}
+
+async function copyBusinessChatAiConsent() {
+  const text = businessChatAiConsentText.textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    businessChatAiConsentStatus.textContent = "Consent text copied. Send it yourself in the selected Telegram chat.";
+  } catch {
+    businessChatAiConsentStatus.textContent = "Could not copy the text. Select it and copy manually.";
+  }
+}
+
+async function deleteBusinessChatAiSuggestion(suggestion) {
+  if (!requireActiveSession() || !window.confirm("Delete this AI suggestion?")) return;
+  try {
+    await api(`/api/owner/business-chat-ai/suggestions/${encodeURIComponent(suggestion.suggestionId)}`, { method: "DELETE" });
+    businessChatAiSuggestions = businessChatAiSuggestions.filter((item) => item.suggestionId !== suggestion.suggestionId);
+    renderBusinessChatAiSuggestions();
+    await loadOwnerAttention();
+  } catch (error) {
+    showApiFailure("Deleting the AI suggestion", error);
+  }
+}
+
+async function completeAppointment(appointment) {
+  if (!requireActiveSession()) return;
+  try {
+    const result = await api(`/api/owner/appointments/${encodeURIComponent(appointment.appointmentId)}/complete`, { method: "POST" });
+    appointments = appointments.map((item) => item.appointmentId === appointment.appointmentId
+      ? result.appointment : item);
+    renderAppointments();
+    await loadFollowUpContacts();
+    await loadOwnerAttention();
+    setNotice("Visit marked complete.", "success");
+  } catch (error) {
+    showApiFailure("Marking the visit complete", error);
   }
 }
 
@@ -1255,6 +2129,7 @@ async function cancelAppointment(appointment, card, status) {
     const cancelButton = [...card.querySelectorAll("button")].find((button) => button.textContent === "Cancel appointment");
     cancelButton?.remove();
     renderMarketingAvailability();
+    await loadOwnerAttention();
     setNotice("Appointment cancelled.", "success");
   } catch (error) {
     showApiFailure("Cancelling the appointment", error);
@@ -1399,9 +2274,11 @@ async function deleteLedgerEntry(entry) {
 
 async function loadDashboard() {
   await Promise.all([
-    loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
-    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false)
+    loadOwnerAttention(), loadServices(), loadRequests(), loadClients(), loadAvailability(), loadAppointments(), loadLedger(),
+    loadMarketingStatus(), loadAiUsageSummary(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
+    loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
+  telegramWebhookCheckButton.disabled = false;
 }
 
 async function createService(event) {
@@ -1473,12 +2350,16 @@ async function logout() {
     await api("/api/mini-app/logout", { method: "POST" });
     clearDirty(serviceCreateForm);
     clearDirty(availabilityForm);
+    clearDirty(assistantAvailabilityForm);
+    clearDirty(assistantLedgerEntryForm);
+    clearDirty(assistantMessageForm);
     clearDirty(ledgerEntryForm);
     clearDirty(marketingProfileForm);
     clearDirty(marketingForm);
     clearLedgerEntryForm();
     marketingProfileForm.reset();
     marketingForm.reset();
+    delete marketingForm.elements.namedItem("provider").dataset.userSelected;
     marketingProfile = null;
     marketingCampaigns = [];
     marketingCampaignsHaveMore = false;
@@ -1486,15 +2367,18 @@ async function logout() {
     clearMarketingIdeas();
     currentMarketingCampaign = null;
     currentMarketingVisualBrief = null;
+    currentMarketingVisualCaption = "";
     marketingVisualPanel.hidden = true;
     marketingVisualCanvas.getContext("2d")?.clearRect(0, 0, marketingVisualCanvas.width, marketingVisualCanvas.height);
     marketingVisualService.replaceChildren();
     marketingVisualSummary.textContent = "";
     marketingVisualDownloadButton.disabled = true;
+    marketingVisualShareButton.disabled = true;
     marketingDraft.textContent = "";
     marketingResult.hidden = true;
     marketingSaveButton.disabled = true;
     marketingSaveButton.textContent = "Save to history";
+    ownerAssistant.reset();
     renderMarketingCampaigns();
     authenticated = false;
     sessionExpired = false;
@@ -1508,14 +2392,21 @@ async function logout() {
 async function initialize() {
   initializeLedgerDates();
   initializeOffsetSelects();
+  ownerAssistant.initialize();
   watchForm(serviceCreateForm);
+  watchForm(clientCreateForm);
   watchForm(availabilityForm);
+  watchForm(assistantAvailabilityForm);
+  watchForm(assistantLedgerEntryForm);
+  watchForm(assistantMessageForm);
   watchForm(ledgerEntryForm);
   watchForm(marketingForm);
   watchForm(marketingProfileForm);
   marketingForm.addEventListener("change", updateMarketingProviderHint);
   marketingServiceOptions.addEventListener("change", clearMarketingIdeas);
   serviceCreateForm.addEventListener("submit", (event) => { void createService(event); });
+  clientCreateForm.addEventListener("submit", (event) => { void createClient(event); });
+  clientLoadMoreButton.addEventListener("click", () => { void loadClients(true); });
   availabilityForm.addEventListener("submit", (event) => { void createAvailability(event); });
   ledgerPeriodForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1523,17 +2414,40 @@ async function initialize() {
   });
   ledgerEntryForm.addEventListener("submit", (event) => { void saveLedgerEntry(event); });
   marketingForm.addEventListener("submit", (event) => { void createMarketingDraft(event); });
+  marketingForm.elements.namedItem("provider").addEventListener("change", (event) => {
+    event.currentTarget.dataset.userSelected = "true";
+  });
   marketingIdeasButton.addEventListener("click", () => { void suggestMarketingIdeas(); });
   marketingProfileForm.addEventListener("submit", (event) => { void saveMarketingProfile(event); });
   marketingSaveButton.addEventListener("click", () => { void saveMarketingCampaign(); });
   marketingCopyButton.addEventListener("click", () => { void copyMarketingDraft(); });
-  marketingVisualOpenButton.addEventListener("click", () => openMarketingVisuals(currentMarketingCampaign?.brief));
+  marketingShareButton.addEventListener("click", () => { void shareMarketingDraft(currentMarketingCampaign?.draft || marketingDraft.textContent); });
+  marketingVisualOpenButton.addEventListener("click", () => openMarketingVisuals(currentMarketingCampaign?.brief, currentMarketingCampaign?.draft));
   marketingVisualService.addEventListener("change", renderMarketingVisualCard);
   marketingVisualPalette.addEventListener("change", renderMarketingVisualCard);
   marketingVisualDownloadButton.addEventListener("click", downloadMarketingVisualCard);
+  marketingVisualShareButton.addEventListener("click", () => { void shareMarketingVisualCard(); });
   marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
+  ownerAttentionRefreshButton.addEventListener("click", () => { void loadOwnerAttention(); });
+  aiUsageRefreshButton.addEventListener("click", () => { void loadAiUsageSummary(); });
+  businessChatAiProviderSelect.addEventListener("change", () => {
+    businessChatAiConsentPreview.hidden = true;
+    businessChatAiConsentStatus.textContent = "";
+    renderBusinessChatAiStatus();
+  });
+  businessChatAiPrepareConsentButton.addEventListener("click", () => { void prepareBusinessChatAiConsent(); });
+  businessChatAiCopyConsentButton.addEventListener("click", () => { void copyBusinessChatAiConsent(); });
+  telegramWebhookCheckButton.addEventListener("click", () => { void refreshTelegramStatus(); });
+  telegramWebhookConnectButton.addEventListener("click", () => { void connectTelegramWebhook(); });
+  telegramWebhookDisconnectButton.addEventListener("click", () => { void disconnectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
+  window.addEventListener("focus", () => {
+    if (authenticated && !sessionExpired && !document.hidden) void loadOwnerAttention();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (authenticated && !sessionExpired && !document.hidden) void loadOwnerAttention();
+  });
   window.addEventListener("beforeunload", (event) => {
     if (!hasDirtyForms()) return;
     event.preventDefault();

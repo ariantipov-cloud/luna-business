@@ -119,6 +119,23 @@ export function parseLedgerEntryInput(value: unknown): LedgerEntryInput | undefi
   };
 }
 
+export function parseLedgerDecimalAmount(amountText: unknown, currencyValue: unknown): number | undefined {
+  const currency = normalizedCurrency(currencyValue);
+  if (currency === undefined || typeof amountText !== "string" || amountText.length > 32) return undefined;
+  const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(amountText.trim());
+  if (match === null) return undefined;
+  const wholeText = match[1];
+  const fractionText = match[2] ?? "";
+  if (wholeText === undefined) return undefined;
+  const fractionDigits = new Intl.NumberFormat("en", { style: "currency", currency })
+    .resolvedOptions().maximumFractionDigits ?? 0;
+  if (fractionText.length > fractionDigits) return undefined;
+  const scale = 10n ** BigInt(fractionDigits);
+  const amountMinor = BigInt(wholeText) * scale + BigInt(fractionText.padEnd(fractionDigits, "0") || "0");
+  if (amountMinor <= 0n || amountMinor > BigInt(MAX_AMOUNT_MINOR)) return undefined;
+  return Number(amountMinor);
+}
+
 export function parseLedgerEntryPatch(value: unknown): LedgerEntryPatch | undefined {
   if (!isObject(value) || Object.keys(value).length === 0 || !hasOnlyFields(value, PATCH_FIELDS)) return undefined;
   const patch: LedgerEntryPatch = {};

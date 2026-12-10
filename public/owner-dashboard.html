@@ -33,6 +33,29 @@
 
       <div id="dashboard" hidden>
         <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <section id="owner-attention-panel" class="panel owner-attention-panel" aria-labelledby="owner-attention-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">YOUR BUSINESS TODAY</p>
+              <h2 id="owner-attention-title">What needs your attention</h2>
+            </div>
+            <span class="section-icon" aria-hidden="true">✦</span>
+          </div>
+          <p id="owner-attention-status" class="field-hint" role="status" aria-live="polite">Checking your current workspace…</p>
+          <div id="owner-attention-list" class="owner-attention-list" aria-live="polite"></div>
+          <button id="owner-attention-refresh" class="button button-quiet button-small" type="button">Refresh summary</button>
+        </section>
+        <section class="panel ai-usage-panel" aria-labelledby="ai-usage-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">AI COST CONTROL</p>
+              <h2 id="ai-usage-title">AI usage this month</h2>
+            </div>
+            <span class="section-icon" aria-hidden="true">¤</span>
+          </div>
+          <p id="ai-usage-status" class="marketing-status" role="status" aria-live="polite">Loading AI usage…</p>
+          <button id="ai-usage-refresh" class="button button-quiet button-small" type="button">Refresh usage</button>
+        </section>
         <div class="dashboard-grid">
           <section class="panel services-panel" aria-labelledby="services-title">
             <div class="section-heading">
@@ -44,6 +67,15 @@
             </div>
             <div id="service-list" class="stack-list" aria-live="polite">
               <p class="muted">Loading services…</p>
+            </div>
+            <div id="public-booking-link-panel" class="booking-link-panel" hidden>
+              <p class="subsection-title">Public booking page</p>
+              <p class="field-hint">Share this link so clients can send a booking request. The owner still reviews and confirms every request.</p>
+              <div class="booking-link-row">
+                <a id="public-booking-link" href="/booking" target="_blank" rel="noopener noreferrer">Open booking page</a>
+                <button id="copy-public-booking-link" class="button button-quiet" type="button">Copy link</button>
+              </div>
+              <p id="public-booking-link-status" class="field-hint" role="status" aria-live="polite"></p>
             </div>
             <details class="form-disclosure" open>
               <summary>Add a service</summary>
@@ -68,7 +100,7 @@
               </div>
               <span class="section-icon" aria-hidden="true">✧</span>
             </div>
-            <p class="field-hint">Creates a draft from the business details and services you select. Nothing is posted or sent. Do not include private customer information.</p>
+            <p class="field-hint">Creates a draft from the business details and services you select. Before a live request, LUNA shows the exact profile, brief, service facts, availability periods, and campaign examples that will go to the chosen provider. Nothing is posted or sent. Do not include private customer information.</p>
             <p id="marketing-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
             <details class="form-disclosure">
               <summary>Reusable business profile</summary>
@@ -121,15 +153,17 @@
             <section id="marketing-result" class="marketing-result" aria-labelledby="marketing-result-title" hidden>
               <h3 id="marketing-result-title" class="subsection-title">Draft</h3>
               <pre id="marketing-draft" class="marketing-draft"></pre>
+              <p class="field-hint">AI drafts can contain mistakes. Review prices, discounts and claims before sharing; LUNA never publishes or sends drafts automatically.</p>
               <div class="button-row">
                 <button id="marketing-save" class="button button-primary" type="button" disabled>Save to history</button>
                 <button id="marketing-copy" class="button button-quiet" type="button">Copy draft</button>
+                <button id="marketing-share" class="button button-quiet" type="button">Share draft</button>
                 <button id="marketing-visual-open" class="button button-quiet" type="button">Create image card</button>
               </div>
             </section>
             <section id="marketing-visual-panel" class="marketing-visual-panel" aria-labelledby="marketing-visual-title" hidden>
               <h4 id="marketing-visual-title">Campaign image card</h4>
-              <p class="field-hint">This image is created in your browser from the selected service facts. No image or customer information is sent anywhere.</p>
+              <p class="field-hint">This image is created locally from the selected service facts. Nothing is uploaded when you preview or download it. If you tap Share, the selected image and campaign text are passed to the app you choose.</p>
               <div class="marketing-visual-controls">
                 <label>Service<select id="marketing-visual-service"></select></label>
                 <label>Style<select id="marketing-visual-palette"><option value="warm">Warm</option><option value="minimal">Minimal</option><option value="bold">Bold</option></select></label>
@@ -137,15 +171,221 @@
               <canvas id="marketing-visual-canvas" width="1080" height="1080" role="img" aria-label="Campaign card preview"></canvas>
               <p id="marketing-visual-summary" class="field-hint" role="status" aria-live="polite"></p>
               <button id="marketing-visual-download" class="button button-primary" type="button" disabled>Download PNG</button>
+              <button id="marketing-visual-share" class="button button-quiet" type="button" disabled>Share image</button>
             </section>
             <section class="marketing-history" aria-labelledby="marketing-history-title">
               <h3 id="marketing-history-title" class="subsection-title">Saved campaign history</h3>
-              <p class="field-hint">Only drafts you save appear here. History and feedback stay in this workspace and are not added to future AI requests automatically.</p>
+              <p class="field-hint">Only drafts you save appear here. History and feedback stay in this workspace and are not added to future AI requests automatically. AI drafts can contain mistakes; review facts before copying or sharing.</p>
               <p id="marketing-example-status" class="field-hint" role="status" aria-live="polite">Only drafts marked Useful can be selected. Choose up to 2. For a confirmed live request, the first 3,000 characters of each selected draft are sent to the chosen provider for tone and structure only. Preview ignores these examples.</p>
               <div id="marketing-campaign-list" class="stack-list" aria-live="polite">
                 <p class="muted">Loading saved campaigns…</p>
               </div>
               <button id="marketing-history-more" class="button button-quiet button-small" type="button" hidden>Load more</button>
+            </section>
+          </section>
+
+          <section class="panel assistant-panel" aria-labelledby="assistant-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">BUSINESS ASSISTANT</p>
+                <h2 id="assistant-title">Business assistant</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✦</span>
+            </div>
+            <p class="field-hint">Ask about active services, manual ledger totals, or appointment counts by date. The question is used only to choose a supported read-only tool and is never sent to an AI provider. Calendar summaries include counts by each booking's saved local date and status, without client or booking details. You can also prepare a calendar window or manual ledger entry below; each change needs its own confirmation. Voice dictation is available only through on-device speech recognition in supported browsers.</p>
+            <p id="assistant-provider-status" class="marketing-status" role="status" aria-live="polite">Checking AI setup…</p>
+            <div class="field-row assistant-voice-controls">
+              <label>Dictation language
+                <select id="assistant-voice-language">
+                  <option value="ru-RU">Russian</option>
+                  <option value="en-US">English</option>
+                </select>
+              </label>
+              <button id="assistant-voice-button" class="button button-quiet" type="button" disabled>Start voice input</button>
+            </div>
+            <p id="assistant-voice-status" class="field-hint" role="status" aria-live="polite">Voice input requires browser support for on-device speech recognition. Audio and transcript stay on this device.</p>
+            <form id="assistant-form" class="form-stack">
+              <label>Question<textarea name="question" rows="3" maxlength="500" required placeholder="For example: What services do I offer? Summarize my income and expenses, or show my appointment schedule"></textarea></label>
+              <div class="field-row">
+                <label>From<input name="fromDate" type="date" required></label>
+                <label>Through<input name="toDate" type="date" required></label>
+              </div>
+              <p class="field-hint">The date range is used for ledger and appointment questions. Each appointment is grouped by its saved local date. Financial totals stay separated by currency and income or expense.</p>
+              <label>AI provider
+                <select name="provider" required>
+                  <option value="mock">Preview — no API call</option>
+                  <option value="openai" disabled>OpenAI</option>
+                  <option value="xai" disabled>Grok</option>
+                </select>
+              </label>
+              <button class="button button-primary" type="submit">Preview answer</button>
+            </form>
+            <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-title" hidden>
+              <h3 id="assistant-review-title" class="subsection-title">Review before sending</h3>
+              <p id="assistant-review-summary" class="field-hint"></p>
+              <div id="assistant-review-facts" class="assistant-facts"></div>
+              <label class="checkbox-label"><input id="assistant-review-confirm" type="checkbox"><span>I reviewed these facts and approve sending them to the selected AI provider.</span></label>
+              <div class="button-row">
+                <button id="assistant-confirm" class="button button-primary" type="button" disabled>Send reviewed facts</button>
+                <button id="assistant-cancel" class="button button-quiet" type="button">Cancel</button>
+              </div>
+            </section>
+            <section id="assistant-result" class="assistant-result" aria-labelledby="assistant-result-title" hidden>
+              <h3 id="assistant-result-title" class="subsection-title">Answer</h3>
+              <p id="assistant-answer" class="assistant-answer"></p>
+              <h4 class="assistant-facts-title">Workspace data used</h4>
+              <div id="assistant-result-facts" class="assistant-facts"></div>
+              <p class="field-hint">Review the figures against your records. LUNA has read-only access here; it cannot change or send anything.</p>
+            </section>
+            <section class="assistant-action" aria-labelledby="assistant-message-title">
+              <h3 id="assistant-message-title" class="subsection-title">Draft a customer message</h3>
+              <p class="field-hint">Prepare one general message from the selected service title and description. Service prices and customer requests, names, chats, bookings, or appointments are not included. Review the exact facts before preparing it; the draft is not saved or sent and you decide whether to copy and send it yourself.</p>
+              <form id="assistant-message-form" class="form-stack">
+                <label>Message purpose
+                  <select name="purpose" required>
+                    <option value="service_reply">Answer a general question about this service</option>
+                    <option value="booking_invitation">Invite someone to book this service</option>
+                    <option value="thank_you">Thank someone for choosing this service</option>
+                    <option value="return_visit">Invite someone to consider this service again</option>
+                  </select>
+                </label>
+                <label>Service
+                  <select name="serviceId" required>
+                    <option value="">Loading active services…</option>
+                  </select>
+                </label>
+                <div class="field-row">
+                  <label>Tone
+                    <select name="tone" required>
+                      <option value="warm">Warm</option>
+                      <option value="professional">Professional</option>
+                      <option value="concise">Concise</option>
+                    </select>
+                  </label>
+                  <label>Language
+                    <select name="language" required>
+                      <option value="ru">Russian</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                </div>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Local mock — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review service facts</button>
+              </form>
+              <p id="assistant-message-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-message-review" class="assistant-review" aria-labelledby="assistant-message-review-title" hidden>
+                <h4 id="assistant-message-review-title" class="subsection-title">Review before preparing</h4>
+                <p id="assistant-message-review-summary" class="field-hint"></p>
+                <div id="assistant-message-review-facts" class="assistant-facts"></div>
+                <label class="checkbox-label"><input id="assistant-message-review-confirm" type="checkbox"><span>I reviewed the exact service facts and approve preparing one general message draft. I understand that LUNA will not send it.</span></label>
+                <div class="button-row">
+                  <button id="assistant-message-prepare" class="button button-primary" type="button" disabled>Prepare reviewed draft</button>
+                  <button id="assistant-message-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-message-result" class="assistant-result" aria-labelledby="assistant-message-result-title" hidden>
+                <h4 id="assistant-message-result-title" class="subsection-title">Message draft</h4>
+                <p id="assistant-message-result-status" class="field-hint" role="status" aria-live="polite"></p>
+                <pre id="assistant-message-draft" class="assistant-action-command"></pre>
+                <div class="button-row">
+                  <button id="assistant-message-copy" class="button button-primary" type="button" disabled>Copy draft</button>
+                  <button id="assistant-message-clear" class="button button-quiet" type="button">Clear draft</button>
+                </div>
+              </section>
+            </section>
+            <section class="assistant-action" aria-labelledby="assistant-action-title">
+              <h3 id="assistant-action-title" class="subsection-title">Prepare an availability window</h3>
+              <p class="field-hint">LUNA can prepare one calendar window from your command. It does not load client or appointment records. Do not include client names, contact details, or chat text. Review the exact command before sending it to OpenAI or Grok; the window is added only after a separate confirmation.</p>
+              <form id="assistant-availability-form" class="form-stack">
+                <label>Schedule command<textarea name="command" rows="2" maxlength="500" required placeholder="2026-12-15 10:00 to 12:00 UTC+08:00"></textarea></label>
+                <button id="assistant-availability-voice-button" class="button button-quiet" type="button" disabled>Dictate command on this device</button>
+                <p id="assistant-availability-voice-status" class="field-hint" role="status" aria-live="polite">Dictation stays on this device. Review the command before continuing.</p>
+                <p class="field-hint">Use an explicit date, start time, end time, and UTC offset. In mock mode, use the example format above. No provider call is made.</p>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Preview — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review schedule command</button>
+              </form>
+              <p id="assistant-action-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-action-provider-review" class="assistant-review" aria-labelledby="assistant-action-provider-review-title" hidden>
+                <h4 id="assistant-action-provider-review-title" class="subsection-title">Review before sending</h4>
+                <p id="assistant-action-provider-summary" class="field-hint"></p>
+                <pre id="assistant-action-provider-command" class="assistant-action-command"></pre>
+                <label class="checkbox-label"><input id="assistant-action-provider-confirm" type="checkbox"><span>I reviewed this exact owner command. It contains no client names, contact details, or messages, and I approve sending it to the selected AI provider.</span></label>
+                <div class="button-row">
+                  <button id="assistant-action-provider-send" class="button button-primary" type="button" disabled>Prepare window</button>
+                  <button id="assistant-action-provider-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-action-result" class="assistant-result" aria-labelledby="assistant-action-result-title" hidden>
+                <h4 id="assistant-action-result-title" class="subsection-title">Confirm calendar change</h4>
+                <p id="assistant-action-status" class="field-hint" role="status" aria-live="polite"></p>
+                <div class="assistant-fact">
+                  <h4>One-time window</h4>
+                  <p id="assistant-action-start"></p>
+                  <p id="assistant-action-end"></p>
+                </div>
+                <label class="checkbox-label"><input id="assistant-action-save-confirm" type="checkbox"><span>I checked these exact dates, times, and UTC offset and approve adding this window to my calendar.</span></label>
+                <div class="button-row">
+                  <button id="assistant-action-save" class="button button-primary" type="button" disabled>Add availability window</button>
+                  <button id="assistant-action-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+            </section>
+            <section class="assistant-action" aria-labelledby="assistant-ledger-entry-title">
+              <h3 id="assistant-ledger-entry-title" class="subsection-title">Prepare an income or expense entry</h3>
+              <p class="field-hint">Give one owner command with the amount, currency, kind, category, and exact date. Do not include customer names or contact details. Review the exact command before any live AI request; LUNA saves the entry only after a separate confirmation.</p>
+              <form id="assistant-ledger-entry-form" class="form-stack">
+                <label>Ledger command<textarea name="command" rows="2" maxlength="500" required placeholder="income 125.50 USD on 2026-12-09 category:consultation"></textarea></label>
+                <button id="assistant-ledger-entry-voice-button" class="button button-quiet" type="button" disabled>Dictate command on this device</button>
+                <p id="assistant-ledger-entry-voice-status" class="field-hint" role="status" aria-live="polite">Dictation stays on this device. Review the command before continuing.</p>
+                <p class="field-hint">Mock mode accepts this explicit format: <code>income|expense amount CURRENCY on YYYY-MM-DD category:name</code>. Add <code>description:text</code> only when needed. Mock mode makes no provider request.</p>
+                <label>AI provider
+                  <select name="provider" required>
+                    <option value="mock">Preview — no API call</option>
+                    <option value="openai" disabled>OpenAI</option>
+                    <option value="xai" disabled>Grok</option>
+                  </select>
+                </label>
+                <button class="button button-primary" type="submit">Review ledger command</button>
+              </form>
+              <p id="assistant-ledger-entry-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              <section id="assistant-ledger-entry-provider-review" class="assistant-review" aria-labelledby="assistant-ledger-entry-provider-review-title" hidden>
+                <h4 id="assistant-ledger-entry-provider-review-title" class="subsection-title">Review before sending</h4>
+                <p id="assistant-ledger-entry-provider-summary" class="field-hint"></p>
+                <pre id="assistant-ledger-entry-provider-command" class="assistant-action-command"></pre>
+                <label class="checkbox-label"><input id="assistant-ledger-entry-provider-confirm" type="checkbox"><span>I reviewed this exact command, removed customer details, and approve sending it to the selected AI provider.</span></label>
+                <div class="button-row">
+                  <button id="assistant-ledger-entry-provider-send" class="button button-primary" type="button" disabled>Prepare entry</button>
+                  <button id="assistant-ledger-entry-provider-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
+              <section id="assistant-ledger-entry-result" class="assistant-result" aria-labelledby="assistant-ledger-entry-result-title" hidden>
+                <h4 id="assistant-ledger-entry-result-title" class="subsection-title">Confirm ledger entry</h4>
+                <p id="assistant-ledger-entry-status" class="field-hint" role="status" aria-live="polite"></p>
+                <div class="assistant-fact">
+                  <h4 id="assistant-ledger-entry-kind"></h4>
+                  <p id="assistant-ledger-entry-amount"></p>
+                  <p id="assistant-ledger-entry-category"></p>
+                  <p id="assistant-ledger-entry-date"></p>
+                  <p id="assistant-ledger-entry-description"></p>
+                </div>
+                <label class="checkbox-label"><input id="assistant-ledger-entry-save-confirm" type="checkbox"><span>I checked these exact values and approve adding this manual entry to my ledger.</span></label>
+                <div class="button-row">
+                  <button id="assistant-ledger-entry-save" class="button button-primary" type="button" disabled>Add ledger entry</button>
+                  <button id="assistant-ledger-entry-cancel" class="button button-quiet" type="button">Cancel</button>
+                </div>
+              </section>
             </section>
           </section>
 
@@ -160,6 +400,44 @@
             <div id="request-list" class="stack-list" aria-live="polite">
               <p class="muted">Loading requests…</p>
             </div>
+          </section>
+
+          <section class="panel clients-panel" aria-labelledby="clients-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">ALL YOUR CLIENTS</p>
+                <h2 id="clients-title">Client cards</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">♙</span>
+            </div>
+            <p class="field-hint">Add a client from any source. Telegram, Instagram, and VK are labels only; LUNA does not connect those accounts here.</p>
+            <details class="form-disclosure" open>
+              <summary>Add a client</summary>
+              <form id="client-create-form" class="form-stack">
+                <label>Name<input name="name" type="text" maxlength="120" required autocomplete="off"></label>
+                <label>Where did they come from?
+                  <select name="source" required>
+                    <option value="Manual entry">Added manually</option>
+                    <option value="Telegram">Telegram</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="VK">VK</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
+                <label>Source details <span class="muted">(optional)</span><input name="sourceDetail" type="text" maxlength="64" placeholder="For example: referral or WhatsApp" autocomplete="off"></label>
+                <div class="field-row">
+                  <label>Contact type <span class="muted">(optional)</span><input name="contactLabel" type="text" maxlength="40" placeholder="Phone, email, Telegram…" autocomplete="off"></label>
+                  <label>Contact detail<input name="contactValue" type="text" maxlength="160" autocomplete="off"></label>
+                </div>
+                <label>Profile or conversation link <span class="muted">(optional)</span><input name="profileUrl" type="url" maxlength="2048" placeholder="https://…" autocomplete="url"></label>
+                <button class="button button-primary" type="submit">Save client</button>
+                <p id="client-form-status" class="field-hint" role="status" aria-live="polite"></p>
+              </form>
+            </details>
+            <div id="client-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading clients…</p>
+            </div>
+            <button id="client-load-more" class="button button-quiet button-small" type="button" hidden>Load more clients</button>
           </section>
 
           <section class="panel availability-panel" aria-labelledby="availability-title">
@@ -241,7 +519,7 @@
           <section class="panel calendar-panel" aria-labelledby="calendar-title">
             <div class="section-heading">
               <div>
-                <p class="eyebrow">CONFIRMED AND CANCELLED</p>
+                <p class="eyebrow">CONFIRMED, COMPLETED AND CANCELLED</p>
                 <h2 id="calendar-title">Appointment calendar</h2>
               </div>
               <span class="section-icon" aria-hidden="true">▦</span>
@@ -249,6 +527,81 @@
             <div id="appointment-list" class="stack-list" aria-live="polite">
               <p class="muted">Loading appointments…</p>
             </div>
+          </section>
+
+          <section class="panel calendar-panel" aria-labelledby="follow-up-contacts-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">OPTIONAL CONSENT ONLY</p>
+                <h2 id="follow-up-contacts-title">Follow-up contacts</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">↻</span>
+            </div>
+            <p class="field-hint">These contacts asked to allow a return-visit reminder. LUNA does not send messages automatically.</p>
+            <div id="follow-up-contact-list" class="stack-list" aria-live="polite">
+              <p class="muted">Loading follow-up contacts…</p>
+            </div>
+          </section>
+
+          <section class="panel calendar-panel" aria-labelledby="business-chat-ai-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">CLIENT OPT-IN REQUIRED</p>
+                <h2 id="business-chat-ai-title">Telegram chat suggestions</h2>
+              </div>
+              <span class="section-icon" aria-hidden="true">✦</span>
+            </div>
+            <p id="business-chat-ai-status" class="field-hint" role="status" aria-live="polite">Checking AI setup…</p>
+            <p class="field-hint">After a client opts in for one chat, new text messages may go to only the selected AI provider. LUNA does not store original messages, reply to clients, or change bookings. Review every suggestion yourself. Consent expires within 12 months and can be revoked by the client at any time.</p>
+            <section class="assistant-action" aria-labelledby="telegram-webhook-title">
+              <h3 id="telegram-webhook-title" class="subsection-title">Telegram Business connection</h3>
+              <p class="field-hint">Connect only when this bot is dedicated to LUNA and you are ready to test with synthetic messages. Connecting changes where Telegram sends new updates. You can disconnect here later; pending updates are preserved. It does not enable AI analysis or automatic replies.</p>
+              <details id="telegram-setup-steps" class="telegram-setup" open>
+                <summary>Setup steps</summary>
+                <ol>
+                  <li>In @BotFather, select your bot under /mybots, then open Bot Settings and turn on Secretary Mode.</li>
+                  <li>First open this LUNA workspace in Telegram with the account that owns the Business chats, and wait for the owner dashboard to load. Keep it open. Then, in Telegram Settings → Telegram Business → Chatbots, connect this bot from that same account and choose Only Selected Chats. Start with one synthetic test chat. Keep Reply to Messages off. The optional Read Messages right only lets the bot mark messages as read; it is not needed for Business-message updates.</li>
+                  <li>After connecting the bot, press “Refresh status”. If the account link is missing, use the diagnostic below before changing Telegram settings again. Do not disconnect the LUNA webhook here or repeat a reconnect that has already succeeded. Start with one synthetic test chat and leave “Reply to Messages” off.</li>
+                </ol>
+              </details>
+              <p id="telegram-webhook-status" class="field-hint" role="status" aria-live="polite">Checking Telegram connection…</p>
+              <p id="telegram-business-mapping-status" class="field-hint" role="status" aria-live="polite">Checking Telegram Business account link…</p>
+              <p id="telegram-business-connection-diagnostic" class="field-hint" role="status" aria-live="polite">Refresh status to verify the saved connection and Telegram permissions.</p>
+              <p id="telegram-status-refresh-result" class="field-hint" role="status" aria-live="polite"></p>
+              <div class="button-row">
+                <button id="telegram-webhook-check" class="button button-quiet" type="button" disabled>Refresh status</button>
+                <button id="telegram-webhook-connect" class="button button-primary" type="button" disabled>Connect for test</button>
+                <button id="telegram-webhook-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button>
+              </div>
+            </section>
+            <div class="field-row">
+              <label>Selected AI provider
+                <select id="business-chat-ai-provider">
+                  <option value="openai">OpenAI</option>
+                  <option value="xai">xAI (Grok)</option>
+                </select>
+              </label>
+              <label>Consent language
+                <select id="business-chat-ai-language">
+                  <option value="ru">Russian</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+            </div>
+            <button id="business-chat-ai-prepare-consent" class="button button-quiet" type="button" disabled>Prepare consent text</button>
+            <p id="business-chat-ai-consent-status" class="field-hint" role="status" aria-live="polite"></p>
+            <section id="business-chat-ai-consent-preview" class="assistant-result" aria-labelledby="business-chat-ai-consent-preview-title" hidden>
+              <h3 id="business-chat-ai-consent-preview-title" class="subsection-title">Client consent text</h3>
+              <pre id="business-chat-ai-consent-text" class="assistant-action-command"></pre>
+              <p class="field-hint">Copy this text and send it yourself in the selected Telegram chat. LUNA never sends this invitation.</p>
+              <button id="business-chat-ai-copy-consent" class="button button-primary" type="button">Copy consent text</button>
+            </section>
+            <section class="assistant-action" aria-labelledby="business-chat-ai-suggestions-title">
+              <h3 id="business-chat-ai-suggestions-title" class="subsection-title">Owner-reviewed suggestions</h3>
+              <div id="business-chat-ai-suggestions" class="stack-list" aria-live="polite">
+                <p class="muted">Loading AI suggestions…</p>
+              </div>
+            </section>
           </section>
         </div>
       </div>
