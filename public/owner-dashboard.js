@@ -21,12 +21,15 @@ import {
 } from "./api-errors.js";
 import { confirmProviderReview } from "./ai-provider-review.js";
 import { chooseAiProviderAfterStatus } from "./ai-provider-selection.js";
+import { formatAiUsageSummary } from "./ai-usage-summary.js";
 import { formatTelegramRefreshResult } from "./telegram-status.js";
 
 const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
 const dashboard = document.getElementById("dashboard");
 const notice = document.getElementById("notice");
+const aiUsageStatus = document.getElementById("ai-usage-status");
+const aiUsageRefreshButton = document.getElementById("ai-usage-refresh");
 const logoutButton = document.getElementById("logout-button");
 const serviceList = document.getElementById("service-list");
 const publicBookingLinkPanel = document.getElementById("public-booking-link-panel");
@@ -203,9 +206,20 @@ async function api(path, options = {}) {
   return response;
 }
 
+function isOwnerAiRequest(path, options) {
+  const method = (options?.method ?? "GET").toUpperCase();
+  if (method !== "POST") return false;
+  return isAiRequestPath(new URL(path, window.location.href).pathname);
+}
+
 async function requestJson(path, options) {
-  const response = await api(path, options);
-  return response.json();
+  const refreshAiUsage = isOwnerAiRequest(path, options);
+  try {
+    const response = await api(path, options);
+    return await response.json();
+  } finally {
+    if (refreshAiUsage) await loadAiUsageSummary();
+  }
 }
 
 function showApiFailure(action, error) {
@@ -645,15 +659,21 @@ function renderMarketingProviderStatus() {
       ? `Live generation is enabled for ${available.join(" and ")}. A selected request uses that provider's API credits.`
       : "Live generation is enabled, but no provider API keys are configured.";
   }
-  const usage = marketingStatus.usage;
-  if (usage?.configured === true && typeof usage.spentUsd === "string" &&
-      typeof usage.reservedUsd === "string" && typeof usage.monthlyLimitUsd === "string") {
-    marketingProviderStatus.textContent +=
-      ` Estimated provider cost tracked by LUNA for this workspace this month: $${usage.spentUsd}; $${usage.reservedUsd} reserved against the $${usage.monthlyLimitUsd} workspace limit. Provider invoices may differ.`;
-  } else if (usage?.unavailable === true) {
-    marketingProviderStatus.textContent += " AI usage totals are temporarily unavailable; new paid requests will be blocked.";
-  }
   updateMarketingProviderHint();
+}
+
+async function loadAiUsageSummary() {
+  aiUsageRefreshButton.disabled = true;
+  aiUsageStatus.textContent = "Loading AI usage…";
+  try {
+    const result = await requestJson("/api/owner/ai-usage/status");
+    aiUsageStatus.textContent = formatAiUsageSummary(result.usage);
+  } catch {
+    aiUsageStatus.textContent =
+      "AI usage totals could not be loaded. LUNA blocks paid requests when budget accounting cannot be verified.";
+  } finally {
+    aiUsageRefreshButton.disabled = false;
+  }
 }
 
 async function loadMarketingStatus() {
@@ -1959,7 +1979,7 @@ async function deleteLedgerEntry(entry) {
 async function loadDashboard() {
   await Promise.all([
     loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
-    loadMarketingStatus(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
+    loadMarketingStatus(), loadAiUsageSummary(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
     loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
   telegramWebhookCheckButton.disabled = false;
@@ -2109,6 +2129,7 @@ async function initialize() {
   marketingVisualDownloadButton.addEventListener("click", downloadMarketingVisualCard);
   marketingVisualShareButton.addEventListener("click", () => { void shareMarketingVisualCard(); });
   marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
+  aiUsageRefreshButton.addEventListener("click", () => { void loadAiUsageSummary(); });
   businessChatAiProviderSelect.addEventListener("change", () => {
     businessChatAiConsentPreview.hidden = true;
     businessChatAiConsentStatus.textContent = "";

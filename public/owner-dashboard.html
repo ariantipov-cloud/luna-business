@@ -33,6 +33,17 @@
 
       <div id="dashboard" hidden>
         <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <section class="panel ai-usage-panel" aria-labelledby="ai-usage-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">AI COST CONTROL</p>
+              <h2 id="ai-usage-title">AI usage this month</h2>
+            </div>
+            <span class="section-icon" aria-hidden="true">¤</span>
+          </div>
+          <p id="ai-usage-status" class="marketing-status" role="status" aria-live="polite">Loading AI usage…</p>
+          <button id="ai-usage-refresh" class="button button-quiet button-small" type="button">Refresh usage</button>
+        </section>
         <div class="dashboard-grid">
           <section class="panel services-panel" aria-labelledby="services-title">
             <div class="section-heading">

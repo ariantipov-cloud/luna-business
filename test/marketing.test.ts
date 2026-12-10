@@ -820,6 +820,8 @@ test("marketing API requires the owner session and only sends that tenant's sele
   try {
     const unauthorized = await fetch(`${origin}/api/owner/marketing/status`);
     assert.equal(unauthorized.status, 401);
+    const unauthorizedUsage = await fetch(origin + "/api/owner/ai-usage/status");
+    assert.equal(unauthorizedUsage.status, 401);
     const unauthorizedProfile = await fetch(origin + "/api/owner/marketing/profile");
     assert.equal(unauthorizedProfile.status, 401);
     const unauthorizedHistory = await fetch(origin + "/api/owner/marketing/campaigns");
@@ -836,10 +838,18 @@ test("marketing API requires the owner session and only sends that tenant's sele
 
     const status = await fetch(`${origin}/api/owner/marketing/status`, { headers: { cookie } });
     assert.equal(status.status, 200);
-    assert.deepEqual(await status.json(), {
-      ...generator.status(),
+    assert.deepEqual(await status.json(), generator.status());
+
+    const usageResponse = await fetch(origin + "/api/owner/ai-usage/status", { headers: { cookie } });
+    assert.equal(usageResponse.status, 200);
+    assert.deepEqual(await usageResponse.json(), {
       usage: await generator.usageSummary(SYNTHETIC_TENANT_ID)
     });
+    const usageTenantOverride = await fetch(
+      origin + "/api/owner/ai-usage/status?workspaceId=" + encodeURIComponent(otherWorkspaceId),
+      { headers: { cookie } }
+    );
+    assert.equal(usageTenantOverride.status, 400);
 
     const profileResponse = await fetch(origin + "/api/owner/marketing/profile", { headers: { cookie } });
     assert.equal(profileResponse.status, 200);

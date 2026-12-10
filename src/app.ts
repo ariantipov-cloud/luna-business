@@ -110,6 +110,7 @@ const STATIC_ASSETS = new Map<string, { file: URL; contentType: string }>([
   ["/telegram-status.js", { file: new URL("../public/telegram-status.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ai-provider-selection.js", { file: new URL("../public/ai-provider-selection.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ai-provider-review.js", { file: new URL("../public/ai-provider-review.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
+  ["/ai-usage-summary.js", { file: new URL("../public/ai-usage-summary.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/ai-idempotency.js", { file: new URL("../public/ai-idempotency.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/api-errors.js", { file: new URL("../public/api-errors.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
   ["/assistant-dashboard.js", { file: new URL("../public/assistant-dashboard.js", import.meta.url), contentType: "text/javascript; charset=utf-8" }],
@@ -1131,6 +1132,29 @@ export function createAppServer(options: AppOptions): Server {
       return;
     }
 
+    if (request.method === "GET" && pathname === "/api/owner/ai-usage/status") {
+      if (hasRequestBody(request) || hasTenantSelectorQuery(requestUrl)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        sendJson(response, 200, {
+          usage: await marketingGenerator.usageSummary(access.session.workspaceId)
+        });
+      } catch {
+        sendJson(response, 503, { error: "ai_usage_accounting_unavailable" });
+      }
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/owner/marketing/status") {
       if (hasRequestBody(request) || hasTenantSelectorQuery(requestUrl)) {
         request.resume();
@@ -1143,10 +1167,7 @@ export function createAppServer(options: AppOptions): Server {
           { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
         return;
       }
-      sendJson(response, 200, {
-        ...marketingGenerator.status(),
-        usage: await marketingGenerator.usageSummary(access.session.workspaceId)
-      });
+      sendJson(response, 200, marketingGenerator.status());
       return;
     }
 

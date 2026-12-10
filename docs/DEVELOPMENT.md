@@ -193,3 +193,14 @@ consent and rechecks it before dispatch. The Development owner status still
 shows the Business account unmapped; webhook HTTP 200 responses did not prove
 that a connection update was processed. No code, schema, or runtime behavior
 changed, and no provider request or customer message was sent.
+
+## Mission 065 — Owner-visible AI usage summary
+
+[Mission 065](MISSION-065.md) moves the current workspace's tracked monthly AI
+cost and reserved amount into a shared owner-dashboard section, refreshes it
+after owner-triggered AI requests, and exposes it through a read-only endpoint
+bound to the signed-in workspace. The display fails closed when accounting is
+missing or unavailable; it is not provider invoice reconciliation. Focused
+checks passed 20/20, dashboard checks 3/3, and the full local suite 148/148;
+lint, typecheck, browser syntax, secret scan, and diff-check passed. CI and
+Development verification are pending.

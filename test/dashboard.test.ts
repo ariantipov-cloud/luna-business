@@ -197,9 +197,16 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.equal(ownerDashboardScript.status, 200);
     const ownerDashboardScriptText = await ownerDashboardScript.text();
     assert.match(ownerDashboardScriptText, /from \"\.\/ai-provider-selection\.js\"/);
-    assert.match(ownerDashboardScriptText, /Estimated provider cost tracked by LUNA for this workspace/);
-    assert.match(ownerDashboardScriptText, /Provider invoices may differ/);
+    assert.match(ownerDashboardScriptText, /from "\.\/ai-usage-summary\.js"/);
+    assert.match(ownerDashboardScriptText, /loadAiUsageSummary\(\)/);
     assert.doesNotMatch(ownerDashboardScriptText, /usage\.spentUsd\} charged/);
+    const aiUsageScript = await fetch(origin + "/ai-usage-summary.js");
+    assert.equal(aiUsageScript.status, 200);
+    assert.match(aiUsageScript.headers.get("content-type") ?? "", /^text\/javascript/);
+    assert.equal(aiUsageScript.headers.get("content-security-policy"), html.headers.get("content-security-policy"));
+    const aiUsageSummaryText = await aiUsageScript.text();
+    assert.match(aiUsageSummaryText, /LUNA-tracked AI cost for this workspace this month/);
+    assert.match(aiUsageSummaryText, /Provider invoices may differ/);
     const providerSelectionScript = await fetch(`${origin}/ai-provider-selection.js`);
     assert.equal(providerSelectionScript.status, 200);
     assert.match(providerSelectionScript.headers.get("content-type") ?? "", /^text\/javascript/);
