@@ -1,7 +1,7 @@
 # Mission 066 — Verify OpenAI Business-chat dispatch
 
-Status: enhanced synthetic integration coverage complete; CI and Development
-verification pending for the SQL-backed ledger follow-up.
+Status: synthetic integration coverage, CI, and Development verification
+complete; no application behavior changed.
 
 ## Scope
 
@@ -36,13 +36,14 @@ model, `store:false`, one-provider selection, SQL-backed reservation and
 settlement, owner-visible suggestion, and that raw message text is not
 returned or persisted. With synthetic usage of 35 input and 18 output tokens,
 the local ledger recorded an estimated $0.000013 under a synthetic $5.00 cap;
-this is test data, not provider usage or a charge. CI and Development status
-for the enhanced test commit will be recorded after the push. No real API
-request was made; external API cost was $0.
+this is test data, not provider usage or a charge. No real API request was
+made; external API cost was $0.
 
-The earlier Mission 066 test commit passed CI and Development deployment; this
-enhanced SQL-backed ledger follow-up is pending the same checks after push.
-No live Telegram or paid AI request was made.
+GitHub's combined “LUNA Business - luna-business-api” status passed for commit
+`273b9c69b60c884aabb198a9c97cd0f83cec829d`. Railway Development deployment
+`d5575e74-797d-4f29-a606-680750d42c42` succeeded for the same commit. API and
+PostgreSQL are online with no pending Development work; `/health` returned HTTP
+200. No live Telegram or paid AI request was made.
 
 ## Limits
 

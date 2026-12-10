@@ -218,5 +218,7 @@ lint, typecheck, browser syntax, secret scan, and diff-check passed. The test
 uses the real SQL-backed usage ledger with synthetic provider usage: the local
 workspace summary records $0.000013 and no remaining reservation under a
 synthetic $5 cap. This is not an external API charge. CI and Development
-verification for the SQL-backed ledger follow-up are pending. Mission 066 does
-not establish live Telegram delivery or enable Development live chat analysis.
+deployment `d5575e74-797d-4f29-a606-680750d42c42` succeeded for the SQL-backed
+ledger follow-up; `/health` returned HTTP 200 and API/Postgres are online. No
+live Telegram delivery was established, and Development live chat analysis
+remains gated.
