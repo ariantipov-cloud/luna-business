@@ -26,10 +26,11 @@ monolith before considering another service:
    recoverable in-process worker for booking and appointment changes. It stores
    only opaque event references and a count-only attention snapshot. It does
    not yet deliver owner notifications or maintain AI recommendation state.
-3. Create one read-only business-context builder that selects only the
-   allowlisted workspace facts needed for a specific event, applies consent,
-   and returns structured provenance. Never provide an unrestricted database
-   dump or raw customer conversations by default.
+3. Mission 071 centralizes the read-only owner's assistant context for its
+   existing service, ledger, and calendar intents. Extend this boundary only
+   for the approved event scenario, with allowlisted workspace facts, explicit
+   consent checks, and structured provenance. Never provide an unrestricted
+   database dump or raw customer conversations by default.
 4. Store recommendations with source fingerprints, status, expiry, and
    deduplication keys. Refresh or withdraw stale results when source facts
    change, and render them in an owner-facing “today needs attention” summary.

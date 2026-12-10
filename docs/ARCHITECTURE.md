@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 070. This is an evidence-based audit, not a production
+2026-12-10 through Mission 071. This is an evidence-based audit, not a production
 certification.
 Mission 063 removes an undocumented ASCII/64-character assumption from
 Telegram Business connection IDs. Application validation now treats them as
