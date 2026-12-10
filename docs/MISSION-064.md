@@ -61,8 +61,9 @@ Repository checks were run after the documentation update: the full local suite
 passed 145/145, and lint, typecheck,
 browser syntax, secret scan, and `git diff --check` passed. These checks verify
 the current code and patch hygiene; they do not verify live Telegram mapping.
-The last CI/Development deployment evidence remains the Mission 063 record in
-[Mission 063](MISSION-063.md).
+CI and the Development rollout for the documentation commit are checked via
+the existing PR workflow; neither establishes live Telegram mapping or
+Production readiness.
 
 ## Next action
 
