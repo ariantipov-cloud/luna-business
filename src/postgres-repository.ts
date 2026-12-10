@@ -1783,7 +1783,7 @@ export class PostgresTenantRepository implements TenantRepository {
         !Number.isSafeInteger(messageId) || messageId < 1 || !Number.isSafeInteger(nowSeconds)) return false;
     const result = await this.queryable.query<{ invalidated: boolean }>(
       `INSERT INTO business_chat_ai_message_order (workspace_id, connection_id, chat_hash, message_id, invalidated, expires_at)
-       SELECT $1, connection_id, $3, $4, FALSE, to_timestamp($5 + 172800)
+       SELECT $1, connection_id, $3, $4, FALSE, to_timestamp($5::double precision + 172800)
        FROM business_connections WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
        ON CONFLICT (workspace_id, connection_id, chat_hash, message_id)
        DO UPDATE SET expires_at = GREATEST(business_chat_ai_message_order.expires_at, EXCLUDED.expires_at)
@@ -1969,7 +1969,7 @@ export class PostgresTenantRepository implements TenantRepository {
     for (const id of [...new Set(messageIds)].sort((a, b) => a - b)) {
       await this.queryable.query(
         `INSERT INTO business_chat_ai_message_order (workspace_id, connection_id, chat_hash, message_id, invalidated, expires_at)
-         SELECT $1, connection_id, $3, $4, TRUE, to_timestamp($5 + 172800)
+         SELECT $1, connection_id, $3, $4, TRUE, to_timestamp($5::double precision + 172800)
          FROM business_connections WHERE workspace_id = $1 AND connection_id = $2 AND is_enabled = TRUE
          ON CONFLICT (workspace_id, connection_id, chat_hash, message_id)
          DO UPDATE SET invalidated = TRUE, expires_at = GREATEST(business_chat_ai_message_order.expires_at, EXCLUDED.expires_at)`,

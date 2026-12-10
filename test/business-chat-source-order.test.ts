@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createPostgresTenantRepository } from "../src/database.ts";
+import { hashBusinessChatId } from "../src/business-chat.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import type { SqlClient, SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
@@ -40,6 +41,15 @@ for (const storage of ["memory", "pglite"] as const) {
     await repository.createWorkspace(SYNTHETIC_TENANT_ID);
     await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID);
     await processTelegramUpdate(syntheticConnectionUpdate, repository, options);
+    if (database !== undefined) {
+      const future = 2_200_000_000;
+      const hash = hashBusinessChatId(SYNTHETIC_TENANT_ID, SYNTHETIC_CONNECTION_ID, chat.id,
+        SYNTHETIC_WEBHOOK_SECRET);
+      assert.equal(await repository.claimBusinessChatAiMessage(SYNTHETIC_TENANT_ID,
+        SYNTHETIC_CONNECTION_ID, hash, 88, future), true);
+      assert.equal(await repository.markBusinessChatAiSuggestionsStaleByMessages(SYNTHETIC_TENANT_ID,
+        SYNTHETIC_CONNECTION_ID, hash, [89], future), 0);
+    }
     await processTelegramUpdate(message(200_000, 50, "#LUNA_AI_YES_OPENAI"), repository, options);
     const obsolete = message(200_001, 51, "Synthetic obsolete request");
     const changed = kind === "edited"

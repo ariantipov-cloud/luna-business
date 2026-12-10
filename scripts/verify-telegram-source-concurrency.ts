@@ -19,7 +19,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535 || !/^[A-F0-9]{48}$/.
   throw new Error("Invalid synthetic local PostgreSQL configuration");
 }
 const pool = new pg.Pool({ host: "127.0.0.1", port, user: "luna_test", password,
-  database: "luna_synthetic_079b", max: 4 });
+  database: "luna_synthetic_079c", max: 4 });
 const sqlPool = pool as unknown as SqlPool;
 const repository = createPostgresTenantRepository(sqlPool);
 const nowSeconds = 1_800_000_000;
@@ -31,6 +31,10 @@ try {
   assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
   const options = { nowSeconds, chatHashSecret: SYNTHETIC_WEBHOOK_SECRET, aiReadyProviders: ["openai"] as const };
   await processTelegramUpdate(syntheticConnectionUpdate, repository, options);
+  assert.equal(await repository.claimBusinessChatAiMessage(SYNTHETIC_TENANT_ID,
+    SYNTHETIC_CONNECTION_ID, chatHash, 88, 2_200_000_000), true);
+  assert.equal(await repository.markBusinessChatAiSuggestionsStaleByMessages(SYNTHETIC_TENANT_ID,
+    SYNTHETIC_CONNECTION_ID, chatHash, [89], 2_200_000_000), 0);
   await processTelegramUpdate({ update_id: 200_000, business_message: { message_id: 50, date: nowSeconds,
     business_connection_id: SYNTHETIC_CONNECTION_ID, chat: { id: 900_000_001, type: "private" },
     from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" }, text: "#LUNA_AI_YES_OPENAI"

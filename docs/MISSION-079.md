@@ -66,7 +66,8 @@ expiry, and a mock-provider edit during reservation. A separate local,
 checksum-verified PostgreSQL 16.16 cluster with two independent connections
 passed transaction-race checks covering invalidation before creation,
 creation before invalidation, and a pre-dispatch check waiting for an in-flight
-invalidation. The temporary server was stopped afterward. This
+invalidation. Both source creation and invalidation were also checked with a
+synthetic timestamp after 2038. The temporary server was stopped afterward. This
 does not establish production behavior or live Telegram delivery. Existing
 production, Development and provider state is unchanged.
 
