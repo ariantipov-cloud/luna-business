@@ -41,8 +41,14 @@ separate permissioned client-context design is approved and implemented.
 
 Focused client/dashboard tests passed 9/9; the full local suite passed 176/176.
 Lint, TypeScript typecheck, browser syntax, secret scan, and `git diff --check`
-passed. CI and automatic Development deployment are pending the PR update.
-No AI or Telegram API request was made; this mission's API cost is $0.
+passed. GitHub Actions CI run `48563086766` passed for commit
+`b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8`. Railway Development deployment
+`4fe73dcb-d65d-46b3-910f-59d69f5af6dc` succeeded; API and PostgreSQL are
+online with no pending work. Read-only `/health` and `/owner` requests returned
+HTTP 200, the deployed dashboard script contains the client-notes UI, and an
+unauthenticated request to the notes API returned HTTP 401. No client note was
+created in Development. No AI or Telegram API request was made; this mission's
+API cost is $0. Production and NEXUS were not touched.
 
 ## Rollback
 

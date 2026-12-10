@@ -461,4 +461,9 @@ each client card. Notes remain out of AI context and logs. The first increment
 is append-only: edit/delete/export/retention, voice input, and AI use remain
 unimplemented. Focused client/dashboard tests passed 9/9; the full local suite
 passed 176/176; lint, typecheck, browser syntax, secret scan, and diff check
-passed. CI and automatic Development deployment are pending the PR update.
+passed. GitHub Actions CI run `48563086766` passed for commit `b3691c4`.
+Development deployment `4fe73dcb-d65d-46b3-910f-59d69f5af6dc` succeeded;
+API and PostgreSQL are online with no pending work. Read-only `/health` and
+`/owner` returned HTTP 200, the deployed dashboard script includes client-note
+controls, and the unauthenticated notes API returned 401. No note was created
+in Development. No AI or Telegram API request was made; API cost was $0.
