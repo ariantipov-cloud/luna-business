@@ -68,9 +68,12 @@ returns counts only. This is a first visible daily-priority surface, but it
 does not generate recommendations from domain events. Mission 070 adds the
 first transactional workspace event/outbox for booking and appointment
 changes. An in-process recoverable worker refreshes an internal count-only
-attention snapshot. The visible API still computes the summary from current
-records; there is no general recommendation lifecycle or owner-notification
-delivery. See [Mission 068](MISSION-068.md) and [Mission 070](MISSION-070.md).
+attention snapshot. Mission 071 centralizes the read-only owner's assistant
+context selection for services, calendar aggregates, and ledger summaries.
+The visible API still computes its summary from current records; there is no
+general recommendation lifecycle or owner-notification delivery. See
+[Missions 068](MISSION-068.md), [070](MISSION-070.md), and
+[071](MISSION-071.md).
 
 Mission 069 adds a transient runtime result category for incoming Telegram
 Business messages: received, unmapped/disabled, duplicate, consent required,
@@ -117,9 +120,10 @@ transaction. `src/workspace-event-worker.ts` claims leased jobs with
 `SKIP LOCKED`, retries failures up to five attempts, and rebuilds count-only
 attention snapshots inside the existing service. It does not yet process AI
 message events, schedules, general recommendations, or owner notifications.
-`src/marketing.ts`, `src/assistant.ts`,
-and `src/business-chat.ts` assemble task-specific AI context rather than using
-a shared allowlisted context service. `public/owner-dashboard.html` does not
+`src/owner-context.ts` now selects bounded, intent-specific facts for the
+read-only owner assistant. Marketing, message drafts, availability, ledger
+preparation, and Business-chat AI still have task-specific context builders;
+there is not yet one cross-module allowlisted selector. `public/owner-dashboard.html` does not
 provide AI-generated personalized attention. Mission 068 adds only a
 deterministic count summary of current owner work. The current AI spend ledger,
 consent checks, provider adapters, per-chat suggestion storage, and tenant
@@ -151,9 +155,10 @@ intelligence is already implemented.
   workspace interface customization, and Super Admin implementation. Keep
   their boundaries documented while the first field scenarios are built.
 
-The next mission must be selected after this checkpoint using the approved
-field scope. No additional architecture service or paid infrastructure is
-needed for the current direction.
+Mission 071 implements the first scoped context selector after this
+checkpoint. Extend it only for an approved field scenario and explicit
+permission policy. No additional architecture service or paid infrastructure
+is needed for the current direction.
 
 The lowest-complexity path is PostgreSQL-backed event and recommendation state
 plus a recoverable worker inside the existing modular monolith. Do not add
@@ -177,7 +182,7 @@ below are superseded by the live Mission 067 result above.
 | Proactive capability | Current evidence and gap | Effort | Cost of deferral | Timing |
 | --- | --- | --- | --- | --- |
 | Durable workspace events and background work | **Partially implemented.** Migration `0016_workspace_event_outbox` records booking creation and appointment confirmation/cancellation/completion in the same transaction as each domain write. `src/workspace-event-worker.ts` uses `SKIP LOCKED`, 60-second leases, five-attempt bounded backoff, and startup recovery. It refreshes a count-only snapshot; the owner API still reads live facts. Telegram message events, follow-up expiry schedules, notification delivery, broader event coverage, and production/load recovery checks remain open. Evidence: `src/workspace-event-worker.ts`, `src/repository.ts`, `src/postgres-repository.ts`, `migrations/0016_workspace_event_outbox.up.sql`, `test/workspace-event-outbox.test.ts`. | S–M to extend event coverage and consume events in approved workflows; 4–10 engineer days for the full proactive event/recommendation pipeline | High once multiple proactive workflows exist: unqueued changes can be missed, while stale retries or duplicate effects can erode trust. | Before multiple scheduled or proactive workflows; no extra service is required. |
-| Shared permissioned business context | **Partially implemented per feature.** Existing AI endpoints compose narrow task-specific facts, but there is no shared read-only selector for client history, notes, schedule, services, finance, and marketing. Source-agnostic client cards and notes are not yet implemented. Evidence: `src/marketing.ts`, `src/assistant.ts`, `src/business-chat.ts`, `src/repository.ts`, `docs/DEVELOPMENT.md`. | M (4–10 days) for initial interfaces and policy-bound context selection; additional effort per new record type | Medium to high: each workflow may grow inconsistent privacy rules or send stale/incomplete context. | Before the first cross-module recommendation; keep source allowlists and consent checks explicit. |
+| Shared permissioned business context | **Partially implemented.** Mission 071 adds a shared, read-only selector for the owner assistant's bounded services, ledger, and calendar intents. Other AI workflows still use task-specific context builders. Client history and owner notes are not implemented; source-agnostic client cards remain planned. Evidence: `src/owner-context.ts`, `src/assistant.ts`, `src/app.ts`, `test/owner-context.test.ts`. | M (4–10 days) to extend policy-bound selection across the first cross-module scenario; additional effort per new record type | Medium to high: uncoordinated selectors can diverge in privacy rules or use stale/incomplete context. | Before the first cross-module recommendation; add source allowlists and consent checks with each approved domain. |
 | Recommendation lifecycle and intelligent home summary | **Partially implemented.** Mission 068 adds a deterministic, count-only owner summary; consented Telegram Business messages can create owner-reviewed suggestions when mapping, consent, provider, and spend gates pass. There is still no general recommendation feed, source fingerprint, stale/withdrawn state, or lifecycle deduplication across domains. Evidence: `src/owner-attention.ts`, `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`, `public/owner-dashboard.js`. | M (4–10 days) for one event-backed lifecycle and two bounded field scenarios | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
 | Reliable owner notifications | **Not implemented.** No notification sender, notification-specific queue, preferences, idempotent delivery state, or retry policy is present. The generic Mission 070 booking/calendar outbox is not a notification sender. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0016`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
 

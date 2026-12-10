@@ -22,7 +22,6 @@ import {
   createOwnerAvailabilityProviderInput,
   createMockOwnerAssistantAnswer,
   createOwnerCustomerMessageProviderInput,
-  createOwnerAssistantFacts,
   createOwnerAssistantProviderInput,
   createBusinessChatAiProviderInput,
   createOwnerLedgerEntryProviderInput,
@@ -43,6 +42,7 @@ import {
   parseOwnerAssistantRequest,
   parseOwnerCustomerMessageRequest
 } from "./assistant.ts";
+import { selectOwnerAssistantContext } from "./owner-context.ts";
 import {
   parseLedgerEntryInput,
   parseLedgerEntryListQuery,
@@ -456,22 +456,7 @@ export function createAppServer(options: AppOptions): Server {
           sendJson(response, 400, { error: "unsupported_owner_assistant_query" });
           return;
         }
-        const facts = input.intent === "services"
-          ? createOwnerAssistantFacts("services", await repository.listServices(access.session.workspaceId))
-          : input.intent === "ledger_summary"
-            ? createOwnerAssistantFacts(
-              "ledger_summary",
-              [],
-              input.period,
-              await repository.summarizeLedgerEntries(access.session.workspaceId, input.period!)
-            )
-            : createOwnerAssistantFacts(
-              "calendar_summary",
-              [],
-              input.period,
-              [],
-              await repository.summarizeAppointments(access.session.workspaceId, input.period!)
-            );
+        const facts = await selectOwnerAssistantContext(repository, access.session, input.intent, input.period);
         const providerInput = createOwnerAssistantProviderInput(input.language, facts);
         const factsHash = hashOwnerAssistantProviderInput(input.provider, providerInput);
 

@@ -352,6 +352,19 @@ failures or pending work; `/health` and `/owner` returned HTTP 200. PR #19
 remains draft and unmerged. No paid AI or Telegram request was made; Production
 and NEXUS were not touched.
 
+## Mission 071 — Permissioned owner-assistant context selector
+
+[Mission 071](MISSION-071.md) centralizes read-only owner-assistant context
+selection behind the authenticated owner session. It keeps service facts,
+calendar counts, and ledger aggregates bounded and tenant-scoped, and queries
+only the domain selected by the parsed intent. Client details, notes, and
+conversation text are not loaded. Other AI flows retain their existing
+task-specific context builders; the shared cross-domain selector is a future
+extension. Focused selector tests passed 3/3 and the full suite passed
+171/171; lint, typecheck, browser syntax, secret scan, and `git diff --check`
+passed. No paid AI or Telegram request was made. CI and Development
+verification are pending the push of Mission 071.
+
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
 Requirements are recorded in [PRODUCT.md](PRODUCT.md); this audit does not
