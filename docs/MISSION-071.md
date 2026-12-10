@@ -42,8 +42,12 @@ features already use one cross-domain context service.
 
 Focused selector tests passed 3/3; the full local suite passed 171/171. Lint,
 typecheck, browser syntax, repository secret scan, and `git diff --check` passed.
-No paid AI or Telegram request was made. CI and Development verification will
-be appended after push.
+GitHub Actions CI run `48540457520` passed for commit
+`f4cbacc168398a11837c0bc48eed9e0c2fc0de58`. Railway Development deployment
+`6e730d7d-739d-4bf0-a938-def54fbd98e0` succeeded; no migration was needed, the
+API and PostgreSQL are online with no pending work, and `/health` and `/owner`
+returned HTTP 200. PR #19 remains draft and unmerged. No paid AI or Telegram
+request was made; Production and NEXUS were not touched.
 
 ## Limits
 

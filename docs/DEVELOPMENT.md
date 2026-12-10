@@ -362,8 +362,12 @@ conversation text are not loaded. Other AI flows retain their existing
 task-specific context builders; the shared cross-domain selector is a future
 extension. Focused selector tests passed 3/3 and the full suite passed
 171/171; lint, typecheck, browser syntax, secret scan, and `git diff --check`
-passed. No paid AI or Telegram request was made. CI and Development
-verification are pending the push of Mission 071.
+passed. GitHub Actions CI run `48540457520` passed for commit
+`f4cbacc168398a11837c0bc48eed9e0c2fc0de58`. Railway Development deployment
+`6e730d7d-739d-4bf0-a938-def54fbd98e0` succeeded; no migration was needed, the
+API and PostgreSQL are online with no pending work, and `/health` and `/owner`
+returned HTTP 200. PR #19 remains draft and unmerged. No paid AI or Telegram
+request was made; Production and NEXUS were not touched.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 
