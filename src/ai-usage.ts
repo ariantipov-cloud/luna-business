@@ -30,6 +30,8 @@ export interface AiUsageReservationInput {
   workspaceId: string;
   periodStart: string;
   idempotencyKeyHash: string;
+  legacyIdempotencyKeyHash?: string;
+  legacyIdempotencyValidAfter?: string;
   feature: AiUsageFeature;
   provider: AiUsageProvider;
   model: string;
@@ -78,6 +80,7 @@ export interface AiUsageRepository {
 export interface AiUsageCall {
   workspaceId: string;
   idempotencyKey: string;
+  legacyIdempotencyKey?: string;
   feature: AiUsageFeature;
   provider: AiUsageProvider;
   model: string;
@@ -148,6 +151,7 @@ export const MAX_STANDARD_TIER_INPUT_TOKENS = 180_000;
 const INPUT_FRAMING_TOKEN_RESERVE = 512;
 const MAX_USD_WHOLE_DIGITS = 9;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{12,128}$/;
+export const LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS = 6 * 24 * 60 * 60;
 const FEATURE_SET = new Set<AiUsageFeature>([
   "marketing_campaign",
   "marketing_ideas",
@@ -310,6 +314,8 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
       throw new AiUsageError("not_configured");
     }
     if (!IDEMPOTENCY_KEY_PATTERN.test(call.idempotencyKey) ||
+        (call.legacyIdempotencyKey !== undefined &&
+          !IDEMPOTENCY_KEY_PATTERN.test(call.legacyIdempotencyKey)) ||
         !validFeature(call.feature) || call.workspaceId.length < 1 || call.workspaceId.length > 128 ||
         !Number.isSafeInteger(call.maxOutputTokens) || call.maxOutputTokens < 1 ||
         call.maxOutputTokens > 16_000) {
@@ -325,6 +331,11 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
 
     const requestId = randomUUID();
     const idempotencyKeyHash = createHash("sha256").update(call.idempotencyKey).digest("hex");
+    const legacyIdempotencyKeyHash = call.legacyIdempotencyKey === undefined
+      ? undefined : createHash("sha256").update(call.legacyIdempotencyKey).digest("hex");
+    const legacyIdempotencyValidAfter = legacyIdempotencyKeyHash === undefined
+      ? undefined
+      : new Date(now.getTime() - LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS * 1_000).toISOString();
     let result: AiUsageReservationResult;
     try {
       result = await this.repository.reserveAiUsage({
@@ -332,6 +343,8 @@ export class AiUsageBudgetGuard implements AiUsageBudgetController {
         workspaceId: call.workspaceId,
         periodStart,
         idempotencyKeyHash,
+        ...(legacyIdempotencyKeyHash === undefined ? {} : { legacyIdempotencyKeyHash }),
+        ...(legacyIdempotencyValidAfter === undefined ? {} : { legacyIdempotencyValidAfter }),
         feature: call.feature,
         provider: call.provider,
         model: call.model,

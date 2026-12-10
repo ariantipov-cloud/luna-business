@@ -63,7 +63,11 @@ import {
   parseMarketingGenerationRequest,
   parseMarketingStrategyRequest
 } from "./marketing.ts";
-import { businessChatAiConsentNotice, type BusinessChatAiProvider } from "./business-chat.ts";
+import {
+  businessChatAiConsentNotice,
+  businessChatAiIdempotencyKey,
+  type BusinessChatAiProvider
+} from "./business-chat.ts";
 import { calculateOpenMarketingWindows, type MarketingOpenWindowFact } from "./marketing-availability.ts";
 import { validateTelegramInitData } from "./telegram/init-data.ts";
 import { isValidWebhookSecret } from "./telegram/webhook.ts";
@@ -2449,6 +2453,8 @@ export function createAppServer(options: AppOptions): Server {
         if (outcome.status === "accepted" && outcome.aiMessage !== undefined) {
           let businessMessageDiagnostic = outcome.businessMessageDiagnostic;
           const { connectionId, chatHash, suggestionId, sourceMessageId, provider, messageText } = outcome.aiMessage;
+          const idempotencyKey = businessChatAiIdempotencyKey(chatHash, sourceMessageId, options.webhookSecret);
+          const legacyIdempotencyKey = `telegram:${outcome.updateId}`;
           try {
             const currentConsent = await repository.activeBusinessChatAiConsent(
               outcome.tenantId, connectionId, chatHash, nowSeconds()
@@ -2456,13 +2462,14 @@ export function createAppServer(options: AppOptions): Server {
             const input = createBusinessChatAiProviderInput(messageText);
             if (currentConsent?.provider !== provider || currentConsent === undefined ||
                 sourceMessageId <= currentConsent.grantedMessageId || input === undefined ||
-                !businessChatAiStatus().providers[provider].enabled) {
+                idempotencyKey === undefined || !businessChatAiStatus().providers[provider].enabled) {
               await repository.markBusinessChatAiSuggestionUnavailable(outcome.tenantId, suggestionId);
               businessMessageDiagnostic = { result: "suggestion_unavailable" };
             } else {
               const result = await marketingGenerator.extractBusinessChatFacts(provider, input, {
                 workspaceId: outcome.tenantId,
-                idempotencyKey: `telegram:${outcome.updateId}`,
+                idempotencyKey,
+                ...(legacyIdempotencyKey.length >= 12 ? { legacyIdempotencyKey } : {}),
                 feature: "business_chat_extraction",
                 beforeProviderRequest: async () => {
                   const latestConsent = await repository.activeBusinessChatAiConsent(

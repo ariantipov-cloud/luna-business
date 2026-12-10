@@ -5,6 +5,7 @@ import { createPostgresTenantRepository } from "../src/database.ts";
 import {
   AiUsageBudgetGuard,
   AiUsageError,
+  LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS,
   MAX_STANDARD_TIER_INPUT_TOKENS
 } from "../src/ai-usage.ts";
 import { runMigrations } from "../src/migrations.ts";
@@ -133,6 +134,52 @@ test("AI usage accounting enforces the global limit and isolates monthly totals"
       guard.reserve(request("tenant_ai_a", "request-idempotency-a-0001"), FIXED_TIME),
       (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
     );
+  } finally {
+    await pool.end();
+  }
+});
+
+test("legacy request keys fail closed through the inclusive compatibility cutoff only", async () => {
+  const { pool } = createPostgresHarness();
+  try {
+    await runMigrations(pool, "up");
+    const repository = createPostgresTenantRepository(pool);
+    await repository.createWorkspace("tenant_ai_legacy_window");
+    const guard = new AiUsageBudgetGuard(repository, LIMITS, MODELS);
+    const currentTime = FIXED_TIME;
+    const reserveLegacyEvent = async (idempotencyKey: string, createdAt: Date) => {
+      const reservation = await guard.reserve({
+        ...request("tenant_ai_legacy_window", idempotencyKey),
+        requestBody: "synthetic historical Telegram request"
+      }, createdAt);
+      await guard.complete(reservation, { inputTokens: 1, outputTokens: 1 }, createdAt);
+    };
+    const reserveNewEventWithLegacyAlias = (legacyIdempotencyKey: string) => guard.reserve({
+      ...request("tenant_ai_legacy_window", `telegram:business-chat:v1:${"a".repeat(64)}`),
+      legacyIdempotencyKey
+    }, currentTime);
+
+    await reserveLegacyEvent("telegram:123456", new Date(
+      currentTime.getTime() - 3 * 24 * 60 * 60 * 1_000
+    ));
+    await assert.rejects(
+      reserveNewEventWithLegacyAlias("telegram:123456"),
+      (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
+    );
+
+    await reserveLegacyEvent("telegram:234567", new Date(
+      currentTime.getTime() - LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS * 1_000
+    ));
+    await assert.rejects(
+      reserveNewEventWithLegacyAlias("telegram:234567"),
+      (error: unknown) => error instanceof AiUsageError && error.code === "duplicate_request"
+    );
+
+    await reserveLegacyEvent("telegram:345678", new Date(
+      currentTime.getTime() - (LEGACY_AI_IDEMPOTENCY_COMPATIBILITY_SECONDS + 1) * 1_000
+    ));
+    const outsideWindow = await reserveNewEventWithLegacyAlias("telegram:345678");
+    await guard.cancel(outsideWindow, currentTime);
   } finally {
     await pool.end();
   }
