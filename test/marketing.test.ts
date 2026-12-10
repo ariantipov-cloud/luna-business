@@ -430,6 +430,107 @@ test("campaign strategy uses the selected provider, private Responses calls, and
     error instanceof MarketingProviderError && error.code === "provider_failed");
 });
 
+test("campaign ideas reject unsupported numbers without returning a partial result or retrying", async () => {
+  const sourceFacts = { ...strategyFacts, businessName: "Synthetic Studio 24" };
+  const validIdeas = [
+    { title: "Synthetic Studio 24", goal: "Describe the service", audience: "Potential clients" },
+    { title: "Useful information", goal: "Answer a common question", audience: "New visitors" },
+    { title: "Service fit", goal: "Explain a service", audience: "Returning visitors" }
+  ];
+  for (const provider of ["openai", "xai"] as const) {
+    let calls = 0;
+    let output = validIdeas;
+    const generator = new MarketingCampaignGenerator({
+      liveRequestsEnabled: true,
+      openAiApiKey: "synthetic-openai-key",
+      xaiApiKey: "synthetic-xai-key",
+      usageBudgetGuard: syntheticAiUsageController(),
+      fetcher: async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ output_text: JSON.stringify({ ideas: output }) }), { status: 200 });
+      }
+    });
+    const valid = await generator.suggestIdeas(provider, sourceFacts,
+      syntheticAiCallContext("marketing_ideas", `ideas-${provider}-grounded-0001`));
+    assert.deepEqual(valid, validIdeas);
+    for (const field of ["title", "goal", "audience"] as const) {
+      output = validIdeas.map((idea, index) => index === 1 ? { ...idea, [field]: "Only 99% off" } : idea);
+      const before = calls;
+      await assert.rejects(generator.suggestIdeas(provider, sourceFacts,
+        syntheticAiCallContext("marketing_ideas", `ideas-${provider}-invalid-${field}-0001`)),
+      (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+      assert.equal(calls, before + 1);
+    }
+    output = validIdeas.map((idea, index) => index === 1 ? { ...idea, goal: "Offer 0001 sessions" } : idea);
+    await assert.rejects(generator.suggestIdeas(provider, { ...sourceFacts, constraints: "Synthetic\u0001fixture" },
+      syntheticAiCallContext("marketing_ideas", `ideas-${provider}-json-escape-0001`)),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+  }
+});
+
+test("ideas API does not return an unsupported numeric claim", async () => {
+  const repository = new MemoryTenantRepository();
+  assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+  assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+  const service = await repository.createService(SYNTHETIC_TENANT_ID, {
+    title: "Synthetic consultation", description: "Fictional service", durationMinutes: 45,
+    priceMinor: 4_500, currency: "USD"
+  });
+  assert.ok(service);
+  let calls = 0;
+  const generator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
+    fetcher: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ output_text: JSON.stringify({ ideas: [
+        { title: "Synthetic idea", goal: "Introduce the service", audience: "Potential clients" },
+        { title: "Synthetic offer 999", goal: "Describe the service", audience: "New visitors" },
+        { title: "Another idea", goal: "Answer questions", audience: "Returning visitors" }
+      ] }) }), { status: 200 });
+    }
+  });
+  const server = createAppServer({
+    webhookSecret: "synthetic-ideas-grounding-only", botToken: SYNTHETIC_BOT_TOKEN,
+    botUsername: "synthetic_ideas_bot", repository, marketingGenerator: generator,
+    nowSeconds: () => NOW_SECONDS, secureCookies: false, sessionPersistenceAvailable: true
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const login = await fetch(`${origin}/api/mini-app/login`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS) })
+    });
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+    assert.ok(cookie);
+    const selection = { serviceIds: [service.serviceId] };
+    const preview = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST", headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...selection, provider: "mock", estimateProvider: "openai" })
+    });
+    assert.equal(preview.status, 200);
+    const reviewed = await preview.json() as { factsHash: string; usageQuote: { quoteHash: string } };
+    assert.equal(calls, 0);
+    const response = await fetch(`${origin}/api/owner/marketing/ideas`, {
+      method: "POST", headers: { cookie, "content-type": "application/json", "idempotency-key": "synthetic-ideas-number-reject-001" },
+      body: JSON.stringify({ ...selection, provider: "openai", approvedFactsHash: reviewed.factsHash,
+        approvedUsageQuoteHash: reviewed.usageQuote.quoteHash })
+    });
+    assert.equal(response.status, 502);
+    const body = await response.text();
+    assert.deepEqual(JSON.parse(body), { error: "ai_campaign_numeric_claim_rejected" });
+    assert.doesNotMatch(body, /999|Synthetic offer/);
+    assert.equal(calls, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("each live provider uses its own Responses endpoint with storage disabled", async () => {
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const usageBudgetGuard = syntheticAiUsageController();
