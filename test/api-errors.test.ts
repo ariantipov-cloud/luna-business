@@ -31,7 +31,7 @@ test("AI failures explain paid-request and duplicate-attempt outcomes", () => {
   assert.match(aiFailureMessage("ai_request_too_large") ?? "", /safe pricing limits/);
   assert.match(aiFailureMessage("ai_request_already_processed") ?? "", /another attempt may use more credits/);
   assert.match(aiFailureMessage("ai_provider_failed") ?? "", /may have used credits/);
-  assert.match(aiFailureMessage("ai_campaign_numeric_claim_rejected") ?? "", /numbers not found in the selected business facts/);
+  assert.match(aiFailureMessage("ai_campaign_numeric_claim_rejected") ?? "", /number or discount claim was not supported by the selected business facts/);
   assert.match(aiFailureMessage("ai_campaign_numeric_claim_rejected") ?? "", /may still have used credits/);
   assert.match(aiFailureMessage("ai_usage_accounting_unavailable") ?? "", /paid requests are blocked/);
   assert.match(aiFailureMessage("ai_cost_estimate_changed") ?? "", /No provider request was sent/);

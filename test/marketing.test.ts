@@ -468,12 +468,114 @@ test("campaign ideas reject unsupported numbers without returning a partial resu
   }
 });
 
+test("campaigns and ideas cannot reuse an unrelated business number as an approved discount", async () => {
+  const unrelatedBrief = {
+    ...brief,
+    businessName: "Synthetic Studio 24",
+    services: [{ title: "Synthetic consultation", description: "Fictional service", price: "$24.00" }]
+  };
+  for (const provider of ["openai", "xai"] as const) {
+    let response = "Save 24% off the consultation today.";
+    let calls = 0;
+    const generator = new MarketingCampaignGenerator({
+      liveRequestsEnabled: true,
+      openAiApiKey: "synthetic-openai-key",
+      xaiApiKey: "synthetic-xai-key",
+      usageBudgetGuard: syntheticAiUsageController(),
+      fetcher: async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ output_text: response }), { status: 200 });
+      }
+    });
+    await assert.rejects(generator.generate(provider, unrelatedBrief, [],
+      syntheticAiCallContext("marketing_campaign", "unrelated-discount-" + provider + "-001")),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+    assert.equal(calls, 1);
+
+    response = "Take 15% off the consultation.";
+    const structuredDiscount = {
+      ...unrelatedBrief,
+      services: [{
+        title: "Synthetic consultation",
+        description: "Fictional service",
+        price: "$24.00",
+        discountPercent: 15,
+        discountedPrice: "$20.40"
+      }]
+    };
+    assert.equal(await generator.generate(provider, structuredDiscount, [],
+      syntheticAiCallContext("marketing_campaign", "structured-discount-" + provider + "-001")), response);
+
+    response = "Владелец одобрил скидку 20% на консультацию.";
+    const explicitOwnerDiscount = {
+      ...unrelatedBrief,
+      constraints: "Владелец одобрил скидку 20 процентов на консультацию."
+    };
+    assert.equal(await generator.generate(provider, explicitOwnerDiscount, [],
+      syntheticAiCallContext("marketing_campaign", "explicit-discount-" + provider + "-001")), response);
+
+    response = "Save 20% off the consultation.";
+    for (const [locale, constraints] of [
+      ["english", "We do not offer a 20% discount."],
+      ["russian", "Мы не предлагаем скидку 20%."]
+    ] as const) {
+      await assert.rejects(generator.generate(provider, { ...unrelatedBrief, constraints }, [],
+        syntheticAiCallContext("marketing_campaign", "negated-discount-" + locale + "-" + provider + "-001")),
+      (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+    }
+  }
+
+  const sourceFacts = {
+    ...strategyFacts,
+    businessName: "Synthetic Studio 24",
+    services: [{ title: "Synthetic consultation", description: "A fictional service with 24 example steps" }]
+  };
+  let ideas = [
+    { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
+    { title: "A better offer", goal: "Save 24% off the consultation", audience: "New visitors" },
+    { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
+  ];
+  let calls = 0;
+  const ideaGenerator = new MarketingCampaignGenerator({
+    liveRequestsEnabled: true,
+    openAiApiKey: "synthetic-openai-key",
+    usageBudgetGuard: syntheticAiUsageController(),
+    fetcher: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ output_text: JSON.stringify({ ideas }) }), { status: 200 });
+    }
+  });
+  await assert.rejects(ideaGenerator.suggestIdeas("openai", sourceFacts,
+    syntheticAiCallContext("marketing_ideas", "idea-unrelated-discount-001")),
+  (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+  assert.equal(calls, 1);
+
+  ideas = [
+    { title: "Useful information", goal: "Describe the service", audience: "Potential clients" },
+    { title: "A better offer", goal: "Save 20% off the consultation", audience: "New visitors" },
+    { title: "Service fit", goal: "Invite questions", audience: "Returning visitors" }
+  ];
+  for (const [locale, constraints] of [
+    ["english", "We do not offer a 20% discount."],
+    ["russian", "Мы не предлагаем скидку 20%."]
+  ] as const) {
+    await assert.rejects(ideaGenerator.suggestIdeas("openai", { ...sourceFacts, constraints },
+      syntheticAiCallContext("marketing_ideas", "idea-negated-discount-" + locale + "-001")),
+    (error: unknown) => error instanceof MarketingProviderError && error.code === "unsupported_numeric_claim");
+  }
+  assert.equal((await ideaGenerator.suggestIdeas("openai", {
+    ...sourceFacts,
+    constraints: "Owner-approved 20% discount on this service."
+  }, syntheticAiCallContext("marketing_ideas", "idea-explicit-discount-001"))).length, 3);
+  assert.equal(calls, 4);
+});
+
 test("ideas API does not return an unsupported numeric claim", async () => {
   const repository = new MemoryTenantRepository();
   assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
   assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
   const service = await repository.createService(SYNTHETIC_TENANT_ID, {
-    title: "Synthetic consultation", description: "Fictional service", durationMinutes: 45,
+    title: "Synthetic consultation", description: "Fictional service 999", durationMinutes: 45,
     priceMinor: 4_500, currency: "USD"
   });
   assert.ok(service);
@@ -486,7 +588,7 @@ test("ideas API does not return an unsupported numeric claim", async () => {
       calls += 1;
       return new Response(JSON.stringify({ output_text: JSON.stringify({ ideas: [
         { title: "Synthetic idea", goal: "Introduce the service", audience: "Potential clients" },
-        { title: "Synthetic offer 999", goal: "Describe the service", audience: "New visitors" },
+        { title: "Synthetic offer 999% off", goal: "Describe the service", audience: "New visitors" },
         { title: "Another idea", goal: "Answer questions", audience: "Returning visitors" }
       ] }) }), { status: 200 });
     }

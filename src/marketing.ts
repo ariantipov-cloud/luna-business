@@ -600,7 +600,8 @@ export class MarketingCampaignGenerator {
     }, 1_200, context);
     const draft = responseText(payload);
     if (draft === undefined) throw new MarketingProviderError("provider_failed");
-    if (!campaignNumericClaimsGrounded(draft, brief)) {
+    if (!campaignNumericClaimsGrounded(draft, brief) ||
+        !marketingDiscountPercentClaimsGrounded(draft, campaignDiscountPercentages(brief))) {
       throw new MarketingProviderError("unsupported_numeric_claim");
     }
     return draft;
@@ -619,8 +620,10 @@ export class MarketingCampaignGenerator {
     const factTexts = [facts.businessName, facts.businessSummary, facts.defaultAudience, facts.brandVoice,
       facts.constraints, ...facts.services.flatMap((service) => [service.title, service.description])];
     const approvedNumbers = new Set(factTexts.flatMap((value) => value.match(/\d+(?:[.,]\d+)*/gu) ?? []));
+    const approvedDiscountPercentages = discountPercentagesInOwnerText(factTexts);
     if (ideas.some((idea) => [idea.title, idea.goal, idea.audience].some((field) =>
-      (field.match(/\d+(?:[.,]\d+)*/gu) ?? []).some((number) => !approvedNumbers.has(number))
+      (field.match(/\d+(?:[.,]\d+)*/gu) ?? []).some((number) => !approvedNumbers.has(number)) ||
+      !marketingDiscountPercentClaimsGrounded(field, approvedDiscountPercentages)
     ))) throw new MarketingProviderError("unsupported_numeric_claim");
     return ideas;
   }
@@ -960,6 +963,71 @@ function campaignNumericClaimsGrounded(draft: string, brief: MarketingBrief): bo
       draft.slice(ideasHeading.index + ideasHeading[0].length)
         .replace(/(^|\s)[1-3][.)](?=\s)/gu, "$1");
   return (checkedDraft.match(/\d+(?:[.,]\d+)*/gu) ?? []).every((number) => approvedNumbers.has(number));
+}
+
+const DISCOUNT_PERCENT_PATTERN = /(\d+(?:[.,]\d+)?)\s*(?:%|percent(?:age)?(?!\p{L})|процент(?:а|ов)?(?!\p{L}))/giu;
+const DISCOUNT_TERMS = /\b(?:discount(?:s|ed|ing)?|save(?:s|d|ing)?|savings?|off|deal|offer|promo(?:tion)?|sale|reduction|reduced|less|lower)\b|скид\p{L}*|эконом\p{L}*|акци\p{L}*|сниж\p{L}*|дешевл\p{L}*|выгод\p{L}*|меньш\p{L}*|ниже/iu;
+const DISCOUNT_NEGATION_TERMS = /\b(?:no|not|never|without|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|can't|cannot)\b|(?<!\p{L})(?:не|нет|без|никогда)(?!\p{L})/iu;
+const SENTENCE_BOUNDARY_PATTERN = /[\r\n;!?]|\.(?=\s)/gu;
+
+function discountPercentagesInOwnerText(texts: readonly string[]): Set<string> {
+  const approved = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(DISCOUNT_PERCENT_PATTERN)) {
+      const raw = match[1];
+      if (raw === undefined || !hasDiscountTermInSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) {
+        continue;
+      }
+      if (hasNegationInDiscountSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
+      const value = Number(raw.replace(",", "."));
+      if (Number.isFinite(value)) approved.add(String(value));
+    }
+  }
+  return approved;
+}
+
+function campaignDiscountPercentages(brief: MarketingBrief): Set<string> {
+  const approved = discountPercentagesInOwnerText([
+    brief.businessName, brief.businessSummary, brief.goal, brief.audience, brief.brandVoice, brief.constraints,
+    ...brief.services.flatMap((service) => [service.title, service.description])
+  ]);
+  for (const service of brief.services) {
+    if (service.discountPercent !== undefined) approved.add(String(service.discountPercent));
+  }
+  return approved;
+}
+
+function marketingDiscountPercentClaimsGrounded(text: string, approvedPercentages: ReadonlySet<string>): boolean {
+  for (const match of text.matchAll(DISCOUNT_PERCENT_PATTERN)) {
+    const raw = match[1];
+    if (raw === undefined ||
+        !hasDiscountTermInSentence(text, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
+    const value = Number(raw.replace(",", "."));
+    if (!Number.isFinite(value) || !approvedPercentages.has(String(value))) return false;
+  }
+  return true;
+}
+
+function hasDiscountTermInSentence(text: string, claimStart: number, claimEnd: number): boolean {
+  let sentenceStart = 0;
+  for (const boundary of text.matchAll(SENTENCE_BOUNDARY_PATTERN)) {
+    const index = boundary.index ?? 0;
+    if (index >= claimEnd) {
+      return DISCOUNT_TERMS.test(text.slice(sentenceStart, index));
+    }
+    if (index < claimStart) sentenceStart = index + boundary[0].length;
+  }
+  return DISCOUNT_TERMS.test(text.slice(sentenceStart));
+}
+
+function hasNegationInDiscountSentence(text: string, claimStart: number, claimEnd: number): boolean {
+  let sentenceStart = 0;
+  for (const boundary of text.matchAll(SENTENCE_BOUNDARY_PATTERN)) {
+    const index = boundary.index ?? 0;
+    if (index >= claimEnd) return DISCOUNT_NEGATION_TERMS.test(text.slice(sentenceStart, index));
+    if (index < claimStart) sentenceStart = index + boundary[0].length;
+  }
+  return DISCOUNT_NEGATION_TERMS.test(text.slice(sentenceStart));
 }
 
 function createMockDraft(brief: MarketingBrief): string {
