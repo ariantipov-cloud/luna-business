@@ -74,6 +74,7 @@ import {
 import { MemoryTenantRepository } from "./memory-repository.ts";
 import type { OwnerSession, TenantRepository } from "./repository.ts";
 import { processTelegramUpdate, type TelegramBusinessConnectionDiagnostic } from "./updates.ts";
+import { buildOwnerAttentionSummary } from "./owner-attention.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_COOKIE_NAME = "luna_session";
@@ -1775,6 +1776,41 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, 200, { removed: true });
       } catch {
         sendJson(response, 503, { error: "business_chat_ai_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/owner/attention") {
+      if (hasTenantSelectorQuery(requestUrl) || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const workspaceId = access.session.workspaceId;
+        const now = nowSeconds();
+        const [bookingRequests, appointments, aiSuggestions, followUpContacts] = await Promise.all([
+          repository.listPendingBookingRequests(workspaceId),
+          repository.listAppointments(workspaceId),
+          repository.listBusinessChatAiSuggestions(workspaceId, now),
+          repository.listFollowUpContacts(workspaceId, now)
+        ]);
+        sendJson(response, 200, buildOwnerAttentionSummary({
+          bookingRequests,
+          appointments,
+          aiSuggestions,
+          followUpContacts,
+          nowSeconds: now
+        }));
+      } catch {
+        sendJson(response, 503, { error: "owner_attention_unavailable" });
       }
       return;
     }

@@ -11,17 +11,17 @@ Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, Ope
 
 The owner-approved product is a continuously available intelligent business
 assistant, not a CRM whose AI works only when manually invoked. This direction
-guides the roadmap but does not interrupt the active Mission 067 Telegram
-verification or authorize a broad refactor. See [PRODUCT.md](PRODUCT.md) for
-the product requirement and [ARCHITECTURE.md](ARCHITECTURE.md) for code evidence,
+guides the roadmap but does not authorize a broad refactor. See
+[PRODUCT.md](PRODUCT.md) for the product requirement and
+[ARCHITECTURE.md](ARCHITECTURE.md) for code evidence,
 gaps, effort, and deferral costs. Existing roadmap priorities and phase order
 remain unchanged.
 
 Recommended architecture sequence, using the existing PostgreSQL and modular
 monolith before considering another service:
 
-1. Keep finishing the active Mission 067 synthetic Telegram Business check;
-   reading permission and per-chat opt-in remain explicit gates.
+1. Finish the current deterministic owner-attention summary in Mission 068.
+   It reports existing records and does not run AI or replace durable events.
 2. Before adding multiple proactive workflows, add a minimal workspace-scoped
    durable event/outbox and idempotent job state in the same transaction as
    important domain changes. A worker may initially run inside the existing
@@ -280,11 +280,30 @@ Telegram documents BusinessBotRights as optional true-only fields, so the
 follow-up now treats omitted rights as disabled and still rejects malformed
 values. A read-only Development refresh after the fix confirmed the stored
 owner matches the authenticated Mini App owner, and Telegram returned the same
-enabled connection for that owner. Its current permissions are
-`can_read_messages=false` and `can_reply=false`; the owner dashboard now
-explains how to enable only reading for one selected synthetic chat. The live
-AI test is waiting on that permission. No chat message was read and no AI
-request is part of the diagnostic.
+enabled connection for that owner. The owner screenshot now shows the selected
+synthetic chat, mark-as-read enabled, and reply disabled. The Bot API defines
+`can_read_messages` as permission to mark incoming messages as read, not as a
+prerequisite for receiving `business_message` updates; the previous dashboard
+gate was incorrect. The latest owner status refresh reports the workspace link
+exists but could not verify the saved connection or remote permissions; no
+settings were changed, and another reconnect is unnecessary. The last retrieved
+Railway log snapshot has no `/telegram/webhook` POST after 2026-12-10
+03:04:47Z, which says nothing about later events. A new synthetic event is the
+remaining delivery check, after confirming its consent and spend reservation.
+No new AI request was made by this diagnostic.
+
+## Mission 068 — Deterministic owner-attention summary
+
+[Mission 068](MISSION-068.md) adds a workspace-scoped, provider-free summary to
+the owner dashboard: pending booking requests, confirmed appointments in the
+next 24 hours, reviewable AI suggestions, and opted-in follow-up contacts. It
+returns category counts and timestamps only, deriving workspace scope from the
+authenticated owner session. It refreshes when the dashboard loads, regains
+focus, or returns to the foreground, and after the relevant owner actions. The
+focused tests passed 14/14 and the full suite 164/164; lint, typecheck, browser
+syntax, secret scan, and diff-check passed. The counts do not constitute a
+general proactive recommendation lifecycle. CI and Development verification
+remain pending the normal branch update.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 

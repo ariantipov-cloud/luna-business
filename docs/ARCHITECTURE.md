@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 067. This is an evidence-based audit, not a production
+2026-12-10 through Mission 068. This is an evidence-based audit, not a production
 certification.
 Mission 063 removes an undocumented ASCII/64-character assumption from
 Telegram Business connection IDs. Application validation now treats them as
@@ -43,11 +43,26 @@ The first live owner refresh confirmed the saved mapping but could not verify
 remote permissions. Follow-up code honors Telegram's optional true-only
 BusinessBotRights fields: omitted rights are disabled, malformed values still
 fail closed. A live read-only Development refresh confirmed the saved
-connection and owner match, and that the remote connection is enabled; Telegram
-currently denies both `can_read_messages` and `can_reply`. The owner UI gives
-the least-privilege next step for one selected synthetic chat. No chat message
-was read and no provider/customer message was sent. See
-[Mission 067](MISSION-067.md).
+connection and owner match, and that the remote connection is enabled.
+Telegram's official Bot API defines `can_read_messages` as permission to mark
+incoming messages as read, not as permission to receive `business_message`
+updates. The owner screenshot shows only one selected test chat, mark-as-read
+enabled, and reply disabled; the earlier dashboard advice that mark-as-read
+was required for AI suggestions was mistaken. The latest owner refresh says
+the workspace link exists, but the same screen reports that it could not verify
+the saved connection or remote permissions; no settings were changed. The last
+retrieved Railway log snapshot showed no webhook POST after 2026-12-10
+03:04:47Z, which does not establish whether later events arrived. A new
+synthetic message event is still needed to prove current update delivery. No
+client message was read or sent and no provider call occurred during the
+read-only diagnosis. See [Mission 067](MISSION-067.md).
+
+Mission 068 adds a deterministic attention summary from current workspace
+records to the owner dashboard. It uses no AI call or external worker and
+returns counts only. This is a first visible daily-priority surface, but it
+does not generate or refresh recommendations from domain events: there is
+still no durable domain-event queue, general recommendation lifecycle, or
+owner-notification delivery. See [Mission 068](MISSION-068.md).
 
 ## Channel-independent client CRM
 
@@ -85,10 +100,39 @@ durable job/outbox, general recommendation lifecycle, schedule-triggered worker,
 or Telegram owner-notification sender. `src/marketing.ts`, `src/assistant.ts`,
 and `src/business-chat.ts` assemble task-specific AI context rather than using
 a shared allowlisted context service. `public/owner-dashboard.html` does not
-provide a personalized daily attention feed. The current AI spend ledger,
+provide AI-generated personalized attention. Mission 068 adds only a
+deterministic count summary of current owner work. The current AI spend ledger,
 consent checks, provider adapters, per-chat suggestion storage, and tenant
 scoping are reusable foundations, not evidence that proactive cross-module
 intelligence is already implemented.
+
+### Architecture checkpoint — 2026-12-10
+
+- **Aligned today:** the shared PostgreSQL-backed modular monolith already has
+  workspace-scoped CRM/booking data, bounded AI adapters, consent gates,
+  pre-call spend reservations, Telegram update deduplication, owner-reviewed
+  message suggestions, and the Mission 068 attention summary. AI outages do
+  not disable ordinary booking or CRM paths.
+- **Still required for the approved proactive product:** a transactional,
+  workspace-scoped event/outbox with recoverable job state; a reusable
+  allowlisted business-context selector; and persisted recommendation
+  freshness, expiry, and deduplication across triggers. Owner notifications
+  need their own durable delivery and category preference path. The existing
+  Telegram update watermark is not a substitute for these components.
+- **Simplest safe architecture:** keep PostgreSQL and the existing service;
+  start with one small outbox and recoverable worker, not a paid queue or a
+  second service. Store event references rather than raw chat content, and
+  reserve paid AI only for an opted-in, event-specific analysis. The evidence
+  matrix below estimates this core at M (4–10 engineer days); reliable owner
+  notification delivery is a separate M–L (2–6 week) release gate.
+- **Safe to defer:** Instagram/VK adapters, complex financial analysis,
+  generalized recommendations beyond the first bounded scenarios, deep
+  workspace interface customization, and Super Admin implementation. Keep
+  their boundaries documented while the first field scenarios are built.
+
+The next mission must be selected after this checkpoint using the approved
+field scope. No additional architecture service or paid infrastructure is
+needed for the current direction.
 
 The lowest-complexity path is PostgreSQL-backed event and recommendation state
 plus a recoverable worker inside the existing modular monolith. Do not add
@@ -113,19 +157,23 @@ below are superseded by the live Mission 067 result above.
 | --- | --- | --- | --- | --- |
 | Durable workspace events and background work | **Not implemented generally.** Telegram update deduplication exists, but domain writes do not enqueue reusable events. The privacy cleanup timer is process-local and is not a durable scheduler. Evidence: `src/updates.ts`, `src/server.ts`, `src/repository.ts`, `migrations/0001_tenant_persistence.up.sql`. | M (4–10 engineer days) for an initial transactional outbox, leases, bounded retries, and same-process worker | High once multiple proactive workflows exist: events can be lost on restart, repeated, or each implemented with different retry rules. | Before multiple scheduled or proactive workflows; no extra service is required initially. |
 | Shared permissioned business context | **Partially implemented per feature.** Existing AI endpoints compose narrow task-specific facts, but there is no shared read-only selector for client history, notes, schedule, services, finance, and marketing. Source-agnostic client cards and notes are not yet implemented. Evidence: `src/marketing.ts`, `src/assistant.ts`, `src/business-chat.ts`, `src/repository.ts`, `docs/DEVELOPMENT.md`. | M (4–10 days) for initial interfaces and policy-bound context selection; additional effort per new record type | Medium to high: each workflow may grow inconsistent privacy rules or send stale/incomplete context. | Before the first cross-module recommendation; keep source allowlists and consent checks explicit. |
-| Recommendation lifecycle and intelligent home summary | **Partially implemented only for Telegram chat suggestions.** There is no general feed, source fingerprint, stale/withdrawn state, prioritized daily summary, or lifecycle deduplication across domains. Evidence: `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`. | M (4–10 days) for one feed and two bounded scenario types | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
+| Recommendation lifecycle and intelligent home summary | **Partially implemented.** Mission 068 adds a deterministic, count-only owner summary; consented Telegram Business messages can create owner-reviewed suggestions when mapping, consent, provider, and spend gates pass. There is still no general recommendation feed, source fingerprint, stale/withdrawn state, or lifecycle deduplication across domains. Evidence: `src/owner-attention.ts`, `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`, `public/owner-dashboard.js`. | M (4–10 days) for one event-backed lifecycle and two bounded field scenarios | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
 | Reliable owner notifications | **Not implemented.** No notification sender, durable queue, preferences, idempotent delivery state, or retry policy is present. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0015`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
 
 ### Decisions from this architecture checkpoint
 
 - **Now:** preserve the modular monolith and PostgreSQL; do not add a paid queue
-  or another service. Keep the active Mission 067 verification first. For the
-  next proactive workflow, use a workspace-scoped durable event, allowlisted
-  context, and persisted recommendation state with freshness and deduplication.
+  or another service. Mission 068 establishes a deterministic owner summary,
+  while Mission 067's fresh Business-message delivery proof remains open. Before
+  multiple proactive workflows or scheduled actions, add workspace-scoped
+  durable event/job state and recommendation freshness/deduplication in the
+  existing database; use allowlisted context and process with a recoverable
+  worker in the existing service.
 - **Before the field pilot:** the owner should confirm the recommended first
-  scenario pair. The current recommendation is the daily attention summary and
-  consented new-message recommendation/draft. This does not block completion
-  of the current Telegram mission.
+  scenario pair. The recommended first pair remains the daily attention summary
+  and consented new-message recommendation/draft; the latter needs verified
+  event delivery in the synthetic chat. This is a product-scope check, not a
+  reason to add a paid queue or broaden the implementation now.
 - **Later:** choose notification categories and delivery wording, add Instagram
   or VK adapters, and decide whether a separate worker or queue is justified
   by measured load. Final branding, complex financial analysis, and broader
@@ -236,22 +284,20 @@ Since the initial 2026-12-09 snapshot, Mission 047 and its follow-up classify
 non-success Telegram responses from HTTP status before reading their bodies;
 Mission 048 labels LUNA's provider-cost estimate without implying that it is
 an invoice. Mission 049 changes the setup checklist to open the authenticated
-LUNA workspace before connecting Telegram Business, then reconnect only the
-selected synthetic chat if its workspace mapping is still missing. The latest
-authenticated owner dashboard refresh, at `2026-12-09T20:00:58Z`, returned
-HTTP 200 and confirmed that Telegram Business updates are connected to LUNA,
-but the selected Business account is not mapped to the workspace. A previous
-status request returned HTTP 502 at `18:01Z`; later requests returned HTTP 200.
-Development HTTP logs show
-nine webhook POSTs returning 200 during the setup window, but do not retain
-their update types. The first POST preceded the authenticated Mini App session
-by about four minutes; this is a possible explanation for the missing mapping,
-not a confirmed cause. The dashboard directs the owner to disconnect and
-reconnect only the selected synthetic test chat from the same Telegram account
-used to open LUNA, keeping only the selected-chat and read-message permissions,
-then refresh status. Until the server confirms the workspace mapping, chat
-messages cannot be matched to LUNA. No AI-provider request was made by the
-read-only status check.
+LUNA workspace before connecting Telegram Business. The authenticated owner
+refresh at `2026-12-09T20:00:58Z` returned HTTP 200 and confirmed webhook
+delivery, but at that time the selected Business account was not mapped to the
+workspace. A previous status request returned HTTP 502 at `18:01Z`; later
+requests returned HTTP 200. Development HTTP logs show nine webhook POSTs
+during the setup window, but do not retain their update types. The first POST
+preceded the authenticated Mini App session by about four minutes; this was a
+possible explanation, not a confirmed cause. This is historical evidence and
+its reconnect advice has been superseded by Mission 067: the later read-only
+refresh confirmed the persisted mapping and owner identity, and the owner
+screenshot confirmed one selected test chat, read permission enabled, and
+reply permission disabled. The current unresolved proof is delivery of a new
+synthetic message event; read permission is not a delivery prerequisite. No
+AI-provider request was made by the read-only status check.
 `TELEGRAM_BOT_TOKEN` is present in protected Railway Development variables.
 Owner login through the Telegram Mini App has been verified.
 The owner-facing AI live switch is enabled in Railway Development. On
@@ -321,7 +367,7 @@ production validation. Deferral cost is relative, not a financial forecast.
 | Locale, currency, and time zones | **Small change needed before recurring local-time behavior; other localization is safe later.** Ledger amounts keep a currency and summaries do not combine currencies. Appointment instants are timestamped with a numeric offset; there is no workspace IANA time zone or locale setting. Evidence: `src/ledger.ts`, migrations `0005` and `0007`. | M before recurring local schedules or reminders | High around daylight-saving transitions if a fixed offset is treated as a region time zone. | Add IANA zone and explicit DST rules before recurring local-time schedules; keep stored instants in UTC. |
 | Entitlements, trials, suspension, expiry, and subscriptions | **Planned; substantial change needed.** No shared access-grant/entitlement service, trial, expiry task, or subscription history exists. The manual ledger is not an access or payment system. The requirement is documented in `PRODUCT.md`. | M–L after commercial account decisions | High if UI gates or payment webhooks become independent sources of access truth. Suspension must preserve workspace data. | Before granting or selling time-limited access. Manual grants and payment renewals must use one server-side service. |
 | Payment adapters and transaction history | **Planned; safe later until a price/payment method is approved.** No provider webhook, server-verified payment event, duplicate-event key, refund/cancellation history, or separation of one-time interface setup from recurring subscription is implemented. | M–L per first approved integration | High if access is granted from an unverified client notification or duplicate webhook. | Before accepting payments. Verify events server-side and make renewals idempotent through the entitlement service. Prices remain owner decisions. |
-| AI provider boundary, privacy, consent, and spending limits | **Pre-call spend gate, retry identity, and per-chat consent are locally tested; production billing validation remains absent.** OpenAI and xAI are selectable, calls use bounded outputs, timeouts, and `store:false`; business-chat extraction requires per-chat opt-in and its own feature flag, then rechecks active consent after spend reservation immediately before provider dispatch. If consent was revoked or the lookup fails, no provider request occurs and the reservation is settled at zero cost. A request already sent to a provider cannot be recalled; its result is discarded if consent is later revoked. Migration `0012` adds a 48-hour hashed per-chat consent-command watermark and message IDs so delayed messages cannot qualify retroactively and stale opt-in commands cannot undo a newer opt-out. It also prunes processed update IDs after 48 hours because Telegram may restart the update-ID sequence after a week without updates. Mission 053 adds a per-connection update watermark and disabled tombstone, preventing stale connect or disconnect events from reversing a newer state; a lower update ID is accepted only after the documented weekly reset interval. Migration `0014` is applied in Development. Mission 055 adds privacy-safe result categories for future Telegram Business connection updates; older webhook POSTs cannot be retrospectively classified. Missions 057–058 add an owner review reminder and a deterministic marketing-draft check that rejects ungrounded digit sequences without returning rejected text; spelled-out numbers and semantic claims remain outside the check. Mission 059 rejects phone-like digit sequences from Business-chat service summaries; tests verify hostile customer instructions remain data separated from the fixed system prompt. The test does not prove model resistance or complete personal-data detection. Missions 060–061 add provider-free upper-bound reservation previews before owner-triggered live AI requests: campaign and campaign-idea flows, the read-only assistant, customer-message drafts, availability preparation, and ledger-entry preparation. Quotes bind the exact request, model, output limit, configured rate, and spend policy; missing or stale approvals fail before reservation and provider dispatch. Synthetic checks cover the previews and stale-quote rejection; no paid call was made. Legacy consent without the new version and grant message ID fails closed. Mission `040` adds provider-specific retention information to the per-chat notice; migration `0013` is applied in Railway Development, and v2 consent cannot authorize new provider calls. Owner changes still require separate confirmation. The local ledger adds pre-call global/workspace reservations, exact-model configured rates, hashed idempotency keys, token usage records, conservative uncertain-call accounting, and a per-workspace usage summary. Evidence: `src/marketing.ts`, `src/business-chat.ts`, `src/updates.ts`, `src/app.ts`, `src/ai-usage.ts`, `src/postgres-repository.ts`, migrations `0011`–`0014`, `public/ai-idempotency.js`, `test/business-chat-ai.test.ts`, `test/assistant.test.ts`, `test/ai-usage.test.ts`, `test/ai-idempotency.test.ts`, `test/marketing.test.ts`, and [Mission 030](MISSION-030.md), [Mission 031](MISSION-031.md), [Mission 036](MISSION-036.md), [Mission 038](MISSION-038.md), [Mission 040](MISSION-040.md), [Mission 053](MISSION-053.md), [Mission 055](MISSION-055.md), [Mission 057](MISSION-057.md), [Mission 058](MISSION-058.md), [Mission 059](MISSION-059.md), [Mission 060](MISSION-060.md), [Mission 061](MISSION-061.md), and [Mission 062](MISSION-062.md). The owner-facing Telegram status refresh now keeps the button busy through all read-only requests and reports webhook delivery separately from the Business account workspace link, including failed checks without stale-state claims. Monthly caps in `.env.example` are blank and the global live flag defaults off. In Railway Development, eight owner-facing live requests across the campaign, ideas, read-only assistant, generic message, availability, and ledger flows have returned results using synthetic data. Telegram owner login is verified. The authenticated owner status refresh after commit `4b2d015` returned HTTP 200 and confirmed Telegram Business updates are connected but `businessConnectionMapped=false`; the server has no account link for this workspace. Nine historical webhook POSTs in the setup window returned HTTP 200, but prior runtime logs do not identify update types or AI outcomes. The first POST preceded the authenticated owner session by about four minutes; this could explain why an initial connection update was not associated, but is unconfirmed. No AI-provider DNS request is evidenced during the setup window. The current dashboard instructs the owner to reconnect the selected synthetic chat under the same Telegram identity used to open the workspace, then refresh status; this action is still required to verify business-chat AI end to end. The owner dashboard showed LUNA-tracked estimated cost and reserved usage; provider invoices were not reconciled. Exact usage and budget values are omitted from this public record. Mission 043 adds a synthetic regression test proving an unmapped Business message creates no suggestion and makes zero provider calls. The LUNA ledger records provider-reported token usage and estimated cost, not provider-invoice reconciliation. Global admin views, individualized workspace caps, and provider billing reconciliation are absent. | S for protected configuration/runbook; M for release-grade reporting and production validation | High: inaccurate rates or unmeasured provider charges can exceed reserved estimates. | Before routine or customer-facing paid use, verify exact-model pricing and reconcile the Development ledger against provider invoices. Business-chat live validation requires an isolated synthetic Telegram Business chat and remains a separate privacy gate. |
+| AI provider boundary, privacy, consent, and spending limits | **Pre-call spend gate, retry identity, and per-chat consent are locally tested; production billing validation remains absent.** OpenAI and xAI are selectable, calls use bounded outputs, timeouts, and `store:false`; business-chat extraction requires per-chat opt-in and its own feature flag, then rechecks active consent after spend reservation immediately before provider dispatch. If consent was revoked or the lookup fails, no provider request occurs and the reservation is settled at zero cost. A request already sent to a provider cannot be recalled; its result is discarded if consent is later revoked. Migration `0012` adds a 48-hour hashed per-chat consent-command watermark and message IDs so delayed messages cannot qualify retroactively and stale opt-in commands cannot undo a newer opt-out. It also prunes processed update IDs after 48 hours because Telegram may restart the update-ID sequence after a week without updates. Mission 053 adds a per-connection update watermark and disabled tombstone, preventing stale connect or disconnect events from reversing a newer state; a lower update ID is accepted only after the documented weekly reset interval. Migration `0014` is applied in Development. Mission 055 adds privacy-safe result categories for future Telegram Business connection updates; older webhook POSTs cannot be retrospectively classified. Missions 057–058 add an owner review reminder and a deterministic marketing-draft check that rejects ungrounded digit sequences without returning rejected text; spelled-out numbers and semantic claims remain outside the check. Mission 059 rejects phone-like digit sequences from Business-chat service summaries; tests verify hostile customer instructions remain data separated from the fixed system prompt. The test does not prove model resistance or complete personal-data detection. Missions 060–061 add provider-free upper-bound reservation previews before owner-triggered live AI requests: campaign and campaign-idea flows, the read-only assistant, customer-message drafts, availability preparation, and ledger-entry preparation. Quotes bind the exact request, model, output limit, configured rate, and spend policy; missing or stale approvals fail before reservation and provider dispatch. Synthetic checks cover the previews and stale-quote rejection; no paid call was made. Legacy consent without the new version and grant message ID fails closed. Mission `040` adds provider-specific retention information to the per-chat notice; migration `0013` is applied in Railway Development, and v2 consent cannot authorize new provider calls. Owner changes still require separate confirmation. The local ledger adds pre-call global/workspace reservations, exact-model configured rates, hashed idempotency keys, token usage records, conservative uncertain-call accounting, and a per-workspace usage summary. Evidence: `src/marketing.ts`, `src/business-chat.ts`, `src/updates.ts`, `src/app.ts`, `src/ai-usage.ts`, `src/postgres-repository.ts`, migrations `0011`–`0014`, `public/ai-idempotency.js`, `test/business-chat-ai.test.ts`, `test/assistant.test.ts`, `test/ai-usage.test.ts`, `test/ai-idempotency.test.ts`, `test/marketing.test.ts`, and [Mission 030](MISSION-030.md), [Mission 031](MISSION-031.md), [Mission 036](MISSION-036.md), [Mission 038](MISSION-038.md), [Mission 040](MISSION-040.md), [Mission 053](MISSION-053.md), [Mission 055](MISSION-055.md), [Mission 057](MISSION-057.md), [Mission 058](MISSION-058.md), [Mission 059](MISSION-059.md), [Mission 060](MISSION-060.md), [Mission 061](MISSION-061.md), and [Mission 062](MISSION-062.md). The owner-facing Telegram status refresh now keeps the button busy through all read-only requests and reports webhook delivery separately from the Business account workspace link, including failed checks without stale-state claims. Monthly caps in `.env.example` are blank and the global live flag defaults off. In Railway Development, eight owner-facing live requests across the campaign, ideas, read-only assistant, generic message, availability, and ledger flows have returned results using synthetic data. Telegram owner login is verified. The authenticated owner status refresh after commit `4b2d015` returned HTTP 200 and confirmed Telegram Business updates are connected but `businessConnectionMapped=false`; the server has no account link for this workspace. Nine historical webhook POSTs in the setup window returned HTTP 200, but prior runtime logs do not identify update types or AI outcomes. The first POST preceded the authenticated owner session by about four minutes; this could explain why an initial connection update was not associated, but is unconfirmed. No AI-provider DNS request is evidenced during the setup window. Mission 067 later verified the saved link and owner match in Development; the latest owner refresh reported the link but could not reverify remote connection state. The screenshots show one selected synthetic chat; delivery of a new Business message remains unverified. The owner dashboard showed LUNA-tracked estimated cost and reserved usage; provider invoices were not reconciled. Exact usage and budget values are omitted from this public record. Mission 043 adds a synthetic regression test proving an unmapped Business message creates no suggestion and makes zero provider calls. The LUNA ledger records provider-reported token usage and estimated cost, not provider-invoice reconciliation. Global admin views, individualized workspace caps, and provider billing reconciliation are absent. | S for protected configuration/runbook; M for release-grade reporting and production validation | High: inaccurate rates or unmeasured provider charges can exceed reserved estimates. | Before routine or customer-facing paid use, verify exact-model pricing and reconcile the Development ledger against provider invoices. Business-chat live validation requires an isolated synthetic Telegram Business chat and remains a separate privacy gate. |
 | AI outage handling, retries, and CRM independence | **Partially implemented.** Core CRM and booking do not require AI; present manual AI flows make one provider request and do not retry automatically. Missions 052 and 054 prove with synthetic HTTP tests that a failed campaign call does not prevent the authenticated owner from reading the service catalog, accepting a consented public booking request, and reviewing it in the pending queue; intake makes no second provider call. Failed or ambiguous paid calls retain their maximum reservation. Mission 051 caps successful provider response bodies at 256 KiB, discards non-success bodies without parsing, and marks malformed or oversized responses as uncertain without retry or provider switching. There is no automatic provider fallback, generalized retry policy, or durable AI job processor. | S–M when automated AI is approved | Low for owner-triggered drafts; high if scheduled or automatic workflows repeat expensive actions. | Before background/automatic AI. Add bounded retries and idempotency before any provider fallback; retain manual confirmation for consequential changes. |
 | Booking concurrency | **Implemented locally; production/load validation remains.** Appointment confirmation is transactional and repository tests cover competing overlapping confirmations. Evidence: `src/postgres-repository.ts`, `test/appointments.test.ts`, `test/postgres-repository.test.ts`. | S–M for broader database race/load checks | High before meaningful concurrent traffic if correctness depends on client-side availability alone. | Load/concurrency check before broad onboarding. Keep final conflict checks in the database transaction. |
 | Voice input across core workflows | **Partially implemented.** On-device speech capture is available in three assistant fields only; client, note, booking, reminder, manual-finance, and customer-message fields do not have controls. No Telegram Mini App iOS/Android device test is evidenced. Evidence: `public/assistant-dashboard.js`, `public/owner-dashboard.html`. | M to extract a reusable capture/field adapter and integrate required forms; real-device test effort depends on device/runtime matrix | Medium: fragmented implementations increase maintenance; unsupported iOS WebViews can leave a visible feature unusable. | Before marketing voice input as a core mobile capability. Keep typing fallback and test actual Telegram iOS/Android clients. |

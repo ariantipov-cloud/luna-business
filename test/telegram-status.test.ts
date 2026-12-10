@@ -71,11 +71,12 @@ test("Telegram Business diagnostic reports the saved enabled connection and read
   });
 
   assert.match(message, /connection belongs to this owner and is active/);
-  assert.match(message, /Read messages: allowed/);
+  assert.match(message, /Mark incoming messages as read: allowed/);
   assert.match(message, /Reply to messages: not allowed/);
+  assert.match(message, /not required for LUNA to receive Business-message updates/);
 });
 
-test("Telegram Business diagnostic gives the least-privilege next step when reading is disabled", () => {
+test("Telegram Business diagnostic does not treat mark-as-read permission as a message delivery gate", () => {
   const message = formatTelegramBusinessConnectionDiagnostic({
     mappingPersisted: true,
     storedOwnerMatchesSession: true,
@@ -89,10 +90,9 @@ test("Telegram Business diagnostic gives the least-privilege next step when read
   });
 
   assert.match(message, /connection belongs to this owner and is active/);
-  assert.match(message, /Read messages: not allowed/);
-  assert.match(message, /enable only “Read Messages” for the selected synthetic chat/);
-  assert.match(message, /keep all other permissions off/);
-  assert.match(message, /then refresh status/);
+  assert.match(message, /Mark incoming messages as read: not allowed/);
+  assert.match(message, /not required for LUNA to receive Business-message updates/);
+  assert.doesNotMatch(message, /enable only “Read Messages”/);
   assert.match(message, /Reply to messages: not allowed/);
 });
 
@@ -109,8 +109,8 @@ test("Telegram Business diagnostic asks owners to remove reply permission before
     canReply: true
   });
 
-  assert.match(message, /turn off “Reply to Messages”/);
-  assert.match(message, /keep all other permissions off/);
+  assert.match(message, /Turn off “Reply to Messages” for least privilege/);
+  assert.match(message, /never sends customer replies/);
 });
 
 test("Telegram Business diagnostic does not claim Telegram lookup when no mapping is stored", () => {

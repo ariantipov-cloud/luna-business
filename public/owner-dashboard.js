@@ -28,6 +28,9 @@ const launchPanel = document.getElementById("launch-panel");
 const launchMessage = document.getElementById("launch-message");
 const dashboard = document.getElementById("dashboard");
 const notice = document.getElementById("notice");
+const ownerAttentionStatus = document.getElementById("owner-attention-status");
+const ownerAttentionList = document.getElementById("owner-attention-list");
+const ownerAttentionRefreshButton = document.getElementById("owner-attention-refresh");
 const aiUsageStatus = document.getElementById("ai-usage-status");
 const aiUsageRefreshButton = document.getElementById("ai-usage-refresh");
 const logoutButton = document.getElementById("logout-button");
@@ -284,6 +287,81 @@ function textElement(tagName, value, className = "") {
   element.textContent = value;
   if (className) element.className = className;
   return element;
+}
+
+const OWNER_ATTENTION_COPY = {
+  booking_requests: {
+    title: "Booking requests to review",
+    description: "Requests stay unconfirmed until you choose an appointment time.",
+    action: "Review requests",
+    href: "#requests-title"
+  },
+  upcoming_appointments: {
+    title: "Confirmed appointments in the next 24 hours",
+    description: "Check the appointments coming up in your calendar.",
+    action: "Open calendar",
+    href: "#calendar-title"
+  },
+  ai_suggestions: {
+    title: "AI suggestions to review",
+    description: "LUNA prepares suggestions for you; it does not send replies.",
+    action: "Review suggestions",
+    href: "#business-chat-ai-suggestions-title"
+  },
+  follow_up_contacts: {
+    title: "Clients who opted in to follow-up",
+    description: "Review these contacts and decide yourself whether to reach out.",
+    action: "Open contacts",
+    href: "#follow-up-contacts-title"
+  }
+};
+
+function renderOwnerAttention(summary) {
+  ownerAttentionList.replaceChildren();
+  if (!Array.isArray(summary.items) || summary.items.length === 0) {
+    ownerAttentionList.append(emptyState("You're all caught up. No pending requests, near-term appointments, AI suggestions, or follow-up contacts need review."));
+    return;
+  }
+
+  for (const item of summary.items) {
+    const copy = OWNER_ATTENTION_COPY[item.category];
+    if (copy === undefined || !Number.isSafeInteger(item.count) || item.count < 1) continue;
+    const card = document.createElement("article");
+    card.className = "owner-attention-item";
+    card.append(textElement("span", String(item.count), "owner-attention-count"));
+    const content = document.createElement("div");
+    content.append(textElement("h3", copy.title));
+    content.append(textElement("p", copy.description));
+    card.append(content);
+    const link = document.createElement("a");
+    link.href = copy.href;
+    link.textContent = copy.action;
+    card.append(link);
+    ownerAttentionList.append(card);
+  }
+
+  if (ownerAttentionList.childElementCount === 0) {
+    ownerAttentionList.append(emptyState("Your current workspace data could not be summarized."));
+  }
+}
+
+async function loadOwnerAttention() {
+  ownerAttentionRefreshButton.disabled = true;
+  ownerAttentionStatus.textContent = "Checking your current workspace…";
+  try {
+    const summary = await requestJson("/api/owner/attention");
+    renderOwnerAttention(summary);
+    const generatedAt = new Date(summary.generatedAt);
+    ownerAttentionStatus.textContent = Number.isFinite(generatedAt.getTime())
+      ? "Updated " + generatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) +
+        ". These counts use current LUNA records."
+      : "Updated from your current LUNA records.";
+  } catch {
+    ownerAttentionStatus.textContent = "Your summary could not be refreshed.";
+    renderLoadError(ownerAttentionList, "Current workspace activity is unavailable.", loadOwnerAttention);
+  } finally {
+    ownerAttentionRefreshButton.disabled = false;
+  }
 }
 
 function emptyState(message) {
@@ -1401,7 +1479,7 @@ async function confirmRequest(form, request, card) {
     card.remove();
     if (requests.length === 0) requestList.replaceChildren(emptyState("No pending requests."));
     setNotice("Appointment confirmed.", "success");
-    await loadAppointments();
+    await Promise.all([loadAppointments(), loadOwnerAttention()]);
   } catch (error) {
     showApiFailure("Confirming the appointment", error);
   } finally {
@@ -1568,7 +1646,7 @@ function renderBusinessChatAiStatus() {
   const providers = businessChatAiStatus?.providers ?? {};
   telegramBusinessMappingStatusLabel.textContent = businessChatAiStatus?.businessConnectionMapped === true
     ? "The Telegram Business account is linked to this LUNA workspace. Each chat still needs its own client opt-in before AI analysis."
-    : "The Telegram Business account is not linked to this workspace yet. In Telegram Settings → Telegram Business → Chatbots, disconnect and reconnect LUNA Business from the same Telegram account used to open this LUNA workspace, for only this selected test chat. Keep “Only selected chats” and “Read messages” only, then press “Refresh status” below. Until linked, LUNA cannot match this chat or send it for AI analysis.";
+    : "The Telegram Business account is not linked to this workspace yet. This link is saved only after LUNA receives Telegram’s Business connection update for the same Telegram account that opened this workspace. Press “Refresh status” below to recheck it. “Read messages” only controls marking messages as read and will not create the workspace link. Do not reconnect again unless the diagnostic confirms the account link is missing.";
   const enabledNames = [
     providers.openai?.enabled ? "OpenAI" : "",
     providers.xai?.enabled ? "xAI (Grok)" : ""
@@ -1824,6 +1902,7 @@ async function deleteBusinessChatAiSuggestion(suggestion) {
     await api(`/api/owner/business-chat-ai/suggestions/${encodeURIComponent(suggestion.suggestionId)}`, { method: "DELETE" });
     businessChatAiSuggestions = businessChatAiSuggestions.filter((item) => item.suggestionId !== suggestion.suggestionId);
     renderBusinessChatAiSuggestions();
+    await loadOwnerAttention();
   } catch (error) {
     showApiFailure("Deleting the AI suggestion", error);
   }
@@ -1837,6 +1916,7 @@ async function completeAppointment(appointment) {
       ? result.appointment : item);
     renderAppointments();
     await loadFollowUpContacts();
+    await loadOwnerAttention();
     setNotice("Visit marked complete.", "success");
   } catch (error) {
     showApiFailure("Marking the visit complete", error);
@@ -1854,6 +1934,7 @@ async function cancelAppointment(appointment, card, status) {
     const cancelButton = [...card.querySelectorAll("button")].find((button) => button.textContent === "Cancel appointment");
     cancelButton?.remove();
     renderMarketingAvailability();
+    await loadOwnerAttention();
     setNotice("Appointment cancelled.", "success");
   } catch (error) {
     showApiFailure("Cancelling the appointment", error);
@@ -1998,7 +2079,7 @@ async function deleteLedgerEntry(entry) {
 
 async function loadDashboard() {
   await Promise.all([
-    loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
+    loadOwnerAttention(), loadServices(), loadRequests(), loadAvailability(), loadAppointments(), loadLedger(),
     loadMarketingStatus(), loadAiUsageSummary(), loadMarketingProfile(), loadMarketingCampaigns(false), ownerAssistant.loadStatus(),
     loadBusinessChatAiStatus(), loadBusinessChatAiSuggestions(), loadTelegramWebhookStatus()
   ]);
@@ -2149,6 +2230,7 @@ async function initialize() {
   marketingVisualDownloadButton.addEventListener("click", downloadMarketingVisualCard);
   marketingVisualShareButton.addEventListener("click", () => { void shareMarketingVisualCard(); });
   marketingHistoryMoreButton.addEventListener("click", () => { void loadMarketingCampaigns(true); });
+  ownerAttentionRefreshButton.addEventListener("click", () => { void loadOwnerAttention(); });
   aiUsageRefreshButton.addEventListener("click", () => { void loadAiUsageSummary(); });
   businessChatAiProviderSelect.addEventListener("change", () => {
     businessChatAiConsentPreview.hidden = true;
@@ -2162,6 +2244,12 @@ async function initialize() {
   telegramWebhookDisconnectButton.addEventListener("click", () => { void disconnectTelegramWebhook(); });
   ledgerCancelEditButton.addEventListener("click", cancelLedgerEdit);
   logoutButton.addEventListener("click", () => { void logout(); });
+  window.addEventListener("focus", () => {
+    if (authenticated && !sessionExpired && !document.hidden) void loadOwnerAttention();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (authenticated && !sessionExpired && !document.hidden) void loadOwnerAttention();
+  });
   window.addEventListener("beforeunload", (event) => {
     if (!hasDirtyForms()) return;
     event.preventDefault();

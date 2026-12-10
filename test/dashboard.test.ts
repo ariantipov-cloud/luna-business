@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createAppServer } from "../src/app.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
+import { BOOKING_CONSENT_NOTICE } from "../src/booking-requests.ts";
 import {
   buildSignedInitData,
   SYNTHETIC_BOT_TOKEN,
@@ -50,6 +51,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /type="module" src="\/owner-dashboard\.js"/);
     assert.match(htmlText, /href="\/owner-dashboard\.css"/);
     assert.match(htmlText, /id="finance-title">Manual ledger/);
+    assert.match(htmlText, /id="owner-attention-title">What needs your attention/);
+    assert.match(htmlText, /id="owner-attention-refresh"/);
+    assert.match(htmlText, /id="owner-attention-list"/);
     assert.match(htmlText, /do not mean a payment was processed/);
     assert.match(htmlText, /id="marketing-form"/);
     assert.match(htmlText, /shows the exact profile, brief, service facts, availability periods, and campaign examples/);
@@ -72,7 +76,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(htmlText, /id="telegram-setup-steps"/);
     assert.match(htmlText, /Secretary Mode/);
     assert.match(htmlText, /Only Selected Chats/);
-    assert.match(htmlText, /leave Reply to Messages and all other permissions off/);
+    assert.match(htmlText, /optional Read Messages right only lets the bot mark messages as read/);
+    assert.match(htmlText, /leave “Reply to Messages” off/);
+    assert.match(htmlText, /Do not disconnect the LUNA webhook here or repeat a reconnect that has already succeeded/);
     assert.match(htmlText, /press “Refresh status”/);
     assert.match(htmlText, /use the diagnostic below before changing Telegram settings again/);
     assert.match(htmlText, /Do not disconnect the LUNA webhook here/);
@@ -123,8 +129,11 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.doesNotMatch(scriptText, /\b(?:localStorage|sessionStorage)\b/);
     assert.doesNotMatch(scriptText, /\.innerHTML\b/);
     assert.match(scriptText, /confirms update delivery only; the selected Business account must also be linked below/);
-    assert.match(scriptText, /Until linked, LUNA cannot match this chat or send it for AI analysis/);
-    assert.match(scriptText, /same Telegram account used to open this LUNA workspace/);
+    assert.match(scriptText, /This link is saved only after LUNA receives Telegram’s Business connection update/);
+    assert.match(scriptText, /Press “Refresh status” below to recheck it/);
+    assert.match(scriptText, /same Telegram account that opened this workspace/);
+    assert.match(scriptText, /Read messages.*will not create the workspace link/);
+    assert.doesNotMatch(scriptText, /disconnect and reconnect LUNA Business/);
     assert.match(scriptText, /credentials:\s*"same-origin"/);
     assert.match(scriptText, /marketingProviderStatus/);
     assert.match(scriptText, /marketingDraft\.textContent = result\.draft/);
@@ -201,6 +210,10 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(ownerDashboardScriptText, /from \"\.\/ai-provider-selection\.js\"/);
     assert.match(ownerDashboardScriptText, /from "\.\/ai-usage-summary\.js"/);
     assert.match(ownerDashboardScriptText, /loadAiUsageSummary\(\)/);
+    assert.match(ownerDashboardScriptText, /requestJson\(\"\/api\/owner\/attention\"\)/);
+    assert.match(ownerDashboardScriptText, /Confirmed appointments in the next 24 hours/);
+    assert.match(ownerDashboardScriptText, /Review suggestions/);
+    assert.match(ownerDashboardScriptText, /visibilitychange/);
     assert.doesNotMatch(ownerDashboardScriptText, /usage\.spentUsd\} charged/);
     const aiUsageScript = await fetch(origin + "/ai-usage-summary.js");
     assert.equal(aiUsageScript.status, 200);
@@ -260,6 +273,8 @@ test("serves dashboard assets locally with restrictive security headers", async 
     const stylesheetText = await stylesheet.text();
     assert.match(stylesheetText, /\.marketing-visual-panel\[hidden\]\s*\{\s*display:\s*none;/);
     assert.match(stylesheetText, /\.assistant-review\[hidden\]/);
+    assert.match(stylesheetText, /\.owner-attention-panel/);
+    assert.match(stylesheetText, /\.owner-attention-item/);
     assert.match(stylesheetText, /@media \(max-width: 760px\)/);
 
     const bookingPage = await fetch(`${origin}/booking?workspace=ws-${"a".repeat(32)}`);
@@ -361,11 +376,97 @@ test("serves the owner dashboard only with an authenticated session for owner AP
   }
 });
 
+test("owner attention is workspace-scoped and returns counts without client identity", async () => {
+  const repository = new MemoryTenantRepository();
+  const ownerA = SYNTHETIC_OWNER_ID;
+  const ownerB = "700000002";
+  const workspaceA = "synthetic_attention_workspace_a";
+  const workspaceB = "synthetic_attention_workspace_b";
+  assert.equal(await repository.createWorkspace(workspaceA, "ws-" + "a".repeat(32)), true);
+  assert.equal(await repository.createWorkspace(workspaceB, "ws-" + "b".repeat(32)), true);
+  assert.equal(await repository.bindOwner(ownerA, workspaceA), true);
+  assert.equal(await repository.bindOwner(ownerB, workspaceB), true);
+
+  await repository.createService(workspaceA, {
+    title: "Synthetic attention service",
+    description: "Synthetic only",
+    durationMinutes: 45,
+    priceMinor: 4_500,
+    currency: "USD"
+  });
+  const publicService = (await repository.publicServicesForSlug("ws-" + "a".repeat(32)))?.[0];
+  assert.ok(publicService);
+  if (publicService === undefined) throw new Error("Expected a synthetic public service");
+  const requestCreated = await repository.createBookingRequest("ws-" + "a".repeat(32), {
+    requestId: "br-" + "a".repeat(32),
+    publicServiceId: publicService.publicServiceId,
+    preferredAt: new Date((NOW_SECONDS + 3_600) * 1_000).toISOString(),
+    timezoneOffsetMinutes: 0,
+    clientName: "Synthetic private booking name",
+    contactMethod: "email",
+    contactValue: "private-booking@example.test",
+    consentVersion: BOOKING_CONSENT_NOTICE.version,
+    consentedAtSeconds: NOW_SECONDS,
+    revocationTokenHash: "b".repeat(64)
+  });
+  assert.equal(requestCreated, true);
+
+  const { server, origin } = await startServer(repository);
+  try {
+    const anonymous = await fetch(origin + "/api/owner/attention");
+    assert.equal(anonymous.status, 401);
+
+    async function loginCookie(userId: number): Promise<string> {
+      const login = await fetch(origin + "/api/mini-app/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData: buildSignedInitData(SYNTHETIC_BOT_TOKEN, NOW_SECONDS, userId) })
+      });
+      assert.equal(login.status, 200);
+      const setCookie = login.headers.get("set-cookie");
+      assert.ok(setCookie !== null);
+      if (setCookie === null) throw new Error("Expected an owner session cookie");
+      const cookie = setCookie.split(";", 1)[0];
+      assert.ok(cookie !== undefined);
+      if (cookie === undefined) throw new Error("Expected a cookie value");
+      return cookie;
+    }
+
+    const cookieA = await loginCookie(Number(ownerA));
+    const ownerAResponse = await fetch(origin + "/api/owner/attention", { headers: { cookie: cookieA } });
+    assert.equal(ownerAResponse.status, 200);
+    const ownerASummary = await ownerAResponse.json() as {
+      items: Array<{ category: string; count: number }>;
+    };
+    assert.deepEqual(ownerASummary.items, [{ category: "booking_requests", count: 1 }]);
+    const serializedSummary = JSON.stringify(ownerASummary);
+    assert.equal(serializedSummary.includes("Synthetic private booking name"), false);
+    assert.equal(serializedSummary.includes("private-booking@example.test"), false);
+    assert.equal(serializedSummary.includes(workspaceA), false);
+
+    const tenantSelected = await fetch(
+      origin + "/api/owner/attention?workspaceId=" + encodeURIComponent(workspaceA),
+      { headers: { cookie: cookieA } }
+    );
+    assert.equal(tenantSelected.status, 400);
+
+    const cookieB = await loginCookie(Number(ownerB));
+    const ownerBResponse = await fetch(origin + "/api/owner/attention", { headers: { cookie: cookieB } });
+    assert.equal(ownerBResponse.status, 200);
+    const ownerBSummary = await ownerBResponse.json() as { items: unknown[] };
+    assert.deepEqual(ownerBSummary.items, []);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("browser dashboard script is a local static asset", async () => {
   const script = await readFile(new URL("../public/owner-dashboard.js", import.meta.url), "utf8");
   assert.match(script, /async function initialize\(\)/);
   assert.match(script, /window\.confirm\("Cancel this appointment\?/);
-  assert.match(script, /disconnect and reconnect LUNA Business from the same Telegram account used to open this LUNA workspace, for only this selected test chat/);
+  assert.match(script, /Press “Refresh status” below to recheck it/);
+  assert.match(script, /Read messages.*will not create the workspace link/);
+  assert.doesNotMatch(script, /disconnect and reconnect LUNA Business/);
   assert.match(script, /loadBusinessChatAiStatus\(\),\s*loadBusinessChatAiSuggestions\(\)/);
   assert.match(script, /async function refreshTelegramStatus\(\)/);
   assert.match(script, /telegramWebhookCheckButton\.disabled = true/);

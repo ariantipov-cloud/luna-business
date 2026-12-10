@@ -92,6 +92,13 @@ h1 { margin-bottom: 9px; font-family: Georgia, "Times New Roman", serif; font-si
 
 .dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .panel { min-width: 0; padding: 23px; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); box-shadow: var(--shadow); }
+.owner-attention-panel { margin-bottom: 18px; border-color: #d6e3d4; background: linear-gradient(135deg, #fffefa 0%, #f2f7ef 100%); }
+.owner-attention-list { display: grid; gap: 9px; margin: 12px 0; }
+.owner-attention-item { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: rgb(255 255 255 / 82%); }
+.owner-attention-count { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; color: var(--green-deep); background: var(--green-pale); font-size: 1.05rem; font-weight: 800; }
+.owner-attention-item h3 { margin: 0 0 3px; font-size: .92rem; font-weight: 750; }
+.owner-attention-item p { margin: 0; color: var(--ink-soft); font-size: .8rem; line-height: 1.4; }
+.owner-attention-item a { color: var(--green-deep); font-size: .8rem; font-weight: 750; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .section-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
 .section-heading .eyebrow { margin-bottom: 5px; }
 .section-heading h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 1.52rem; font-weight: 500; letter-spacing: -.03em; }
@@ -241,6 +248,8 @@ input:focus, textarea:focus, select:focus, button:focus-visible, summary:focus-v
   .page-shell { padding: 11px 16px 34px; }
   .intro { margin: 23px 0 23px; }
   .dashboard-grid { grid-template-columns: 1fr; gap: 13px; }
+  .owner-attention-item { grid-template-columns: 38px minmax(0, 1fr); }
+  .owner-attention-item a { grid-column: 2; }
   .panel { padding: 19px; border-radius: 17px; }
   .launch-panel { margin: 37px auto 70px; border-radius: 19px; }
 }

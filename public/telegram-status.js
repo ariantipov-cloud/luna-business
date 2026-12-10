@@ -20,18 +20,11 @@ export function formatTelegramBusinessConnectionDiagnostic(diagnostic) {
   if (!diagnostic.enabled) {
     return "Telegram confirms the saved Business connection is disabled.";
   }
-  const permissions = `Read messages: ${diagnostic.canReadMessages ? "allowed" : "not allowed"}. Reply to messages: ${diagnostic.canReply ? "allowed" : "not allowed"}.`;
-  if (!diagnostic.canReadMessages || diagnostic.canReply) {
-    const actions = [];
-    if (!diagnostic.canReadMessages) {
-      actions.push('enable only “Read Messages” for the selected synthetic chat');
-    }
-    if (diagnostic.canReply) {
-      actions.push('turn off “Reply to Messages”');
-    }
-    return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions} For the synthetic AI-suggestions test, ${actions.join(" and ")} in Telegram Settings → Telegram Business → Chatbots; keep all other permissions off, then refresh status.`;
+  const permissions = `Mark incoming messages as read: ${diagnostic.canReadMessages ? "allowed" : "not allowed"}. Reply to messages: ${diagnostic.canReply ? "allowed" : "not allowed"}.`;
+  if (diagnostic.canReply) {
+    return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions} LUNA only prepares suggestions and never sends customer replies. Turn off “Reply to Messages” for least privilege; this diagnostic does not test delivery of a new Business message.`;
   }
-  return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions}`;
+  return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions} The read right only allows Telegram messages to be marked as read; it is not required for LUNA to receive Business-message updates. Selected-chat scope and webhook delivery are separate checks.`;
 }
 
 export function formatTelegramRefreshResult({
