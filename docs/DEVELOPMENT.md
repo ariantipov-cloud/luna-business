@@ -207,3 +207,11 @@ passed for the code commit and latest documentation head. Development deploys
 for both succeeded; current read-only checks returned /health, /owner, and the
 summary asset with HTTP 200, and the unauthenticated summary endpoint with
 HTTP 401.
+
+## Mission 066 — OpenAI Business-chat dispatch
+
+[Mission 066](MISSION-066.md) adds a synthetic HTTP integration check for the
+primary OpenAI Business-chat path. It proves provider-specific consent,
+no-call-on-consent, OpenAI-only dispatch, shared spend reservation, and an
+owner-visible suggestion. It does not establish live Telegram delivery or
+enable Development live chat analysis.

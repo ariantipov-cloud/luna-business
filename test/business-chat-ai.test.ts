@@ -512,3 +512,111 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     await pool.end();
   }
 });
+
+test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () => {
+  const { pool } = createPostgresHarness();
+  const repository = createPostgresTenantRepository(pool);
+  const usageBudgetGuard = syntheticAiUsageController();
+  const providerCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const server = createAppServer({
+    webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
+    botUsername: "synthetic_openai_business_chat_bot",
+    repository,
+    businessChatAiLiveRequestsEnabled: true,
+    marketingGenerator: new MarketingCampaignGenerator({
+      liveRequestsEnabled: true,
+      openAiApiKey: "synthetic-openai-key",
+      xaiApiKey: "synthetic-xai-key",
+      usageBudgetGuard,
+      fetcher: async (url, init = {}) => {
+        providerCalls.push({ url: String(url), body: JSON.parse(String(init.body)) as Record<string, unknown> });
+        return new Response(JSON.stringify({
+          output_text: JSON.stringify({
+            serviceRequest: "Synthetic consultation",
+            agreedPrice: null,
+            bookingStatus: "inquiry"
+          }),
+          usage: { input_tokens: 35, output_tokens: 18 }
+        }), { status: 200 });
+      }
+    }),
+    nowSeconds: () => NOW_SECONDS,
+    secureCookies: false,
+    sessionPersistenceAvailable: true
+  });
+
+  try {
+    await runMigrations(pool, "up");
+    assert.equal(await repository.createWorkspace(SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.bindOwner(SYNTHETIC_OWNER_ID, SYNTHETIC_TENANT_ID), true);
+    assert.equal(await repository.issueSession(
+      createHash("sha256").update(OWNER_TOKEN).digest("hex"),
+      SYNTHETIC_OWNER_ID,
+      SYNTHETIC_TENANT_ID,
+      NOW_SECONDS + 100_000
+    ), true);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address !== null && typeof address !== "string");
+    if (address === null || typeof address === "string") throw new Error("Expected a local listener");
+
+    const origin = `http://127.0.0.1:${address.port}`;
+    const owner = { cookie: `luna_session=${OWNER_TOKEN}` };
+    const headers = {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": SYNTHETIC_WEBHOOK_SECRET
+    };
+    const deliver = (update: unknown) => fetch(`${origin}/telegram/webhook`, {
+      method: "POST", headers, body: JSON.stringify(update)
+    });
+    const linked = structuredClone(syntheticConnectionUpdate);
+    linked.update_id = 300_001;
+    assert.equal((await deliver(linked)).status, 200);
+
+    const clientMessage = (updateId: number, messageId: number, text: string) => ({
+      update_id: updateId,
+      business_message: {
+        message_id: messageId,
+        date: NOW_SECONDS,
+        business_connection_id: SYNTHETIC_CONNECTION_ID,
+        chat: { id: 900_000_001, type: "private" },
+        from: { id: 900_000_002, is_bot: false, first_name: "Synthetic Client" },
+        text
+      }
+    });
+
+    assert.equal((await deliver(clientMessage(300_002, 80, "#LUNA_AI_YES_OPENAI"))).status, 200);
+    assert.equal(providerCalls.length, 0, "consent alone must not call an AI provider");
+    assert.equal((await deliver(clientMessage(300_003, 81, "SYNTHETIC ONLY: I want to book a consultation."))).status, 200);
+
+    assert.equal(providerCalls.length, 1);
+    assert.equal(providerCalls[0]?.url, "https://api.openai.com/v1/responses");
+    const requestBody = providerCalls[0]?.body;
+    assert.equal(requestBody?.model, "gpt-6-luna");
+    assert.equal(requestBody?.store, false);
+    const input = requestBody?.input as Array<{ content: string }>;
+    const providerData = JSON.parse(input[1]?.content ?? "{}") as Record<string, unknown>;
+    assert.equal(providerData.messageText, "SYNTHETIC ONLY: I want to book a consultation.");
+    assert.equal(JSON.stringify(requestBody).includes("Synthetic Client"), false);
+    assert.deepEqual(usageBudgetGuard.reservations.map((call) => call.provider), ["openai"]);
+    assert.deepEqual(usageBudgetGuard.completed, [{ requestId: "synthetic-1", inputTokens: 35, outputTokens: 18 }]);
+
+    const suggestionsResponse = await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner });
+    const suggestions = (await suggestionsResponse.json() as { suggestions: Array<{
+      provider: string; status: string; serviceRequest: string | null
+    }> }).suggestions;
+    assert.equal(suggestions.length, 1);
+    assert.equal(suggestions[0]?.provider, "openai");
+    assert.equal(suggestions[0]?.status, "ready");
+    assert.equal(suggestions[0]?.serviceRequest, "Synthetic consultation");
+    assert.equal(JSON.stringify(suggestions).includes("SYNTHETIC ONLY: I want to book a consultation."), false);
+    const persisted = await pool.query<{ contents: string }>(
+      "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
+    );
+    assert.equal(persisted.rows.some((row) => row.contents.includes("SYNTHETIC ONLY: I want to book a consultation.")), false);
+  } finally {
+    if (server.listening) await new Promise<void>((resolve, reject) =>
+      server.close((error) => error ? reject(error) : resolve()));
+    await pool.end();
+  }
+});
