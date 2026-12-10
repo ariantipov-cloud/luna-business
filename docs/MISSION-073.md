@@ -46,8 +46,12 @@ accounts.
 
 Focused client tests passed 4/4. The full local suite passed 175/175. Lint,
 TypeScript typecheck, browser syntax, repository secret scan, and
-`git diff --check` passed. CI and the authorized automatic Development
-deployment are pending the PR update.
+`git diff --check` passed. GitHub CI run #133 succeeded for commit
+`97d8fe7bea2c83844664a3b33c1b47052debd873`. The authorized automatic Railway
+Development deployment `4332f0c7-434f-4130-9da6-7beed0ac07c5` succeeded for
+that same commit. API and PostgreSQL reported online with no recent failures;
+read-only GET checks returned HTTP 200 for `/health` and `/owner`. This
+mission made no paid AI or Telegram API calls; its API cost was $0.
 
 ## Rollback
 
