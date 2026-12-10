@@ -35,7 +35,7 @@ Mission 075 uses a separate worktree based on `5f3874d170c09866a493b6c87b1f8437a
 - `pnpm install --frozen-lockfile`: passed.
 - `pnpm lint`: passed.
 - `pnpm typecheck`: passed.
-- `pnpm test`: passed, 179/179 tests, including the four Mission 075 safety tests.
+- `pnpm test` on rebased base `b3691c40a8ea3a74d406c86ba63fb2ea4495dcf8`: passed, 180/180 tests, including the four Mission 075 safety tests and Mission 074.
 - `pnpm check:secrets`: passed.
 - `git diff --check`: passed.
 - Local `pg_dump`/`pg_restore` execution: not run because this workstation has no PostgreSQL client tools or Docker service; the dedicated GitHub Actions drill is pending.
