@@ -326,7 +326,11 @@ message data. The historical December 9 POSTs cannot be
 reclassified by this change. The focused suites passed 18/18 and the full
 local suite passed 165/165; lint, TypeScript typecheck, browser syntax, and
 secret scan passed. No live Telegram message or paid provider request was made
-for local verification. GitHub CI and Development deployment are pending.
+for local verification. GitHub CI run `48531039804` passed for commit
+`58a3c5a53e99d2facc9e9bd38db4ecbf7ce8ace5`. Railway Development deployment
+`ecd94155-227d-4981-ba5f-ff4695a52c9a` succeeded; API and PostgreSQL are online,
+no work is pending, and `/health` and `/owner` returned HTTP 200. PR #19 remains
+draft and unmerged. Historical December 9 provider spend remains unverified.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 

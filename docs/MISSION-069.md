@@ -1,7 +1,6 @@
 # Mission 069 — Privacy-safe Telegram Business message diagnostics
 
-Status: implementation and local verification complete; CI and automatic
-Development rollout pending.
+Status: complete; local checks, CI, and automatic Development rollout passed.
 
 ## Scope
 
@@ -38,8 +37,13 @@ Focused diagnostic tests passed 18/18 and the complete repository suite passed
 165/165. Lint, TypeScript typecheck, browser syntax checks, repository secret
 scan, and tracked diff check passed. The tests use synthetic fixtures and a
 mock provider; no live Telegram message or paid provider request was made.
-CI and automatic Development deployment are pending. No production change is
-part of this mission.
+GitHub CI run `48531039804` passed for code commit
+`58a3c5a53e99d2facc9e9bd38db4ecbf7ce8ace5`. Automatic Railway Development
+deployment `ecd94155-227d-4981-ba5f-ff4695a52c9a` succeeded; API and PostgreSQL
+are online with no pending work, and `/health` and `/owner` returned HTTP 200.
+PR #19 remains draft and unmerged. No production change was made. The separate
+historical December 9 test cost remains unknown; available proxy/DNS logs do
+not prove whether a paid provider request occurred.
 
 ## Rollback
 

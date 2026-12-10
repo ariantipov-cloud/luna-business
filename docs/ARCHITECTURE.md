@@ -186,8 +186,10 @@ below are superseded by the live Mission 067 result above.
   worker in the existing service.
 - **Before the field pilot:** the owner should confirm the recommended first
   scenario pair. The recommended first pair remains the daily attention summary
-  and consented new-message recommendation/draft; the latter needs one fresh
-  synthetic event after Mission 069's Development deployment. This is a
+  and consented new-message recommendation/draft. Mission 069's diagnostic is
+  now deployed to Development; one fresh synthetic message is needed to read
+  the event outcome. The diagnostic will show if chat consent is missing or
+  AI is disabled, without making a paid call in either case. This is a
   product-scope check, not a
   reason to add a paid queue or broaden the implementation now.
 - **Later:** choose notification categories and delivery wording, add Instagram
