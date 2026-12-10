@@ -616,6 +616,12 @@ export class MarketingCampaignGenerator {
     const text = responseText(payload);
     const ideas = text === undefined ? undefined : parseMarketingStrategyIdeas(text);
     if (ideas === undefined) throw new MarketingProviderError("provider_failed");
+    const factTexts = [facts.businessName, facts.businessSummary, facts.defaultAudience, facts.brandVoice,
+      facts.constraints, ...facts.services.flatMap((service) => [service.title, service.description])];
+    const approvedNumbers = new Set(factTexts.flatMap((value) => value.match(/\d+(?:[.,]\d+)*/gu) ?? []));
+    if (ideas.some((idea) => [idea.title, idea.goal, idea.audience].some((field) =>
+      (field.match(/\d+(?:[.,]\d+)*/gu) ?? []).some((number) => !approvedNumbers.has(number))
+    ))) throw new MarketingProviderError("unsupported_numeric_claim");
     return ideas;
   }
 
