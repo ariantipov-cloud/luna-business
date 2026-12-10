@@ -214,7 +214,9 @@ HTTP 401.
 primary OpenAI Business-chat path. It proves provider-specific consent,
 no-call-on-consent, OpenAI-only dispatch, shared spend reservation, and an
 owner-visible suggestion. Focused tests passed 5/5 and the full suite 149/149;
-lint, typecheck, browser syntax, secret scan, and diff-check passed. CI passed
-and Development deployment `9cc1502b-30f8-4131-b45e-393da1e55e3d` succeeded;
-`/health` and `/owner` returned HTTP 200. It does not establish live Telegram
-delivery or enable Development live chat analysis.
+lint, typecheck, browser syntax, secret scan, and diff-check passed. The test
+uses the real SQL-backed usage ledger with synthetic provider usage: the local
+workspace summary records $0.000013 and no remaining reservation under a
+synthetic $5 cap. This is not an external API charge. CI and Development
+verification for the SQL-backed ledger follow-up are pending. Mission 066 does
+not establish live Telegram delivery or enable Development live chat analysis.

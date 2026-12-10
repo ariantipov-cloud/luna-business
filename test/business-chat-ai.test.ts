@@ -4,6 +4,7 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { createAppServer } from "../src/app.ts";
 import { createPostgresTenantRepository } from "../src/database.ts";
+import { AiUsageBudgetGuard } from "../src/ai-usage.ts";
 import {
   BUSINESS_CHAT_AI_CONSENT_VERSION,
   businessChatAiConsentExpiry,
@@ -516,7 +517,19 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
 test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () => {
   const { pool } = createPostgresHarness();
   const repository = createPostgresTenantRepository(pool);
-  const usageBudgetGuard = syntheticAiUsageController();
+  const usageBudgetGuard = new AiUsageBudgetGuard(repository, {
+    AI_GLOBAL_MONTHLY_BUDGET_USD: "5.000000",
+    AI_WORKSPACE_MONTHLY_BUDGET_USD: "5.000000",
+    AI_OPENAI_PRICING_MODEL: "gpt-6-luna",
+    AI_OPENAI_INPUT_USD_PER_MILLION_TOKENS: "0.10",
+    AI_OPENAI_OUTPUT_USD_PER_MILLION_TOKENS: "0.50",
+    AI_OPENAI_FIXED_FEE_USD_PER_REQUEST: "0",
+    AI_XAI_PRICING_MODEL: "grok-4.7",
+    AI_XAI_INPUT_USD_PER_MILLION_TOKENS: "2.00",
+    AI_XAI_OUTPUT_USD_PER_MILLION_TOKENS: "6.00",
+    AI_XAI_FIXED_FEE_USD_PER_REQUEST: "0",
+    AI_XAI_POLICY_VIOLATION_FEE_USD_PER_REQUEST: "0.05"
+  }, { openai: "gpt-6-luna", xai: "grok-4.7" });
   const providerCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
   const server = createAppServer({
     webhookSecret: SYNTHETIC_WEBHOOK_SECRET,
@@ -598,8 +611,23 @@ test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () =
     const providerData = JSON.parse(input[1]?.content ?? "{}") as Record<string, unknown>;
     assert.equal(providerData.messageText, "SYNTHETIC ONLY: I want to book a consultation.");
     assert.equal(JSON.stringify(requestBody).includes("Synthetic Client"), false);
-    assert.deepEqual(usageBudgetGuard.reservations.map((call) => call.provider), ["openai"]);
-    assert.deepEqual(usageBudgetGuard.completed, [{ requestId: "synthetic-1", inputTokens: 35, outputTokens: 18 }]);
+    const ledgerEvent = await pool.query<{
+      feature: string; provider: string; model: string; status: string;
+      actual_micro_usd: string; reserved_micro_usd: string
+    }>(
+      `SELECT feature, provider, model, status, actual_micro_usd::text, reserved_micro_usd::text
+       FROM ai_usage_events WHERE workspace_id = $1`,
+      [SYNTHETIC_TENANT_ID]
+    );
+    assert.equal(ledgerEvent.rows.length, 1);
+    const recordedEvent = ledgerEvent.rows[0];
+    assert.ok(recordedEvent !== undefined);
+    assert.equal(recordedEvent.feature, "business_chat_extraction");
+    assert.equal(recordedEvent.provider, "openai");
+    assert.equal(recordedEvent.model, "gpt-6-luna");
+    assert.equal(recordedEvent.status, "completed");
+    assert.equal(recordedEvent.actual_micro_usd, "13");
+    assert.ok(BigInt(recordedEvent.reserved_micro_usd) > 13n);
 
     const suggestionsResponse = await fetch(`${origin}/api/owner/business-chat-ai/suggestions`, { headers: owner });
     const suggestions = (await suggestionsResponse.json() as { suggestions: Array<{
@@ -614,6 +642,16 @@ test("OpenAI chat opt-in sends only a synthetic follow-up to OpenAI", async () =
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(persisted.rows.some((row) => row.contents.includes("SYNTHETIC ONLY: I want to book a consultation.")), false);
+    const usageResponse = await fetch(`${origin}/api/owner/ai-usage/status`, { headers: owner });
+    const usage = (await usageResponse.json() as { usage: {
+      configured: boolean; monthlyLimitUsd: string | null; spentUsd: string | null;
+      reservedUsd: string | null; requestCount: number
+    } }).usage;
+    assert.equal(usage.configured, true);
+    assert.equal(usage.monthlyLimitUsd, "5.000000");
+    assert.equal(usage.spentUsd, "0.000013");
+    assert.equal(usage.reservedUsd, "0.000000");
+    assert.equal(usage.requestCount, 1);
   } finally {
     if (server.listening) await new Promise<void>((resolve, reject) =>
       server.close((error) => error ? reject(error) : resolve()));

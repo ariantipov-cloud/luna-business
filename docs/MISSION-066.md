@@ -1,14 +1,15 @@
 # Mission 066 — Verify OpenAI Business-chat dispatch
 
-Status: synthetic integration coverage, CI, and Development verification
-complete; no application behavior changed.
+Status: enhanced synthetic integration coverage complete; CI and Development
+verification pending for the SQL-backed ledger follow-up.
 
 ## Scope
 
 Verify the primary OpenAI path through the Telegram Business update handler using
 only synthetic fixtures and a local fake provider. The check covers an enabled
 workspace connection, a provider-specific client opt-in, the next new message,
-the shared spend reservation, and the owner-visible suggestion. It must prove
+the real SQL-backed spend reservation/finalization, and the owner-visible
+suggestion. It must prove
 that consent alone does not trigger a provider request and that xAI is not
 called for OpenAI consent.
 
@@ -17,8 +18,9 @@ called for OpenAI consent.
 - The synthetic Business connection maps to only its test workspace.
 - `#LUNA_AI_YES_OPENAI` creates consent without making a provider request.
 - Only a later synthetic message reaches the OpenAI Responses endpoint.
-- The request uses the configured OpenAI model, `store: false`, and the shared
-  spend guard; the unselected xAI endpoint is never called.
+- The request uses the configured OpenAI model, `store: false`, and the
+  PostgreSQL-backed shared spend guard; the unselected xAI endpoint is never
+  called.
 - The returned suggestion is available to the owning workspace and contains no
   raw message or client name in provider context.
 - No real Telegram, OpenAI, or xAI request, client data, Production operation,
@@ -29,24 +31,25 @@ called for OpenAI consent.
 The focused `test/business-chat-ai.test.ts` suite passed 5/5, and the full local
 suite passed 149/149. Lint, typecheck, browser syntax, repository secret scan,
 and `git diff --check` passed. The new test uses PGlite, synthetic owner/client
-identities, a fake provider response, and a synthetic spend controller. It
-verifies the OpenAI endpoint, model, `store:false`, one-provider selection,
-usage completion, owner-visible suggestion, and that raw message text is not
-returned or persisted. No real API request was made; external API cost was $0.
+identities, and a fake provider response. It verifies the OpenAI endpoint,
+model, `store:false`, one-provider selection, SQL-backed reservation and
+settlement, owner-visible suggestion, and that raw message text is not
+returned or persisted. With synthetic usage of 35 input and 18 output tokens,
+the local ledger recorded an estimated $0.000013 under a synthetic $5.00 cap;
+this is test data, not provider usage or a charge. CI and Development status
+for the enhanced test commit will be recorded after the push. No real API
+request was made; external API cost was $0.
 
-GitHub's combined “LUNA Business - luna-business-api” status passed for commit
-`f9a51c6fee2de5fd1fb96e2fdcb22044d983bfde`. Railway Development deployment
-`9cc1502b-30f8-4131-b45e-393da1e55e3d` succeeded for the same commit. API and
-PostgreSQL are online with no pending Development work; read-only `/health` and
-`/owner` checks returned HTTP 200. No live Telegram or paid AI request was
-made.
+The earlier Mission 066 test commit passed CI and Development deployment; this
+enhanced SQL-backed ledger follow-up is pending the same checks after push.
+No live Telegram or paid AI request was made.
 
 ## Limits
 
-This confirms local integration wiring and guards, not Telegram delivery, live
-provider behavior, or a real workspace mapping. Business-chat AI remains gated
-in Development until a connected synthetic chat is mapped and the explicit
-live feature flag is enabled.
+This confirms local integration wiring, the real repository ledger, and guards,
+not Telegram delivery, live provider behavior, or a real workspace mapping.
+Business-chat AI remains gated in Development until a connected synthetic chat
+is mapped and the explicit live feature flag is enabled.
 
 ## Rollback
 
