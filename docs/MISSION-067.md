@@ -1,9 +1,14 @@
 # Mission 067 — Verify Telegram Business connection state
 
-Status: live owner refresh confirmed the saved account mapping, but Telegram
-permission lookup returned a generic verification failure. A follow-up fix now
-accepts Telegram's documented optional `BusinessBotRights` fields; one read-only
-owner refresh after the Development deploy must confirm the live result.
+Status: connection diagnosis complete; Mission 067 remains open until the
+consented synthetic AI path is verified. The owner refresh confirmed the
+PostgreSQL mapping, matched its stored Telegram owner to the authenticated Mini
+App owner, and successfully queried Telegram `getBusinessConnection`.
+The saved and remote connection are enabled and match the session owner, but
+Telegram reports `can_read_messages=false` and `can_reply=false`. The remaining
+live AI test is gated on granting read access to one selected synthetic chat;
+reply access remains disabled. The dashboard now gives that exact
+least-privilege next step. No chat message was read and no AI request was made.
 
 ## Scope
 
@@ -50,14 +55,19 @@ call an AI provider. The client opt-in and live AI test remain separate gates.
 The initial controller, route, and UI formatter checks passed 30/30 using only
 synthetic Telegram identities, connection IDs, and Bot API responses. After the
 optional-rights fix, focused controller tests passed 26/26 and the full local
-suite passed 158/158; lint, typecheck, browser syntax, secret scan, and diff
-check passed. The first live Development refresh confirmed the webhook and
+suite passed 160/160; the Telegram status formatter tests passed 7/7; lint,
+typecheck, browser syntax, secret scan, and diff check passed. The first live Development refresh confirmed the webhook and
 persisted workspace mapping, but not Telegram's remote connection/rights. Code
 review found that the parser required explicit boolean values even though the
 official Bot API documents the rights fields as optional; the follow-up test
-uses a synthetic read-only response with only `can_read_messages: true`. The
-fixed parser is not yet live-verified. No client message or AI-provider request
-was made as part of this mission.
+uses a synthetic read-only response with only `can_read_messages: true`. After
+that fix deployed, a live read-only refresh confirmed the mapping and owner
+identity, and successfully verified the same enabled connection with Telegram.
+The authoritative remaining blocker is Telegram's permission response:
+`can_read_messages=false`, `can_reply=false`. The owner dashboard now explains
+how to enable only reading for one selected synthetic chat, while leaving reply
+and all other permissions off. No Business chat was read, no message was sent,
+and no AI-provider request was made.
 
 Official schema reference: [Telegram Bot API — BusinessBotRights and
 BusinessConnection](https://core.telegram.org/bots/api#businessbotrights).

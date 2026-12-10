@@ -6,6 +6,43 @@ Development Postgres and API, authenticated Telegram Mini App owner login, and
 bounded owner-facing AI workflows are verified. This does not certify
 Production or real-client readiness.
 Proposed stack: TypeScript, Telegram Mini App, Bot API, PostgreSQL, Railway, OpenAI and xAI/Grok. Modular monolith initially.
+
+## Approved product direction: proactive AI
+
+The owner-approved product is a continuously available intelligent business
+assistant, not a CRM whose AI works only when manually invoked. This direction
+guides the roadmap but does not interrupt the active Mission 067 Telegram
+verification or authorize a broad refactor. See [PRODUCT.md](PRODUCT.md) for
+the product requirement and [ARCHITECTURE.md](ARCHITECTURE.md) for code evidence,
+gaps, effort, and deferral costs. Existing roadmap priorities and phase order
+remain unchanged.
+
+Recommended architecture sequence, using the existing PostgreSQL and modular
+monolith before considering another service:
+
+1. Keep finishing the active Mission 067 synthetic Telegram Business check;
+   reading permission and per-chat opt-in remain explicit gates.
+2. Before adding multiple proactive workflows, add a minimal workspace-scoped
+   durable event/outbox and idempotent job state in the same transaction as
+   important domain changes. A worker may initially run inside the existing
+   server and recover pending work after restart.
+3. Create one read-only business-context builder that selects only the
+   allowlisted workspace facts needed for a specific event, applies consent,
+   and returns structured provenance. Never provide an unrestricted database
+   dump or raw customer conversations by default.
+4. Store recommendations with source fingerprints, status, expiry, and
+   deduplication keys. Refresh or withdraw stale results when source facts
+   change, and render them in an owner-facing “today needs attention” summary.
+5. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
+   idempotent, bounded by exact pre-call cost reservations, and independent
+   from ordinary CRM operations. Owner review remains required for actions.
+
+For an initial field version, the recommended two scenarios are the daily
+attention summary and a new, explicitly opted-in client message becoming an
+owner-reviewed recommendation/draft. Freed-slot matching, financial analysis,
+and other proactive flows can follow after the shared client model and durable
+event path are in place. This is a recommended first scope, not a change to the
+currently active mission.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
 1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
 2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days. The client model is source-agnostic: begin with manual client creation, source/name/contact details and an optional profile or chat link; unify notes, interaction history, bookings, and reminders on the client card. Owner-selected client context and manually provided conversation excerpts may support reviewed AI recommendations/draft replies under existing privacy, consent, and spend controls. Core CRM must work without Telegram Business. Instagram and VK integrations are deferred and are not part of the current AI scope.
@@ -236,13 +273,18 @@ result checks the returned connection ID, Telegram owner, `is_enabled`,
 `can_read_messages`, and `can_reply`, while the UI and API never expose IDs.
 No record or owner mismatch skips the Telegram lookup. The initial checks
 passed 30/30; after the optional-rights fix, focused controller tests passed
-26/26 and the full suite passed 158/158. The first live owner refresh confirmed
+26/26, the Telegram status formatter tests passed 7/7, and the full suite
+passed 160/160. The first live owner refresh confirmed
 the saved mapping but returned a generic failure for the remote lookup.
 Telegram documents BusinessBotRights as optional true-only fields, so the
 follow-up now treats omitted rights as disabled and still rejects malformed
-values. Synthetic regression tests pass; live Development rights verification
-is pending one refresh after the automatic Development deploy. No client
-message or AI request is part of the diagnostic.
+values. A read-only Development refresh after the fix confirmed the stored
+owner matches the authenticated Mini App owner, and Telegram returned the same
+enabled connection for that owner. Its current permissions are
+`can_read_messages=false` and `can_reply=false`; the owner dashboard now
+explains how to enable only reading for one selected synthetic chat. The live
+AI test is waiting on that permission. No chat message was read and no AI
+request is part of the diagnostic.
 
 ## Product requirement audit — voice input and owner notifications (2026-12-10)
 

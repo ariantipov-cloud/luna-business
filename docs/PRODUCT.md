@@ -1,8 +1,43 @@
-# LUNA Business — Product concept v1.3
-Personal business office for independent service professionals. One configurable platform, separate workspaces, owner dashboard and public booking page. Pilot with a real solo service provider; validate demand locally before scaling.
+# LUNA Business — Product concept v1.4
+LUNA is a proactive intelligent business assistant for independent service professionals. CRM, calendar, finance, communications, and marketing are shared tools and sources of context the assistant uses to help the owner. One configurable platform, separate workspaces, owner dashboard, and public booking page. Pilot with a real solo service provider; validate demand locally before scaling.
 
 LUNA is a temporary technical name. Final product naming, visual identity, and
 commercial branding are owner decisions for a later product stage.
+
+## Approved product vision: proactive business assistant
+
+- LUNA is not a CRM with optional AI features. It is an intelligent assistant
+  that uses CRM, calendar, finance, communications, and marketing as parts of
+  one workspace-aware business context.
+- LUNA should notice meaningful business events, identify what may need
+  attention, prepare a relevant recommendation or draft, and refresh it when
+  its source facts change. The owner should not need to write a prompt or visit
+  a separate AI screen to discover routine help.
+- The first screen should summarize today's attention: upcoming appointments,
+  requests needing review, important reminders, current recommendations, and
+  practical next actions. Standard management tools remain available from the
+  same app.
+- Proactive processing is event-driven and economical, not a continuous stream
+  of paid model calls. Use ordinary code for deterministic rules, deduplicate
+  or combine repeated events, reuse valid results, and call AI only when a
+  specific task needs contextual understanding and passes consent and spend
+  controls.
+- Every recommendation must be scoped to the authenticated workspace and use
+  only context the owner is authorized to provide and the relevant people have
+  consented to share. A result must be traceable to its source facts, screened
+  for staleness, and refreshed or withdrawn when those facts change.
+- LUNA may prepare an action, but the owner retains control: no customer
+  message, promotion, booking change, financial record, or other consequential
+  business action is executed without the required owner confirmation. Owner
+  notifications are separate from customer communication.
+- Treat the existing manual assistant as an optional fallback and direct tool;
+  it must not be the only way the owner receives routine intelligence.
+- Start the field version with a small number of end-to-end scenarios. The
+  initial recommendation is a concise daily attention summary and a consented
+  new-message recommendation with an owner-reviewed draft. Add other proactive
+  scenarios only after their data model, consent, freshness, and cost controls
+  are ready.
+
 ## Scope
 - Smart CRM: selected work chats, new messages only, extract service requests, agreed prices and booking status, not personality or private relationships. Consent and Telegram terms are hard gates; do not disclose chat data to third-party AI providers without the required client authorization.
 - Calendar: working hours, breaks, days off, duration, booking conflicts, reschedule/cancel.

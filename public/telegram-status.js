@@ -20,7 +20,18 @@ export function formatTelegramBusinessConnectionDiagnostic(diagnostic) {
   if (!diagnostic.enabled) {
     return "Telegram confirms the saved Business connection is disabled.";
   }
-  return `Telegram confirms the saved connection and owner. Read messages: ${diagnostic.canReadMessages ? "allowed" : "not allowed"}. Reply to messages: ${diagnostic.canReply ? "allowed" : "not allowed"}.`;
+  const permissions = `Read messages: ${diagnostic.canReadMessages ? "allowed" : "not allowed"}. Reply to messages: ${diagnostic.canReply ? "allowed" : "not allowed"}.`;
+  if (!diagnostic.canReadMessages || diagnostic.canReply) {
+    const actions = [];
+    if (!diagnostic.canReadMessages) {
+      actions.push('enable only “Read Messages” for the selected synthetic chat');
+    }
+    if (diagnostic.canReply) {
+      actions.push('turn off “Reply to Messages”');
+    }
+    return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions} For the synthetic AI-suggestions test, ${actions.join(" and ")} in Telegram Settings → Telegram Business → Chatbots; keep all other permissions off, then refresh status.`;
+  }
+  return `Telegram confirms the saved connection belongs to this owner and is active. ${permissions}`;
 }
 
 export function formatTelegramRefreshResult({

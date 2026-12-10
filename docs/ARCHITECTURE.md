@@ -40,11 +40,14 @@ owner, and calls Bot API `getBusinessConnection` only after that match. LUNA
 checks returned connection ID, owner, enabled state, read-message permission,
 and reply permission without returning Telegram IDs or changing settings.
 The first live owner refresh confirmed the saved mapping but could not verify
-remote permissions. Follow-up code now honors Telegram's optional true-only
+remote permissions. Follow-up code honors Telegram's optional true-only
 BusinessBotRights fields: omitted rights are disabled, malformed values still
-fail closed. Synthetic checks cover the read-only shape; live verification is
-pending a refresh after the Development deploy. No provider/customer messages
-are sent. See [Mission 067](MISSION-067.md).
+fail closed. A live read-only Development refresh confirmed the saved
+connection and owner match, and that the remote connection is enabled; Telegram
+currently denies both `can_read_messages` and `can_reply`. The owner UI gives
+the least-privilege next step for one selected synthetic chat. No chat message
+was read and no provider/customer message was sent. See
+[Mission 067](MISSION-067.md).
 
 ## Channel-independent client CRM
 
@@ -61,6 +64,72 @@ manual-review gates. Manually supplied conversation excerpts remain
 untrusted input; the owner reviews the generated draft and sends any message
 outside LUNA. This is a product/architecture requirement, not a claim that the
 source-agnostic client directory is already implemented.
+
+## Approved direction: LUNA as a proactive business assistant
+
+The product owner has approved the direction in [PRODUCT.md](PRODUCT.md): LUNA
+must use business modules as a shared, permissioned context and proactively
+surface useful next steps, not depend on the owner opening a dedicated AI
+screen. The current architecture only partially supports this. The owner
+dashboard is a set of management sections; owner-facing campaign, assistant,
+availability, ledger, and general-message AI requests are manually started.
+Telegram Business messages are the only existing inbound event that can
+trigger AI work, and that path still requires an enabled connection, per-chat
+provider consent, spend approval, and an owner review of the result.
+
+Current code evidence: `src/updates.ts` processes Telegram events
+synchronously and deduplicates their Telegram update IDs; `processed_updates`
+is an inbound webhook watermark, not a general domain-event queue.
+`src/server.ts` has only an in-process hourly privacy-cleanup timer. There is no
+durable job/outbox, general recommendation lifecycle, schedule-triggered worker,
+or Telegram owner-notification sender. `src/marketing.ts`, `src/assistant.ts`,
+and `src/business-chat.ts` assemble task-specific AI context rather than using
+a shared allowlisted context service. `public/owner-dashboard.html` does not
+provide a personalized daily attention feed. The current AI spend ledger,
+consent checks, provider adapters, per-chat suggestion storage, and tenant
+scoping are reusable foundations, not evidence that proactive cross-module
+intelligence is already implemented.
+
+The lowest-complexity path is PostgreSQL-backed event and recommendation state
+plus a recoverable worker inside the existing modular monolith. Do not add
+Redis, a separate worker service, continuous polling of AI providers, or broad
+cross-domain context loading for the first field scenarios. Persist only event
+references and minimum required data; assemble current facts at processing
+time under workspace authorization. Each recommendation needs a stable
+deduplication key, source fingerprint, lifecycle state, expiry, and a rule for
+refreshing or withdrawing it when its sources change. AI results should be
+reused while their inputs remain current.
+
+For the first field version, the recommended narrow pair is: (1) a daily
+attention summary built primarily from deterministic facts and current
+recommendations, and (2) an explicitly opted-in new-message event that creates
+an owner-reviewed recommendation/draft. Do not match newly free windows to
+clients until the source-agnostic client and interest model exists. Do not send
+owner alerts until delivery is durable and the owner has explicitly opted in.
+Earlier Telegram mapping observations in the historical AI-provider audit row
+below are superseded by the live Mission 067 result above.
+
+| Proactive capability | Current evidence and gap | Effort | Cost of deferral | Timing |
+| --- | --- | --- | --- | --- |
+| Durable workspace events and background work | **Not implemented generally.** Telegram update deduplication exists, but domain writes do not enqueue reusable events. The privacy cleanup timer is process-local and is not a durable scheduler. Evidence: `src/updates.ts`, `src/server.ts`, `src/repository.ts`, `migrations/0001_tenant_persistence.up.sql`. | M (4–10 engineer days) for an initial transactional outbox, leases, bounded retries, and same-process worker | High once multiple proactive workflows exist: events can be lost on restart, repeated, or each implemented with different retry rules. | Before multiple scheduled or proactive workflows; no extra service is required initially. |
+| Shared permissioned business context | **Partially implemented per feature.** Existing AI endpoints compose narrow task-specific facts, but there is no shared read-only selector for client history, notes, schedule, services, finance, and marketing. Source-agnostic client cards and notes are not yet implemented. Evidence: `src/marketing.ts`, `src/assistant.ts`, `src/business-chat.ts`, `src/repository.ts`, `docs/DEVELOPMENT.md`. | M (4–10 days) for initial interfaces and policy-bound context selection; additional effort per new record type | Medium to high: each workflow may grow inconsistent privacy rules or send stale/incomplete context. | Before the first cross-module recommendation; keep source allowlists and consent checks explicit. |
+| Recommendation lifecycle and intelligent home summary | **Partially implemented only for Telegram chat suggestions.** There is no general feed, source fingerprint, stale/withdrawn state, prioritized daily summary, or lifecycle deduplication across domains. Evidence: `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`. | M (4–10 days) for one feed and two bounded scenario types | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
+| Reliable owner notifications | **Not implemented.** No notification sender, durable queue, preferences, idempotent delivery state, or retry policy is present. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0015`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
+
+### Decisions from this architecture checkpoint
+
+- **Now:** preserve the modular monolith and PostgreSQL; do not add a paid queue
+  or another service. Keep the active Mission 067 verification first. For the
+  next proactive workflow, use a workspace-scoped durable event, allowlisted
+  context, and persisted recommendation state with freshness and deduplication.
+- **Before the field pilot:** the owner should confirm the recommended first
+  scenario pair. The current recommendation is the daily attention summary and
+  consented new-message recommendation/draft. This does not block completion
+  of the current Telegram mission.
+- **Later:** choose notification categories and delivery wording, add Instagram
+  or VK adapters, and decide whether a separate worker or queue is justified
+  by measured load. Final branding, complex financial analysis, and broader
+  predictive features remain later product decisions.
 
 ## Voice input and owner notifications
 
@@ -286,8 +355,16 @@ they do not require implementing every future subsystem today:
 6. Define one entitlement service before implementing Super Admin, trials,
    subscription expiry, or payment webhooks. Manual and verified-payment
    access changes must share it; suspension preserves data.
-7. Add durable jobs/outbox records before scheduled customer notifications.
-8. Keep operational status useful to the dispatcher while excluding secrets,
+7. Before multiple proactive workflows, persist workspace-scoped domain events
+   and recommendation lifecycle state; initially process them with a recoverable
+   worker in the existing service rather than adding a queue product.
+8. Build AI context from explicit allowlisted facts for one trigger, with
+   workspace authorization, relevant consent, provenance, staleness checks,
+   and the existing cost reservation before provider dispatch.
+9. Add a durable owner-notification outbox only when notification categories
+   and owner bot-message permission are ready; it never authorizes client
+   messaging.
+10. Keep operational status useful to the dispatcher while excluding secrets,
    prompts, customer identifiers, and private client content.
 
 ## Separate commercial-launch gates

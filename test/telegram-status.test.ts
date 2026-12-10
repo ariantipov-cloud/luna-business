@@ -70,9 +70,47 @@ test("Telegram Business diagnostic reports the saved enabled connection and read
     canReply: false
   });
 
-  assert.match(message, /confirms the saved connection and owner/);
+  assert.match(message, /connection belongs to this owner and is active/);
   assert.match(message, /Read messages: allowed/);
   assert.match(message, /Reply to messages: not allowed/);
+});
+
+test("Telegram Business diagnostic gives the least-privilege next step when reading is disabled", () => {
+  const message = formatTelegramBusinessConnectionDiagnostic({
+    mappingPersisted: true,
+    storedOwnerMatchesSession: true,
+    storedEnabled: true,
+    remoteChecked: true,
+    connectionMatches: true,
+    remoteOwnerMatchesSession: true,
+    enabled: true,
+    canReadMessages: false,
+    canReply: false
+  });
+
+  assert.match(message, /connection belongs to this owner and is active/);
+  assert.match(message, /Read messages: not allowed/);
+  assert.match(message, /enable only “Read Messages” for the selected synthetic chat/);
+  assert.match(message, /keep all other permissions off/);
+  assert.match(message, /then refresh status/);
+  assert.match(message, /Reply to messages: not allowed/);
+});
+
+test("Telegram Business diagnostic asks owners to remove reply permission before a suggestions test", () => {
+  const message = formatTelegramBusinessConnectionDiagnostic({
+    mappingPersisted: true,
+    storedOwnerMatchesSession: true,
+    storedEnabled: true,
+    remoteChecked: true,
+    connectionMatches: true,
+    remoteOwnerMatchesSession: true,
+    enabled: true,
+    canReadMessages: true,
+    canReply: true
+  });
+
+  assert.match(message, /turn off “Reply to Messages”/);
+  assert.match(message, /keep all other permissions off/);
 });
 
 test("Telegram Business diagnostic does not claim Telegram lookup when no mapping is stored", () => {
