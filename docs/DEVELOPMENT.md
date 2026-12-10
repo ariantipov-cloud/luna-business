@@ -165,3 +165,15 @@ when all read-only status and suggestions requests finish. The accessible
 result distinguishes webhook delivery from the workspace's Business account
 link and reports failed checks without reusing stale state. It does not alter
 Telegram settings or send AI/customer requests.
+
+## Mission 063 — Opaque Telegram Business connection IDs
+
+[Mission 063](MISSION-063.md) aligns application and PostgreSQL validation
+with Telegram's documented string ID: LUNA accepts the exact value up to its
+local 256-code-point safety limit and rejects controls, while keeping workspace
+IDs strictly validated. Migration `0015_opaque_business_connection_ids`
+widened the two connection-ID checks. Focused checks passed 22/22 and the full
+local suite passed 145/145; lint, typecheck, browser syntax, secret scan, and
+diff check passed. Tests use synthetic IDs only. No live Telegram request or
+paid AI request was made. The format mismatch is a plausible mapping failure
+mode, not a confirmed explanation for the owner's unlinked live chat.

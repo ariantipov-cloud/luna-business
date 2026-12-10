@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { BusinessChatBookingStatus } from "./assistant.ts";
+import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 
 export const BUSINESS_CHAT_AI_CONSENT_VERSION = "telegram-chat-ai-v3";
 export type BusinessChatAiProvider = "openai" | "xai";
@@ -69,8 +70,7 @@ function cleanLabel(value: string): string {
 }
 
 function readMessage(value: unknown, type: "new" | "edited"): TelegramBusinessMessageEvent | undefined {
-  if (!isRecord(value) || typeof value.business_connection_id !== "string" ||
-      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value.business_connection_id) ||
+  if (!isRecord(value) || !isValidTelegramBusinessConnectionId(value.business_connection_id) ||
       !isRecord(value.chat) || value.chat.type !== "private" || !positiveSafeInteger(value.chat.id) ||
       !positiveSafeInteger(value.message_id)) return undefined;
   const sender = isRecord(value.from) ? value.from : undefined;
@@ -98,8 +98,7 @@ export function parseTelegramBusinessChatEvent(update: unknown): TelegramBusines
   if (update.business_message !== undefined) return readMessage(update.business_message, "new");
   if (update.edited_business_message !== undefined) return readMessage(update.edited_business_message, "edited");
   const deleted = update.deleted_business_messages;
-  if (!isRecord(deleted) || typeof deleted.business_connection_id !== "string" ||
-      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(deleted.business_connection_id) ||
+  if (!isRecord(deleted) || !isValidTelegramBusinessConnectionId(deleted.business_connection_id) ||
       !isRecord(deleted.chat) || deleted.chat.type !== "private" || !positiveSafeInteger(deleted.chat.id) ||
       !Array.isArray(deleted.message_ids) || deleted.message_ids.length === 0 ||
       deleted.message_ids.length > 100 || !deleted.message_ids.every(positiveSafeInteger)) return undefined;

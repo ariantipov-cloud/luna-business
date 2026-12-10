@@ -53,6 +53,7 @@ import {
   type MarketingProvider
 } from "./marketing.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 
 export interface SqlQueryResult<Row extends Record<string, unknown> = Record<string, unknown>> {
   rows: Row[];
@@ -75,7 +76,7 @@ export interface SqlPool extends SqlQueryable {
   end(): Promise<void>;
 }
 
-const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
 const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
@@ -213,7 +214,7 @@ export class PostgresTenantRepository implements TenantRepository {
   }
 
   async createWorkspace(workspaceId: string, slug = publicSlug()): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(slug)) return false;
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(slug)) return false;
     const result = await this.queryable.query<{ workspace_id: string }>(
       "INSERT INTO workspaces (workspace_id, public_slug) VALUES ($1, $2) ON CONFLICT (workspace_id) DO NOTHING RETURNING workspace_id",
       [workspaceId, slug]
@@ -1222,7 +1223,7 @@ export class PostgresTenantRepository implements TenantRepository {
   }
 
   async bindOwner(telegramUserId: string, workspaceId: string): Promise<boolean> {
-    if (!TELEGRAM_ID_PATTERN.test(telegramUserId) || !IDENTIFIER_PATTERN.test(workspaceId)) return false;
+    if (!TELEGRAM_ID_PATTERN.test(telegramUserId) || !WORKSPACE_ID_PATTERN.test(workspaceId)) return false;
     const result = await this.queryable.query<{ workspace_id: string }>(
       `INSERT INTO telegram_owner_bindings (telegram_user_id, workspace_id)
        SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspace_id = $2)
@@ -1250,7 +1251,7 @@ export class PostgresTenantRepository implements TenantRepository {
     updateId: number,
     receivedAtSeconds: number
   ): Promise<{ workspaceId: string; applied: boolean } | undefined> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
         !Number.isSafeInteger(updateId) || updateId < 0 || !Number.isSafeInteger(receivedAtSeconds)) return undefined;
     const applied = await this.queryable.query<{ workspace_id: string }>(
       `INSERT INTO business_connections
@@ -1331,7 +1332,7 @@ export class PostgresTenantRepository implements TenantRepository {
     messageId: number,
     nowSeconds: number
   ): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
         !Number.isSafeInteger(messageId) || messageId < 1 || !Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
       return false;
     }
@@ -1352,7 +1353,7 @@ export class PostgresTenantRepository implements TenantRepository {
   }
 
   async grantBusinessChatAiConsent(workspaceId: string, record: BusinessChatAiConsentRecord): Promise<void> {
-    if (!IDENTIFIER_PATTERN.test(record.connectionId) || !/^[a-f0-9]{64}$/.test(record.chatHash) ||
+    if (!isValidTelegramBusinessConnectionId(record.connectionId) || !/^[a-f0-9]{64}$/.test(record.chatHash) ||
         !["openai", "xai"].includes(record.provider) || record.clientLabel.length > 100 ||
         !Number.isSafeInteger(record.grantedMessageId) || record.grantedMessageId < 1 ||
         !Number.isFinite(Date.parse(record.grantedAt)) || !Number.isFinite(Date.parse(record.expiresAt)) ||
@@ -1382,7 +1383,7 @@ export class PostgresTenantRepository implements TenantRepository {
     chatHash: string,
     nowSeconds: number
   ): Promise<BusinessChatAiConsentRecord | undefined> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
         !Number.isSafeInteger(nowSeconds)) return undefined;
     const result = await this.queryable.query<{
       connection_id: string;
@@ -1414,7 +1415,7 @@ export class PostgresTenantRepository implements TenantRepository {
   }
 
   async revokeBusinessChatAiConsent(workspaceId: string, connectionId: string, chatHash: string): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash)) return false;
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash)) return false;
     const result = await this.queryable.query(
       `DELETE FROM business_chat_ai_consents
        WHERE workspace_id = $1 AND connection_id = $2 AND chat_hash = $3
@@ -1428,7 +1429,7 @@ export class PostgresTenantRepository implements TenantRepository {
     workspaceId: string,
     input: BusinessChatAiSuggestionInput
   ): Promise<string | undefined> {
-    if (!IDENTIFIER_PATTERN.test(input.connectionId) || !/^[a-f0-9]{64}$/.test(input.chatHash) ||
+    if (!isValidTelegramBusinessConnectionId(input.connectionId) || !/^[a-f0-9]{64}$/.test(input.chatHash) ||
         !["openai", "xai"].includes(input.provider) || !Number.isSafeInteger(input.sourceMessageId) ||
         input.sourceMessageId < 1 ||
         !Number.isSafeInteger(input.createdAtSeconds)) return undefined;
@@ -1570,7 +1571,7 @@ export class PostgresTenantRepository implements TenantRepository {
     chatHash: string,
     messageIds: number[]
   ): Promise<number> {
-    if (!IDENTIFIER_PATTERN.test(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
+    if (!isValidTelegramBusinessConnectionId(connectionId) || !/^[a-f0-9]{64}$/.test(chatHash) ||
         messageIds.length === 0 || !messageIds.every((id) => Number.isSafeInteger(id) && id > 0)) return 0;
     const result = await this.queryable.query(
       `DELETE FROM business_chat_ai_suggestions
@@ -1642,7 +1643,7 @@ export class PostgresTenantRepository implements TenantRepository {
     expiresAtSeconds: number
   ): Promise<boolean> {
     if (!TOKEN_HASH_PATTERN.test(tokenHash) || !TELEGRAM_ID_PATTERN.test(telegramUserId) ||
-        !IDENTIFIER_PATTERN.test(workspaceId) || !Number.isSafeInteger(expiresAtSeconds)) return false;
+        !WORKSPACE_ID_PATTERN.test(workspaceId) || !Number.isSafeInteger(expiresAtSeconds)) return false;
     const result = await this.queryable.query<{ token_hash: string }>(
       `INSERT INTO owner_sessions (token_hash, telegram_user_id, workspace_id, expires_at)
        SELECT $1, owner.telegram_user_id, owner.workspace_id, to_timestamp($4)

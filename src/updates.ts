@@ -1,4 +1,5 @@
 import type { TelegramEventType, TenantRepository } from "./repository.ts";
+import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 import {
   businessChatAiConsentExpiry,
   hashBusinessChatId,
@@ -37,10 +38,6 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function nonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 128;
-}
-
 interface EventDetails {
   eventType: TelegramEventType;
   connectionId: string;
@@ -56,7 +53,7 @@ export interface TelegramUpdateProcessingOptions {
 function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invalid" {
   if (isRecord(update.business_connection)) {
     const connection = update.business_connection;
-    if (!nonEmptyString(connection.id) || !isRecord(connection.user) ||
+    if (!isValidTelegramBusinessConnectionId(connection.id) || !isRecord(connection.user) ||
         typeof connection.user.id !== "number" || !Number.isSafeInteger(connection.user.id) || connection.user.id < 1 ||
         typeof connection.is_enabled !== "boolean") {
       return "invalid";
@@ -70,7 +67,8 @@ function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invali
 
   for (const eventType of ["business_message", "edited_business_message"] as const) {
     if (update[eventType] !== undefined) {
-      if (!isRecord(update[eventType]) || !nonEmptyString(update[eventType].business_connection_id)) {
+      if (!isRecord(update[eventType]) ||
+          !isValidTelegramBusinessConnectionId(update[eventType].business_connection_id)) {
         return "invalid";
       }
       return { eventType, connectionId: update[eventType].business_connection_id };
@@ -79,7 +77,7 @@ function getEventDetails(update: JsonRecord): EventDetails | "ignored" | "invali
 
   if (update.deleted_business_messages !== undefined) {
     if (!isRecord(update.deleted_business_messages) ||
-        !nonEmptyString(update.deleted_business_messages.business_connection_id)) {
+        !isValidTelegramBusinessConnectionId(update.deleted_business_messages.business_connection_id)) {
       return "invalid";
     }
     return {

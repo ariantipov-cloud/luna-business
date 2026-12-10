@@ -37,6 +37,43 @@ test("routes only metadata to the workspace bound to the Telegram owner", async 
   assert.equal(JSON.stringify(message).includes("SYNTHETIC FIXTURE ONLY"), false);
 });
 
+test("routes bounded opaque Business connection IDs without normalizing them", async () => {
+  const repository = await boundRepository();
+  const connectionId = "synthetic:business/connection+001=雪";
+  const connectionUpdate = {
+    ...structuredClone(syntheticConnectionUpdate),
+    update_id: 100_040,
+    business_connection: { ...structuredClone(syntheticConnectionUpdate.business_connection), id: connectionId }
+  };
+  assert.equal((await processTelegramUpdate(connectionUpdate, repository)).status, "accepted");
+
+  const messageUpdate = {
+    ...structuredClone(syntheticBusinessMessageUpdate),
+    update_id: 100_041,
+    business_message: {
+      ...structuredClone(syntheticBusinessMessageUpdate.business_message),
+      business_connection_id: connectionId
+    }
+  };
+  assert.deepEqual(await processTelegramUpdate(messageUpdate, repository), {
+    status: "accepted",
+    eventType: "business_message",
+    tenantId: SYNTHETIC_TENANT_ID,
+    updateId: 100_041
+  });
+  assert.equal(await repository.tenantForEnabledConnection(connectionId), SYNTHETIC_TENANT_ID);
+});
+
+test("rejects empty, control-character, and oversized Business connection IDs", async () => {
+  const repository = await boundRepository();
+  for (const [index, connectionId] of ["", "synthetic\nconnection", "x".repeat(257)].entries()) {
+    const update = structuredClone(syntheticConnectionUpdate);
+    update.business_connection.id = connectionId;
+    update.update_id = 100_050 + index;
+    assert.deepEqual(await processTelegramUpdate(update, repository), { status: "invalid" });
+  }
+});
+
 test("does not retain update IDs for unmapped events and deduplicates accepted retries", async () => {
   const repository = new MemoryTenantRepository();
   const retry = structuredClone(syntheticConnectionUpdate);

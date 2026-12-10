@@ -52,9 +52,10 @@ import {
   type MarketingCampaignRecord
 } from "./marketing.ts";
 import type { OwnerSession, TelegramEventType, TenantRepository, TenantRepositorySession } from "./repository.ts";
+import { isValidTelegramBusinessConnectionId } from "./telegram-identifiers.ts";
 
 const TELEGRAM_ID_PATTERN = /^[1-9][0-9]{0,15}$/;
-const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TOKEN_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PUBLIC_SLUG_PATTERN = /^ws-[a-f0-9]{32}$/;
 const PUBLIC_SERVICE_ID_PATTERN = /^ps-[a-f0-9]{32}$/;
@@ -246,7 +247,7 @@ export class MemoryTenantRepository implements TenantRepository {
   private transactionTail: Promise<void> = Promise.resolve();
 
   async createWorkspace(workspaceId: string, publicSlug = `ws-${randomBytes(16).toString("hex")}`): Promise<boolean> {
-    if (!IDENTIFIER_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(publicSlug) ||
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId) || !PUBLIC_SLUG_PATTERN.test(publicSlug) ||
         this.state.workspaces.has(workspaceId) || this.state.workspaceByPublicSlug.has(publicSlug)) return false;
     this.state.workspaces.add(workspaceId);
     this.state.publicSlugByWorkspace.set(workspaceId, publicSlug);
@@ -869,7 +870,7 @@ export class MemoryTenantRepository implements TenantRepository {
     updateId: number,
     receivedAtSeconds: number
   ): Promise<{ workspaceId: string; applied: boolean } | undefined> {
-    if (!IDENTIFIER_PATTERN.test(connectionId)) return undefined;
+    if (!isValidTelegramBusinessConnectionId(connectionId)) return undefined;
     const workspaceId = this.state.workspaceByOwner.get(telegramUserId);
     if (workspaceId === undefined) return undefined;
 
