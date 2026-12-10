@@ -107,6 +107,7 @@ let services = [];
 let requests = [];
 let clients = [];
 let clientsNextOffset = null;
+const clientNotesById = new Map();
 let availabilityWindows = [];
 let appointments = [];
 let followUpContacts = [];
@@ -1472,7 +1473,121 @@ function clientCard(client) {
     link.textContent = "Open profile or conversation";
     card.append(link);
   }
+  const notes = document.createElement("details");
+  notes.className = "form-disclosure client-notes-disclosure";
+  notes.addEventListener("toggle", () => {
+    if (notes.open && notes.dataset.loaded !== "true") void loadClientNotes(client, notesList, loadOlderButton);
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = "Private notes";
+  notes.append(summary);
+  notes.append(textElement("p", "These notes stay in this workspace and are not sent to AI.", "field-hint"));
+
+  const noteForm = document.createElement("form");
+  noteForm.className = "form-stack";
+  const noteLabel = document.createElement("label");
+  noteLabel.textContent = "Add a note";
+  const noteInput = document.createElement("textarea");
+  noteInput.name = "body";
+  noteInput.rows = 3;
+  noteInput.maxLength = 3_000;
+  noteInput.required = true;
+  noteInput.autocomplete = "off";
+  noteLabel.append(noteInput);
+  noteForm.append(noteLabel);
+  const submitButton = document.createElement("button");
+  submitButton.type = "submit";
+  submitButton.className = "button button-primary";
+  submitButton.textContent = "Save note";
+  noteForm.append(submitButton);
+  const noteStatus = textElement("p", "", "field-hint");
+  noteStatus.setAttribute("role", "status");
+  noteStatus.setAttribute("aria-live", "polite");
+  noteForm.append(noteStatus);
+  const notesList = document.createElement("div");
+  notesList.className = "stack-list client-note-list";
+  notesList.append(emptyState("Open this section to load notes."));
+  const loadOlderButton = makeButton("Load older notes", "button button-quiet button-small", () => {
+    void loadClientNotes(client, notesList, loadOlderButton, true);
+  });
+  loadOlderButton.hidden = true;
+  watchForm(noteForm);
+  noteForm.addEventListener("submit", (event) => {
+    void createClientNote(event, client, noteForm, notesList, loadOlderButton, noteStatus);
+  });
+  notes.append(noteForm, notesList, loadOlderButton);
+  card.append(notes);
   return card;
+}
+
+function renderClientNotes(clientId, notesList, loadOlderButton) {
+  const state = clientNotesById.get(clientId);
+  notesList.replaceChildren();
+  if (!state || state.notes.length === 0) {
+    notesList.append(emptyState("No notes for this client yet."));
+  } else {
+    for (const note of state.notes) {
+      const noteCard = document.createElement("article");
+      noteCard.className = "item-card client-note-card";
+      const date = new Date(note.createdAt);
+      noteCard.append(textElement("p", Number.isFinite(date.getTime()) ? date.toLocaleString() : "Saved note", "field-hint"));
+      const body = textElement("p", note.body, "client-note-body");
+      noteCard.append(body);
+      notesList.append(noteCard);
+    }
+  }
+  loadOlderButton.hidden = !state || state.nextOffset === null;
+}
+
+async function loadClientNotes(client, notesList, loadOlderButton, append = false) {
+  const current = clientNotesById.get(client.clientId);
+  const offset = append && current && Number.isSafeInteger(current.nextOffset) ? current.nextOffset : 0;
+  if (!append) notesList.replaceChildren(textElement("p", "Loading private notes…", "muted"));
+  loadOlderButton.disabled = true;
+  try {
+    const result = await requestJson(`/api/owner/clients/${encodeURIComponent(client.clientId)}/notes?offset=${offset}`);
+    const notes = append && current ? current.notes.concat(result.notes) : result.notes;
+    clientNotesById.set(client.clientId, {
+      notes,
+      nextOffset: result.hasMore === true && Number.isSafeInteger(result.nextOffset) ? result.nextOffset : null
+    });
+    const details = notesList.closest("details");
+    if (details instanceof HTMLDetailsElement) details.dataset.loaded = "true";
+    renderClientNotes(client.clientId, notesList, loadOlderButton);
+  } catch (error) {
+    renderLoadError(notesList, "Could not load private notes.", () => {
+      void loadClientNotes(client, notesList, loadOlderButton, append);
+    });
+    showApiFailure("Loading private notes", error);
+  } finally {
+    loadOlderButton.disabled = false;
+  }
+}
+
+async function createClientNote(event, client, form, notesList, loadOlderButton, noteStatus) {
+  event.preventDefault();
+  if (!requireActiveSession()) return;
+  setBusy(form, true);
+  noteStatus.textContent = "";
+  try {
+    const result = await requestJson(`/api/owner/clients/${encodeURIComponent(client.clientId)}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ body: formValue(form, "body") })
+    });
+    clearDirty(form);
+    form.reset();
+    const current = clientNotesById.get(client.clientId) ?? { notes: [], nextOffset: null };
+    current.notes = [result.note, ...current.notes].slice(0, 50);
+    clientNotesById.set(client.clientId, current);
+    noteStatus.textContent = "Private note saved.";
+    renderClientNotes(client.clientId, notesList, loadOlderButton);
+    const details = notesList.closest("details");
+    if (details instanceof HTMLDetailsElement) details.dataset.loaded = "true";
+  } catch (error) {
+    showApiFailure("Saving the private note", error);
+  } finally {
+    setBusy(form, false);
+  }
 }
 
 function renderClients() {

@@ -403,6 +403,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
       "SELECT row_to_json(suggestion)::text AS contents FROM business_chat_ai_suggestions AS suggestion"
     );
     assert.equal(stored.rows.some((row) => row.contents.includes(approvedMessage)), false);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);
@@ -410,7 +411,7 @@ test("Telegram chat AI processes only opted-in messages, isolates owners, and re
     assert.deepEqual(await runMigrations(pool, "down"), ["0014_business_connection_update_order"]);
     await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
       "rollback must preserve the consent ordering watermark while business-chat records exist");
-    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records"]);
+    assert.deepEqual(await runMigrations(pool, "up"), ["0014_business_connection_update_order", "0015_opaque_business_connection_ids", "0016_workspace_event_outbox", "0017_business_chat_recommendation_freshness", "0018_client_records", "0019_client_notes"]);
 
     assert.equal((await deliver(clientMessage(100_503, 53, approvedMessage))).status, 200);
     assert.equal(providerCalls, 1, "Telegram update retries must not create another paid call");

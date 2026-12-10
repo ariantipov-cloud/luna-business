@@ -5,6 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { createAppServer } from "../src/app.ts";
 import { createPostgresTenantRepository } from "../src/database.ts";
 import { parseClientInput, parseClientListOffset } from "../src/clients.ts";
+import { parseClientNoteInput } from "../src/client-notes.ts";
 import { MemoryTenantRepository } from "../src/memory-repository.ts";
 import { runMigrations } from "../src/migrations.ts";
 import type { SqlPool, SqlQueryResult } from "../src/postgres-repository.ts";
@@ -126,23 +127,43 @@ test("client list offset parsing is bounded and canonical", () => {
   assert.equal(parseClientListOffset("1.5"), undefined);
 });
 
+test("client note input is private text, bounded, and permits ordinary line breaks", () => {
+  assert.deepEqual(parseClientNoteInput({ body: "  Synthetic visit\nPrefers an afternoon slot.  " }), {
+    body: "Synthetic visit\nPrefers an afternoon slot."
+  });
+  assert.equal(parseClientNoteInput({ body: " \n\t " }), undefined);
+  assert.equal(parseClientNoteInput({ body: "x".repeat(3_001) }), undefined);
+  assert.equal(parseClientNoteInput({ body: "synthetic\u0001text" }), undefined);
+  assert.equal(parseClientNoteInput({ body: "Synthetic", clientId: `cl-${"a".repeat(32)}` }), undefined);
+});
+
 test("memory client repository isolates workspaces and rolls failed transactions back", async () => {
   const repository = new MemoryTenantRepository();
   assert.equal(await repository.createWorkspace(WORKSPACE_A), true);
   assert.equal(await repository.createWorkspace(WORKSPACE_B), true);
   const clientA = await repository.createClient(WORKSPACE_A, { name: "Synthetic A", source: "Manual entry" });
   assert.ok(clientA !== undefined);
-  await repository.createClient(WORKSPACE_B, { name: "Synthetic B", source: "Other" });
+  const clientB = await repository.createClient(WORKSPACE_B, { name: "Synthetic B", source: "Other" });
+  assert.ok(clientB !== undefined);
+  const noteA = await repository.createClientNote(WORKSPACE_A, clientA.clientId, {
+    body: "Synthetic note for workspace A"
+  });
+  assert.ok(noteA !== undefined);
   assert.deepEqual((await repository.listClients(WORKSPACE_A, { limit: 10, offset: 0 }))
     .map((client) => client.name), ["Synthetic A"]);
   assert.deepEqual((await repository.listClients(WORKSPACE_B, { limit: 10, offset: 0 }))
     .map((client) => client.name), ["Synthetic B"]);
+  assert.deepEqual(await repository.listClientNotes(WORKSPACE_A, clientA.clientId, { limit: 10, offset: 0 }), [noteA]);
+  assert.equal(await repository.listClientNotes(WORKSPACE_B, clientA.clientId, { limit: 10, offset: 0 }), undefined);
+  assert.equal(await repository.createClientNote(WORKSPACE_B, clientA.clientId, { body: "Cross-workspace note" }), undefined);
   await assert.rejects(repository.transaction(async (session) => {
     await session.createClient(WORKSPACE_A, { name: "Uncommitted synthetic", source: "Other" });
+    await session.createClientNote(WORKSPACE_A, clientA.clientId, { body: "Uncommitted synthetic note" });
     throw new Error("synthetic transaction failure");
   }), /synthetic transaction failure/u);
   assert.deepEqual((await repository.listClients(WORKSPACE_A, { limit: 10, offset: 0 }))
     .map((client) => client.name), ["Synthetic A"]);
+  assert.deepEqual(await repository.listClientNotes(WORKSPACE_A, clientA.clientId, { limit: 10, offset: 0 }), [noteA]);
 });
 
 test("owner client cards are authenticated, tenant-isolated, paged, and guarded against lossy rollback", async () => {
@@ -183,6 +204,58 @@ test("owner client cards are authenticated, tenant-isolated, paged, and guarded 
       assert.equal(firstClient.name, "Synthetic Instagram client");
       assert.equal(firstClient.source, "Instagram");
 
+      const notesPath = `${clientsPath}/${firstClient.clientId}/notes`;
+      assert.equal((await fetch(notesPath)).status, 401);
+      assert.equal((await fetch(`${notesPath}?workspaceId=${WORKSPACE_B}`, {
+        headers: { cookie: cookie(TOKEN_A) }
+      })).status, 400);
+      assert.equal((await fetch(`${clientsPath}/${firstClient.clientId}/notes`, {
+        headers: { cookie: cookie(TOKEN_B) }
+      })).status, 404);
+      assert.equal((await postJson(`${clientsPath}/${firstClient.clientId}/notes?workspaceId=${WORKSPACE_A}`, {
+        body: "Not accepted with tenant selector"
+      }, TOKEN_A)).status, 400);
+      assert.equal((await postJson(notesPath, { body: " \n " }, TOKEN_A)).status, 400);
+      assert.equal((await postJson(notesPath, { body: "x".repeat(3_001) }, TOKEN_A)).status, 400);
+
+      const createdNote = await postJson(notesPath, {
+        body: "  Synthetic appointment\nPrefers a weekday afternoon.  "
+      }, TOKEN_A);
+      assert.equal(createdNote.status, 201);
+      const noteA = (await createdNote.json() as {
+        note: { noteId: string; clientId: string; body: string; createdAt: string };
+      }).note;
+      assert.match(noteA.noteId, /^cn-[a-f0-9]{32}$/u);
+      assert.equal(noteA.clientId, firstClient.clientId);
+      assert.equal(noteA.body, "Synthetic appointment\nPrefers a weekday afternoon.");
+      const listedNotes = await fetch(notesPath, { headers: { cookie: cookie(TOKEN_A) } });
+      assert.equal(listedNotes.status, 200);
+      assert.deepEqual((await listedNotes.json() as { notes: Array<{ noteId: string; body: string }> }).notes,
+        [{ noteId: noteA.noteId, clientId: firstClient.clientId, body: noteA.body, createdAt: noteA.createdAt }]);
+
+      await pool.query(
+        `INSERT INTO client_notes (note_id, workspace_id, client_id, body)
+         SELECT 'cn-' || lpad(to_hex(note_number), 32, '0'), $1, $2, 'Synthetic pagination note'
+         FROM generate_series(1, 50) AS series(note_number)`,
+        [WORKSPACE_A, firstClient.clientId]
+      );
+      const firstNotesPage = await fetch(notesPath, { headers: { cookie: cookie(TOKEN_A) } });
+      const firstNotesPageBody = await firstNotesPage.json() as {
+        notes: Array<{ noteId: string }>; hasMore: boolean; nextOffset: number | null;
+      };
+      assert.equal(firstNotesPageBody.notes.length, 50);
+      assert.equal(firstNotesPageBody.hasMore, true);
+      assert.equal(firstNotesPageBody.nextOffset, 50);
+      const lastNotesPage = await fetch(`${notesPath}?offset=50`, { headers: { cookie: cookie(TOKEN_A) } });
+      const lastNotesPageBody = await lastNotesPage.json() as {
+        notes: Array<{ noteId: string }>; hasMore: boolean; nextOffset: number | null;
+      };
+      assert.equal(lastNotesPageBody.notes.length, 1);
+      assert.equal(lastNotesPageBody.hasMore, false);
+      assert.equal(lastNotesPageBody.nextOffset, null);
+      assert.equal(new Set([...firstNotesPageBody.notes, ...lastNotesPageBody.notes]
+        .map(({ noteId }) => noteId)).size, 51);
+
       const second = await postJson(clientsPath, { name: "Synthetic referral", source: "Other" }, TOKEN_A);
       assert.equal(second.status, 201);
       assert.equal((await postJson(clientsPath, { name: "Synthetic tenant B", source: "VK" }, TOKEN_B)).status, 201);
@@ -207,10 +280,15 @@ test("owner client cards are authenticated, tenant-isolated, paged, and guarded 
       assert.equal((await nextPage.json() as { clients: unknown[] }).clients.length, 1);
 
       await assert.rejects(runMigrations(pool, "down"), /check constraint|violates check/i,
-        "rollback must preserve manually entered client records");
+        "rollback must preserve manually entered notes and client records");
+      assert.equal((await pool.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM client_notes WHERE workspace_id = $1", [WORKSPACE_A]
+      )).rows[0]?.count, "51");
       assert.equal((await pool.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM client_records WHERE workspace_id = $1", [WORKSPACE_A]
       )).rows[0]?.count, "2");
+      await pool.query("DELETE FROM client_notes");
+      assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
       await pool.query("DELETE FROM client_records");
       assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
       assert.equal((await pool.query<{ table_name: string | null }>(

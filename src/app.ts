@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseBookingDeepLink } from "./booking-links.ts";
 import { parseClientInput, parseClientListOffset } from "./clients.ts";
+import { parseClientNoteInput } from "./client-notes.ts";
 import {
   parseAppointmentStartInput,
   parseAvailabilityWindowInput,
@@ -2064,6 +2065,83 @@ export function createAppServer(options: AppOptions): Server {
         sendJson(response, statusCode, {
           error: statusCode === 413 ? "payload_too_large"
             : statusCode === 503 ? "clients_unavailable" : "invalid_request"
+        });
+      }
+      return;
+    }
+
+    const clientNotesMatch = /^\/api\/owner\/clients\/(cl-[a-f0-9]{32})\/notes$/u.exec(pathname);
+    if (request.method === "GET" && clientNotesMatch !== null) {
+      if (requestUrl.searchParams.getAll("offset").length > 1 ||
+          [...requestUrl.searchParams.keys()].some((key) => key !== "offset") || hasRequestBody(request)) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const offset = parseClientListOffset(requestUrl.searchParams.get("offset"));
+      if (offset === undefined) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_client_note_offset" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const rows = await repository.listClientNotes(access.session.workspaceId, clientNotesMatch[1]!, {
+          limit: 51,
+          offset
+        });
+        if (rows === undefined) {
+          sendJson(response, 404, { error: "client_not_found" });
+          return;
+        }
+        const hasMore = rows.length > 50;
+        sendJson(response, 200, {
+          notes: rows.slice(0, 50),
+          hasMore,
+          nextOffset: hasMore ? offset + 50 : null
+        });
+      } catch {
+        sendJson(response, 503, { error: "client_notes_unavailable" });
+      }
+      return;
+    }
+
+    if (request.method === "POST" && clientNotesMatch !== null) {
+      if ([...requestUrl.searchParams.keys()].length > 0) {
+        request.resume();
+        sendJson(response, 400, { error: "invalid_request" });
+        return;
+      }
+      const access = await ownerSession(request);
+      if (access.status !== "ok") {
+        request.resume();
+        sendJson(response, access.status === "unauthorized" ? 401 : 503,
+          { error: access.status === "unauthorized" ? "unauthorized" : "session_unavailable" });
+        return;
+      }
+      try {
+        const input = parseClientNoteInput(await readJson(request));
+        if (input === undefined) {
+          sendJson(response, 400, { error: "invalid_client_note" });
+          return;
+        }
+        const note = await repository.createClientNote(access.session.workspaceId, clientNotesMatch[1]!, input);
+        if (note === undefined) {
+          sendJson(response, 404, { error: "client_not_found" });
+          return;
+        }
+        sendJson(response, 201, { note });
+      } catch (error) {
+        const statusCode = error instanceof RequestBodyError ? error.statusCode : 503;
+        sendJson(response, statusCode, {
+          error: statusCode === 413 ? "payload_too_large"
+            : statusCode === 503 ? "client_notes_unavailable" : "invalid_request"
         });
       }
       return;

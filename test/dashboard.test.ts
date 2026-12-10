@@ -151,6 +151,9 @@ test("serves dashboard assets locally with restrictive security headers", async 
     assert.match(scriptText, /JSON\.stringify\(exampleText\)/);
     assert.match(scriptText, /marketingCampaignCard/);
     assert.match(scriptText, /clientCard/);
+    assert.match(scriptText, /loadClientNotes/);
+    assert.match(scriptText, /Private note saved/);
+    assert.match(scriptText, /These notes stay in this workspace and are not sent to AI/);
     assert.match(scriptText, /link\.rel = "noopener noreferrer"/);
     assert.match(scriptText, /publicBookingLink\.href/);
     assert.match(scriptText, /navigator\.clipboard\.writeText\(publicBookingLink\.href\)/);

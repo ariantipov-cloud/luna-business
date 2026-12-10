@@ -7,6 +7,7 @@ import type {
 import { BUSINESS_CHAT_AI_CONSENT_VERSION } from "./business-chat.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import { newClientId, type ClientInput, type ClientListOptions, type ClientRecord } from "./clients.ts";
+import { newClientNoteId, type ClientNoteInput, type ClientNoteListOptions, type ClientNoteRecord } from "./client-notes.ts";
 import type {
   BusinessChatAiConsentRecord,
   BusinessChatAiSuggestionInput,
@@ -659,6 +660,64 @@ export class PostgresTenantRepository implements TenantRepository {
       ...(row.source_detail === null ? {} : { sourceDetail: row.source_detail }),
       ...(row.contact_label === null ? {} : { contactLabel: row.contact_label, contactValue: row.contact_value as string }),
       ...(row.profile_url === null ? {} : { profileUrl: row.profile_url }),
+      createdAt: row.created_at
+    }));
+  }
+
+  async createClientNote(
+    workspaceId: string,
+    clientId: string,
+    input: ClientNoteInput
+  ): Promise<ClientNoteRecord | undefined> {
+    const result = await this.queryable.query<{
+      note_id: string;
+      client_id: string;
+      body: string;
+      created_at: string;
+    }>(
+      `INSERT INTO client_notes (note_id, workspace_id, client_id, body)
+       SELECT $1, client.workspace_id, client.client_id, $4
+       FROM client_records AS client
+       WHERE client.workspace_id = $2 AND client.client_id = $3
+       RETURNING note_id, client_id, body, created_at::text AS created_at`,
+      [newClientNoteId(), workspaceId, clientId, input.body]
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      noteId: row.note_id,
+      clientId: row.client_id,
+      body: row.body,
+      createdAt: row.created_at
+    };
+  }
+
+  async listClientNotes(
+    workspaceId: string,
+    clientId: string,
+    options: ClientNoteListOptions
+  ): Promise<ClientNoteRecord[] | undefined> {
+    if (!Number.isSafeInteger(options.offset) || options.offset < 0 ||
+        !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100) return [];
+    const client = await this.queryable.query<{ client_exists: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM client_records WHERE workspace_id = $1 AND client_id = $2) AS client_exists",
+      [workspaceId, clientId]
+    );
+    if (client.rows[0]?.client_exists !== true) return undefined;
+    const result = await this.queryable.query<{
+      note_id: string;
+      client_id: string;
+      body: string;
+      created_at: string;
+    }>(
+      `SELECT note_id, client_id, body, created_at::text AS created_at
+       FROM client_notes WHERE workspace_id = $1 AND client_id = $2
+       ORDER BY created_at DESC, note_id DESC LIMIT $3 OFFSET $4`,
+      [workspaceId, clientId, options.limit, options.offset]
+    );
+    return result.rows.map((row) => ({
+      noteId: row.note_id,
+      clientId: row.client_id,
+      body: row.body,
       createdAt: row.created_at
     }));
   }

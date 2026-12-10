@@ -366,6 +366,7 @@ test("AI usage remains fail-closed without model-matched caps or prices and keep
     assert.equal(summary.spentUsd, "0.006260");
     assert.equal(summary.reservedUsd, "0.000000");
     assert.equal(summary.requestCount, 1);
+    assert.deepEqual(await runMigrations(pool, "down"), ["0019_client_notes"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0018_client_records"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0017_business_chat_recommendation_freshness"]);
     assert.deepEqual(await runMigrations(pool, "down"), ["0016_workspace_event_outbox"]);

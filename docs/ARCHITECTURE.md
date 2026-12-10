@@ -1,7 +1,7 @@
 # LUNA commercial architecture review
 
 **Application snapshot:** branch `codex/owner-ai-assistant`, audit refreshed
-2026-12-10 through Mission 073. This is an evidence-based audit, not a production
+2026-12-10 through Mission 074. This is an evidence-based audit, not a production
 certification.
 Mission 063 removes an undocumented ASCII/64-character assumption from
 Telegram Business connection IDs. Application validation now treats them as
@@ -98,9 +98,11 @@ manual-review gates. Manually supplied conversation excerpts remain
 untrusted input; the owner reviews the generated draft and sends any message
 outside LUNA. Mission 073 implements the first source-independent directory
 slice: authenticated, workspace-scoped manual records with source, name,
-optional contact, and an HTTPS profile/conversation link. Notes, bookings,
-interaction history, reminders, source adapters, editing/deletion, and AI use
-of these records remain unimplemented.
+optional contact, and an HTTPS profile/conversation link. Mission 074 adds
+dated owner-only notes attached through a composite client/workspace key.
+Bookings, interaction history, reminders, source adapters, editing/deletion,
+retention controls, voice input, and AI use of these records remain
+unimplemented.
 
 ## Approved direction: LUNA as a proactive business assistant
 
@@ -186,9 +188,9 @@ below are superseded by the live Mission 067 result above.
 | Proactive capability | Current evidence and gap | Effort | Cost of deferral | Timing |
 | --- | --- | --- | --- | --- |
 | Durable workspace events and background work | **Partially implemented.** Migration `0016_workspace_event_outbox` records booking creation and appointment confirmation/cancellation/completion in the same transaction as each domain write. `src/workspace-event-worker.ts` uses `SKIP LOCKED`, 60-second leases, five-attempt bounded backoff, and startup recovery. It refreshes a count-only snapshot; the owner API still reads live facts. Telegram message events, follow-up expiry schedules, notification delivery, broader event coverage, and production/load recovery checks remain open. Evidence: `src/workspace-event-worker.ts`, `src/repository.ts`, `src/postgres-repository.ts`, `migrations/0016_workspace_event_outbox.up.sql`, `test/workspace-event-outbox.test.ts`. | S–M to extend event coverage and consume events in approved workflows; 4–10 engineer days for the full proactive event/recommendation pipeline | High once multiple proactive workflows exist: unqueued changes can be missed, while stale retries or duplicate effects can erode trust. | Before multiple scheduled or proactive workflows; no extra service is required. |
-| Shared permissioned business context | **Partially implemented.** Mission 071 adds a shared, read-only selector for the owner assistant's bounded services, ledger, and calendar intents. Mission 073 adds manual client cards, but no client history, owner notes, or AI context access. Other AI workflows still use task-specific context builders. Evidence: `src/owner-context.ts`, `src/assistant.ts`, `src/clients.ts`, `migrations/0018_client_records.up.sql`, `test/owner-context.test.ts`, `test/clients.test.ts`. | M (4–10 days) to add policy-bound client facts for one approved scenario; additional effort per record type | Medium to high: uncoordinated selectors can diverge in privacy rules or use stale/incomplete context. | Before the first client-context recommendation; select only required facts and require the applicable consent and spend checks. |
+| Shared permissioned business context | **Partially implemented.** Mission 071 adds a shared, read-only selector for the owner assistant's bounded services, ledger, and calendar intents. Mission 073 adds manual client cards and Mission 074 adds owner-only notes, but neither is exposed to AI. Other AI workflows still use task-specific context builders. Evidence: `src/owner-context.ts`, `src/assistant.ts`, `src/clients.ts`, `src/client-notes.ts`, migrations `0018_client_records` and `0019_client_notes`, `test/owner-context.test.ts`, `test/clients.test.ts`. | M (4–10 days) to add policy-bound client facts for one approved scenario; additional effort per record type | Medium to high: uncoordinated selectors can diverge in privacy rules or use stale/incomplete context. | Before the first client-context recommendation; select only required facts and require the applicable consent and spend checks. |
 | Recommendation lifecycle and intelligent home summary | **Partially implemented.** Mission 068 adds a deterministic, count-only owner summary; consented Telegram Business messages can create owner-reviewed suggestions when mapping, consent, provider, and spend gates pass. There is still no general recommendation feed, source fingerprint, stale/withdrawn state, or lifecycle deduplication across domains. Evidence: `src/owner-attention.ts`, `src/business-chat.ts`, `src/repository.ts`, `public/owner-dashboard.html`, `public/owner-dashboard.js`. | M (4–10 days) for one event-backed lifecycle and two bounded field scenarios | Medium: the product continues to feel like separate CRM screens, while repeated or outdated advice can undermine trust. | Before the field pilot that claims proactive help. |
-| Reliable owner notifications | **Not implemented.** No notification sender, notification-specific queue, preferences, idempotent delivery state, or retry policy is present. The generic Mission 070 booking/calendar outbox is not a notification sender. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0017`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
+| Reliable owner notifications | **Not implemented.** No notification sender, notification-specific queue, preferences, idempotent delivery state, or retry policy is present. The generic Mission 070 booking/calendar outbox is not a notification sender. Evidence: `src/telegram/webhook-control.ts`, `src/server.ts`, migrations `0001`–`0019`. | M–L (2–6 weeks) including owner opt-in, categories, delivery state, retries, and tests | High if important reminders are silently lost or duplicated; low before notification features are offered. | After the first two feed scenarios are stable and owner bot-message permission is implemented. |
 
 ### Decisions from this architecture checkpoint
 
@@ -426,7 +428,7 @@ cross-domain recommendation store, event-triggered AI processing, refresh from
 CRM/calendar changes, and owner-facing proactive summary remain planned; this
 increment does not close those architecture gaps.
 
-### Latest architecture increment — Mission 073
+### Architecture increment — Mission 073
 
 The shared client model now has a first manual directory slice: authenticated
 create/list routes, tenant-scoped PostgreSQL rows, bounded pagination, and an
@@ -437,6 +439,18 @@ booking/reminder relationships, editing/deletion, or AI context access.
 Evidence: `src/clients.ts`, `src/app.ts`, `src/repository.ts`,
 `src/postgres-repository.ts`, `migrations/0018_client_records.up.sql`, and
 `test/clients.test.ts`.
+
+### Latest architecture increment — Mission 074
+
+Client cards can now hold dated, append-only notes created and listed through
+authenticated workspace/client-scoped routes. A composite foreign key prevents
+notes from being attached across workspaces. The owner dashboard presents
+notes as private to the workspace and explicitly excludes them from AI
+processing. There is no AI context selection, edit/delete/export/retention
+control, voice-input control, or event/notification fan-out. Rollback refuses
+to drop notes while records remain. Evidence: `src/client-notes.ts`,
+`src/app.ts`, `src/repository.ts`, `src/postgres-repository.ts`,
+`migrations/0019_client_notes.up.sql`, and `test/clients.test.ts`.
 
 ## Critical decisions before the current architecture is considered stable
 

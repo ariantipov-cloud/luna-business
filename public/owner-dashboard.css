@@ -111,6 +111,9 @@ h1 { margin-bottom: 9px; font-family: Georgia, "Times New Roman", serif; font-si
 .item-card h4 { margin-top: 0; }
 .item-card p { overflow-wrap: anywhere; margin-bottom: 7px; color: var(--ink-soft); font-size: .9rem; line-height: 1.5; }
 .item-card p:last-child { margin-bottom: 0; }
+.client-notes-disclosure { margin-top: 12px; }
+.client-note-card { padding: 10px 12px; }
+.client-note-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .item-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; color: var(--ink-soft); font-size: .79rem; }
 .pill { display: inline-flex; align-items: center; width: fit-content; padding: 4px 9px; border-radius: 999px; color: var(--green-deep); background: var(--green-pale); font-size: .72rem; font-weight: 750; }
 .pill-cancelled { color: #755146; background: #f2e8e2; }

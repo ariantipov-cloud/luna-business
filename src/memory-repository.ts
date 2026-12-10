@@ -6,6 +6,7 @@ import type {
 } from "./ai-usage.ts";
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import { newClientId, type ClientInput, type ClientListOptions, type ClientRecord } from "./clients.ts";
+import { newClientNoteId, type ClientNoteInput, type ClientNoteListOptions, type ClientNoteRecord } from "./client-notes.ts";
 import type {
   AppointmentCalendarPeriod,
   AppointmentCalendarRecord,
@@ -161,6 +162,7 @@ interface MemoryState {
   workspaceByPublicSlug: Map<string, string>;
   services: Map<string, ServiceRecord & { workspaceId: string; publicServiceId: string }>;
   clients: Map<string, ClientRecord & { workspaceId: string }>;
+  clientNotes: Map<string, ClientNoteRecord & { workspaceId: string }>;
   nextServiceId: number;
   workspaceByOwner: Map<string, string>;
   connectionById: Map<string, ConnectionRecord>;
@@ -214,6 +216,7 @@ function emptyState(): MemoryState {
     workspaceByPublicSlug: new Map(),
     services: new Map(),
     clients: new Map(),
+    clientNotes: new Map(),
     nextServiceId: 1,
     workspaceByOwner: new Map(),
     connectionById: new Map(),
@@ -244,6 +247,7 @@ function cloneState(state: MemoryState): MemoryState {
     workspaceByPublicSlug: new Map(state.workspaceByPublicSlug),
     services: new Map([...state.services].map(([id, record]) => [id, { ...record }])),
     clients: new Map([...state.clients].map(([id, record]) => [id, { ...record }])),
+    clientNotes: new Map([...state.clientNotes].map(([id, record]) => [id, { ...record }])),
     nextServiceId: state.nextServiceId,
     workspaceByOwner: new Map(state.workspaceByOwner),
     connectionById: new Map([...state.connectionById].map(([id, record]) => [id, { ...record }])),
@@ -502,6 +506,39 @@ export class MemoryTenantRepository implements TenantRepository {
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.clientId.localeCompare(left.clientId))
       .slice(options.offset, options.offset + options.limit)
       .map(({ workspaceId: _workspaceId, ...client }) => ({ ...client }));
+  }
+
+  async createClientNote(
+    workspaceId: string,
+    clientId: string,
+    input: ClientNoteInput
+  ): Promise<ClientNoteRecord | undefined> {
+    const client = this.state.clients.get(clientId);
+    if (client === undefined || client.workspaceId !== workspaceId) return undefined;
+    const note: ClientNoteRecord = {
+      noteId: newClientNoteId(),
+      clientId,
+      body: input.body,
+      createdAt: new Date().toISOString()
+    };
+    this.state.clientNotes.set(note.noteId, { ...note, workspaceId });
+    return note;
+  }
+
+  async listClientNotes(
+    workspaceId: string,
+    clientId: string,
+    options: ClientNoteListOptions
+  ): Promise<ClientNoteRecord[] | undefined> {
+    const client = this.state.clients.get(clientId);
+    if (client === undefined || client.workspaceId !== workspaceId) return undefined;
+    if (!Number.isSafeInteger(options.offset) || options.offset < 0 ||
+        !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100) return [];
+    return [...this.state.clientNotes.values()]
+      .filter((note) => note.workspaceId === workspaceId && note.clientId === clientId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId))
+      .slice(options.offset, options.offset + options.limit)
+      .map(({ workspaceId: _workspaceId, ...note }) => ({ ...note }));
   }
 
   async publicServicesForSlug(publicSlug: string): Promise<PublicService[] | undefined> {

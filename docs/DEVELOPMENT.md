@@ -40,7 +40,10 @@ monolith before considering another service:
    with manual, tenant-scoped cards. Notes, interaction history, reminders,
    bookings on the shared card, and any AI use of client context remain later
    work under their own privacy and consent gates.
-6. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
+6. [Mission 074](MISSION-074.md) adds dated owner-only notes to a client card.
+   Notes remain outside AI context; edit/delete/retention controls and voice
+   input are separate follow-up work.
+7. Keep AI dispatch event-triggered, provider-selectable, consent-checked,
    idempotent, bounded by exact pre-call cost reservations, and independent
    from ordinary CRM operations. Owner review remains required for actions.
 
@@ -52,7 +55,7 @@ event path are in place. This is a recommended first scope, not a change to the
 currently active mission.
 0. Validate Telegram business connection, selected chat updates and management entry, consent and data terms, public booking deep link, notification limits. Synthetic data only.
 1. Foundation: local HTTP/initData/webhook checks, versioned tenant-scoped PostgreSQL persistence, authenticated owner sessions, and an owner-managed service catalog with public read-only listings are implemented. Missions 004–006 add consent-based booking requests, owner review and confirmation, token-based revocation before or after confirmation, and an anonymous retained calendar interval after confirmed revocation. Mission 008 adds a manual tenant-scoped ledger; entries are not payment processing. Live Telegram and external PostgreSQL verification remain open.
-2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days. Mission 073 starts the source-agnostic client model with manual cards containing source/name/contact details and an optional profile or chat link. Unifying notes, interaction history, bookings, and reminders on each card remains future work. Owner-selected client context and manually provided conversation excerpts may support reviewed AI recommendations/draft replies only after their privacy, consent, and spend controls are implemented. Core CRM must work without Telegram Business. Instagram and VK integrations are deferred and are not part of the current AI scope.
+2. CRM and calendar: verified facts vs inferred suggestions; idempotent events; booking concurrency, timezone, working hours, rest days. Mission 073 starts the source-agnostic client model with manual cards containing source/name/contact details and an optional profile or chat link. Mission 074 adds dated owner-only notes to those cards; they are append-only and excluded from AI context. Editing/deletion/retention, interaction history, bookings/reminders on a shared card, voice input, and a permissioned client-context selector remain future work. Owner-selected client context and manually provided conversation excerpts may support reviewed AI recommendations/draft replies only after their privacy, consent, and spend controls are implemented. Core CRM must work without Telegram Business. Instagram and VK integrations are deferred and are not part of the current AI scope.
 3. Public booking and finance: the client-facing request and withdrawal pages are implemented in [Mission 025](MISSION-025.md). [Mission 026](MISSION-026.md) adds optional post-visit follow-up consent, an owner-only contact list, and deletion 12 months after the opted-in completed visit. [Mission 027](MISSION-027.md) opens the existing owner-reviewed AI draft flow from those contacts without sending client identity to the provider. A submitted request remains pending and does not reserve availability; the owner separately confirms it. Atomic reservation at request time, rescheduling, campaign attribution, and payment tracking remain open. No revenue is recorded before confirmed payment.
 4. Mobile UI and branding; test on real devices with pilot owner. In a later
    presentation-architecture step, add a workspace-scoped declarative
@@ -444,7 +447,18 @@ manual client cards with a source label, name, optional contact and HTTPS
 profile/conversation link. Storage is workspace-scoped with bounded
 pagination; source labels do not connect Telegram, Instagram, VK, or any other
 channel. Client cards are not sent to AI and are not yet joined to bookings,
-notes, interaction history, or reminders. Focused tests passed 4/4 and the
-full suite 175/175; lint, typecheck, browser syntax, secret scan, and diff
-check passed. CI and automatic Development deployment are pending the PR
-update.
+interaction history, or reminders. Focused tests passed 4/4 and the full suite
+175/175; lint, typecheck, browser syntax, secret scan, and diff check passed.
+CI #133 passed for code commit `97d8fe7`; Development deployment
+`4332f0c7-434f-4130-9da6-7beed0ac07c5` succeeded, with `/health` and `/owner`
+returning HTTP 200.
+
+## Mission 074 — Owner-only client notes
+
+[Mission 074](MISSION-074.md) adds authenticated, workspace-and-client-scoped
+dated notes, with bounded create/list API routes and a private notes panel in
+each client card. Notes remain out of AI context and logs. The first increment
+is append-only: edit/delete/export/retention, voice input, and AI use remain
+unimplemented. Focused client/dashboard tests passed 9/9; the full local suite
+passed 176/176; lint, typecheck, browser syntax, secret scan, and diff check
+passed. CI and automatic Development deployment are pending the PR update.

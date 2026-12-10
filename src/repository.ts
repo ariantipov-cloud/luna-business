@@ -1,5 +1,6 @@
 import type { PublicService, ServiceInput, ServicePatch, ServiceRecord } from "./catalog.ts";
 import type { ClientInput, ClientListOptions, ClientRecord } from "./clients.ts";
+import type { ClientNoteInput, ClientNoteListOptions, ClientNoteRecord } from "./client-notes.ts";
 import type { AiUsageRepository } from "./ai-usage.ts";
 import type { OwnerAttentionSummary } from "./owner-attention.ts";
 import type {
@@ -90,6 +91,15 @@ export interface ServiceCatalogRepository {
 export interface ClientRepository {
   createClient(workspaceId: string, input: ClientInput): Promise<ClientRecord | undefined>;
   listClients(workspaceId: string, options: ClientListOptions): Promise<ClientRecord[]>;
+}
+
+export interface ClientNoteRepository {
+  createClientNote(workspaceId: string, clientId: string, input: ClientNoteInput): Promise<ClientNoteRecord | undefined>;
+  listClientNotes(
+    workspaceId: string,
+    clientId: string,
+    options: ClientNoteListOptions
+  ): Promise<ClientNoteRecord[] | undefined>;
 }
 
 export interface BookingRequestRepository {
@@ -234,6 +244,7 @@ export interface TenantRepositorySession extends
   WorkspaceRepository,
   ServiceCatalogRepository,
   ClientRepository,
+  ClientNoteRepository,
   BookingRequestRepository,
   AvailabilityRepository,
   LedgerRepository,
