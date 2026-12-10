@@ -9,7 +9,10 @@ opaque strings up to a local 256-code-point bound; migration `0015` widens the
 database constraints, and rollback fails if stored IDs do not fit the previous
 format. This fixes a code-level compatibility risk but does not establish the
 cause of the previously unlinked live test chat: no real ID or Telegram update
-was inspected.
+was inspected. CI #108 passed; Railway Development deployment
+`7d668b92-bd21-4c63-9723-44153e36193e` applied migration `0015`, and its
+`/health` and `/owner` pages returned HTTP 200. The service is healthy with no
+pending Development work; Production was not touched.
 Mission 053 adds per-connection Telegram Business update watermarks and disabled
 connection tombstones. Synthetic checks cover stale enable-after-disable
 ordering and the documented weekly update-ID reset. The full local suite passed

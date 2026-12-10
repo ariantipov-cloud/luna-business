@@ -42,9 +42,11 @@ consent, provider selection, message handling, or automatic replies.
 - PGlite verified that the migration accepts synthetic opaque IDs, rejects
   empty/control/oversized values, and refuses an unsafe rollback while an
   incompatible ID is stored.
+- GitHub Actions CI #108 passed for commit `c3d54674e3d2167e919a5e23b609baf0b51ebfa0`.
+- Railway Development deployment `7d668b92-bd21-4c63-9723-44153e36193e`
+  succeeded and applied migration `0015_opaque_business_connection_ids`;
+  `/health` and `/owner` returned HTTP 200.
 - No live Telegram or paid AI call was made.
-
-CI and Railway Development status are recorded after the branch update.
 
 ## Rollback
 

@@ -177,3 +177,6 @@ local suite passed 145/145; lint, typecheck, browser syntax, secret scan, and
 diff check passed. Tests use synthetic IDs only. No live Telegram request or
 paid AI request was made. The format mismatch is a plausible mapping failure
 mode, not a confirmed explanation for the owner's unlinked live chat.
+GitHub Actions CI #108 passed. Railway Development deployment
+`7d668b92-bd21-4c63-9723-44153e36193e` succeeded, applied migration `0015`,
+and served `/health` and `/owner` with HTTP 200.
