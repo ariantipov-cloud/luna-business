@@ -13,6 +13,23 @@ commercial branding are owner decisions for a later product stage.
 - Assistant: text and voice commands using authorized tools, verified business data, and deterministic calculations. Ask for confirmation before changing records or preparing any customer communication; sending remains an owner action.
 - Admin: configure brand, services, theme, modules and account without code changes.
 
+## Channel-independent client CRM
+
+- Keep each specialist's client directory and core CRM usable without Telegram
+  Business. Clients may come from Telegram, Instagram, VK, or another source;
+  channel integrations must map into the same workspace-scoped client model.
+- Support quick manual client creation for any source, with source, name,
+  contact details, and an optional profile or conversation link.
+- Keep one client card for interaction history, bookings, owner notes, and
+  reminders regardless of where the client first contacted the specialist.
+- Allow AI recommendations to use the selected client's card, history, and
+  notes only within the existing privacy, consent, provider, and spend controls.
+  Let the owner manually provide a conversation excerpt for a suggested reply;
+  LUNA must keep the result as a draft for owner review and never send it.
+- Do not build Instagram or VK integrations in the current scope. Add them only
+  in a later approved phase; basic CRM must remain available if Telegram
+  Business is disconnected or unsupported.
+
 ## Workspace presentation architecture
 
 - LUNA is one shared multi-tenant product. Business rules, APIs, services, and data storage stay in the common application; do not create a separate application copy for each specialist.

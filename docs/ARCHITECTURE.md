@@ -31,8 +31,24 @@ requests. The endpoint derives workspace scope from the authenticated owner
 session and rejects caller-provided tenant selectors. The summary does not
 reconcile provider invoices and is not a cross-workspace Super Admin report;
 those remain separate commercial-readiness requirements. The local suite and
-static checks pass; CI and Development verification remain pending. See
+static checks pass; CI and Development verification pass. See
 [Mission 065](MISSION-065.md).
+
+## Channel-independent client CRM
+
+Client records are workspace-scoped product data, not an extension of the
+Telegram Business connection. Keep manual client creation, notes, interaction
+history, bookings, and reminders available across all sources. Store a source
+label, basic owner-entered identity/contact data, and an optional profile or
+conversation URL on one client card. Future channel adapters can attach to the
+shared model; do not build Instagram or VK connectors in the current phase.
+
+AI may use only client context the owner selects for a specific recommendation
+or draft, subject to the existing consent, provider, spend-reservation, and
+manual-review gates. Manually supplied conversation excerpts remain
+untrusted input; the owner reviews the generated draft and sends any message
+outside LUNA. This is a product/architecture requirement, not a claim that the
+source-agnostic client directory is already implemented.
 Mission 053 adds per-connection Telegram Business update watermarks and disabled
 connection tombstones. Synthetic checks cover stale enable-after-disable
 ordering and the documented weekly update-ID reset. The full local suite passed
