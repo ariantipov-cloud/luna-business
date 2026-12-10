@@ -1,0 +1,73 @@
+name: PostgreSQL backup/restore drill
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/postgres-backup-restore.yml"
+      - "docs/MISSION-075.md"
+      - "migrations/**"
+      - "scripts/postgres-backup-restore.ts"
+      - "src/migrations.ts"
+      - "src/postgres-repository.ts"
+      - "test/postgres-backup-restore.test.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/postgres-backup-restore.yml"
+      - "docs/MISSION-075.md"
+      - "migrations/**"
+      - "scripts/postgres-backup-restore.ts"
+      - "src/migrations.ts"
+      - "src/postgres-repository.ts"
+      - "test/postgres-backup-restore.test.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-postgres-drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_USER: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check matching PostgreSQL client tools
+        run: |
+          pg_dump --version
+          pg_restore --version
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 16\.'
+          pg_restore --version | grep -Eq '\(PostgreSQL\) 16\.'
+      - run: pnpm install --frozen-lockfile
+      - name: Check backup/restore safety guards
+        run: node --experimental-strip-types --test --test-isolation=none test/postgres-backup-restore.test.ts
+      - name: Run isolated synthetic backup/restore drill
+        env:
+          LUNA_BACKUP_DRILL_ADMIN_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/postgres
+        run: node --experimental-strip-types scripts/postgres-backup-restore.ts
