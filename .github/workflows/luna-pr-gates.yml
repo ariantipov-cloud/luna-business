@@ -1,0 +1,93 @@
+name: LUNA verified PR gates
+on:
+  push:
+    branches: [control/luna-pr-gates-v1]
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  issues: read
+concurrency:
+  group: luna-pr-gates-v1
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'luna-business-pr-worker[bot]' && github.repository_id == '1488394368'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      digest: ${{ steps.audit.outputs.digest }}
+      number: ${{ steps.audit.outputs.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: audit
+        env:
+          PR_NUMBER: ${{ vars.LUNA_GATE_PR }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node verify.mjs evidence
+  evidence:
+    needs: verify
+    env:
+      EXPECT_DIGEST: ${{ needs.verify.outputs.digest }}
+      PR_NUMBER: ${{ needs.verify.outputs.number }}
+    environment:
+      name: luna-33-evidence
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check live decision before accessing credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node verify.mjs evidence
+      - id: issuer
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: '6359564'
+          private-key: ${{ secrets.LUNA_ISSUER_PEM }}
+          permission-statuses: write
+      - name: Publish only the verified commit and receipt
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUER_TOKEN: ${{ steps.issuer.outputs.token }}
+          INSTALLATION_ID: ${{ steps.issuer.outputs.installation-id }}
+        run: node verify.mjs evidence publish
+  owner:
+    needs: [verify, evidence]
+    env:
+      EXPECT_DIGEST: ${{ needs.verify.outputs.digest }}
+      PR_NUMBER: ${{ needs.verify.outputs.number }}
+    environment:
+      name: luna-33-owner
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check live decision before accessing credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node verify.mjs owner
+      - id: issuer
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: '6359556'
+          private-key: ${{ secrets.LUNA_ISSUER_PEM }}
+          permission-statuses: write
+      - name: Publish only the verified commit and receipt
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUER_TOKEN: ${{ steps.issuer.outputs.token }}
+          INSTALLATION_ID: ${{ steps.issuer.outputs.installation-id }}
+        run: node verify.mjs owner publish
