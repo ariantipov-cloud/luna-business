@@ -77,3 +77,44 @@ for(const stale of [true,false]) test('event re-check '+(stale?'refuses interven
   else assert.deepEqual(await runCheck(event,get),{metadata:true,authority:false});
   assert.equal(reads,2);
 });
+
+function installation() {
+  const v=fixture();
+  v.base=v.meta.base=v.pr.base.sha=v.job.pull_requests[0].base.sha='46e3af5f7e866dca37bd13487ac5b1b6a893c5bc';
+  v.pr.number=v.job.pull_requests[0].number=33;
+  v.pr.user={login:'luna-business-pr-worker[bot]'};
+  v.pr.base.ref='main';
+  v.pr.head.ref='control/product-contract-v1';
+  v.files=[".github/CODEOWNERS",".github/luna-contract.mjs",".github/luna-contract.test.mjs",".github/workflows/ci.yml",".github/workflows/luna-contract.yml","PRODUCT_CONTRACT.md"].map(filename=>({filename,status:'added'}));
+  v.pr.changed_files=v.files.length;
+  v.installHead=v.sha;
+  return v;
+}
+test('pinned installation reads the contract from its exact head and verifies evidence',async()=>{
+  const v=installation();
+  v.pr.body=description(v.meta);
+  const data=new Map([['pulls/33',v.pr],['pulls/33/files?per_page=100&page=1',v.files],
+    ['contents/PRODUCT_CONTRACT.md?ref='+v.sha,{content:contractBytes.toString('base64')}],
+    ['actions/runs/77',v.job],['actions/artifacts/99',v.blob]]);
+  const event={number:33,pull_request:structuredClone(v.pr)};
+  const get=async key=>{assert.ok(data.has(key),key);return data.get(key)};
+  await assert.rejects(runCheck(event,get),/INSTALL_PIN/);
+  assert.deepEqual(await runCheck(event,get,v.sha),{metadata:true,authority:false});
+});
+for(const [label,edit,why] of [
+  ['missing pin',v=>delete v.installHead,/INSTALL_PIN/],
+  ['wrong pin',v=>v.installHead='3'.repeat(40),/INSTALL_PIN/],
+  ['product file',v=>v.files[0].filename='src/app.ts',/INSTALL_SCOPE/],
+  ['extra file',v=>v.files.push({filename:'x',status:'added'}),/INSTALL_SCOPE/],
+  ['renamed file',v=>v.files[1].status='renamed',/INSTALL_SCOPE/],
+  ['wrong author',v=>v.pr.user.login='other',/INSTALL_SCOPE/],
+  ['wrong branch',v=>v.pr.base.ref='other',/INSTALL_SCOPE/],
+  ['other PR',v=>v.pr.number=34,/OWNER_CHANGE_REQUIRED/],
+  ['wrong contract',v=>v.contractBytes=Buffer.from('tampered'),/CONTRACT_CHANGED/],
+  ['critical defect',v=>v.meta.defects.push('CRITICAL'),/OPEN_DEFECT/],
+  ['other evidence',v=>v.blob.workflow_run.head_sha=base,/MISSING_OR_STALE/],
+  ['failed CI',v=>v.job.conclusion='failure',/UNRELATED_CI/]
+]) test('installation rejects '+label,async()=>{
+  const v=installation(); edit(v);
+  await assert.rejects(inspectPR({...v,body:description(v.meta)}),why);
+});

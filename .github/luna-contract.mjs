@@ -22,7 +22,22 @@ function parse(body) {
   requireThat(raw.replace(/[ \n\t\r]+/g,'') === JSON.stringify(data), 'AMBIGUOUS_JSON');
   return data;
 }
-function checkFiles(pr, files) {
+// Only the pinned installation commit can introduce these controls on the original empty base.
+const initialBase = '46e3af5f7e866dca37bd13487ac5b1b6a893c5bc';
+const installationFiles = [
+  '.github/CODEOWNERS', '.github/luna-contract.mjs', '.github/luna-contract.test.mjs',
+  '.github/workflows/ci.yml', '.github/workflows/luna-contract.yml', 'PRODUCT_CONTRACT.md'
+];
+function checkFiles(pr, files, installing) {
+  if (installing) {
+    requireThat(pr.number === 33 && pr.base.ref === 'main' &&
+      pr.head.ref === 'control/product-contract-v1' &&
+      pr.user?.login === 'luna-business-pr-worker[bot]' &&
+      pr.changed_files === installationFiles.length && files.length === installationFiles.length &&
+      installationFiles.every(name => files.some(f => f.filename === name &&
+        f.status === 'added' && !f.previous_filename)), 'INSTALL_SCOPE');
+    return;
+  }
   requireThat(files.length > 0 && files.length === pr.changed_files && files.length <= 3000, 'FILE_LIST');
   for (const file of files) {
     if (file.status === 'renamed') requireThat(file.previous_filename, 'RENAME');
@@ -32,12 +47,14 @@ function checkFiles(pr, files) {
   }
 }
 // This validates metadata only. It cannot authorise a merge, a deployment or a QA decision.
-export async function inspectPR({pr,sha,base,files,body,contractBytes,run,artifact}) {
+export async function inspectPR({pr,sha,base,files,body,contractBytes,run,artifact,installHead}) {
   requireThat(pr.state === 'open' && !pr.draft && pr.base.repo.full_name === project &&
     pr.head.repo?.full_name === project && pr.head.sha === sha && pr.base.sha === base &&
     [sha,base].every(x => /^[0-9a-f]{40}$/.test(x)) && sha !== base,'WRONG_REVISION');
   requireThat(createHash('sha256').update(contractBytes).digest('hex') === contract,'CONTRACT_CHANGED');
-  checkFiles(pr, files);
+  const installing = base === initialBase && pr.number === 33;
+  if (installing) requireThat(sha === installHead, 'INSTALL_PIN');
+  checkFiles(pr, files, installing);
   const report = parse(body);
   fields(report,'requirements head base build defects evidence');
   requireThat(Array.isArray(report.requirements) && report.requirements.length > 0 &&
@@ -64,7 +81,7 @@ export async function inspectPR({pr,sha,base,files,body,contractBytes,run,artifa
     'MISSING_OR_STALE_EVIDENCE');
   return {metadata:true, authority:false};
 }
-export async function runCheck(event,get) {
+export async function runCheck(event,get,installHead) {
   const number = event.number;
   requireThat(Number.isSafeInteger(number) && number > 0,'PR');
   const path = 'pulls/'+number;
@@ -76,8 +93,10 @@ export async function runCheck(event,get) {
   for(let page=1;page<=Math.ceil(pr.changed_files/100);page++) {
     files.push(...await get(path+'/files?per_page=100&page='+page));
   }
-  const file = await get('contents/PRODUCT_CONTRACT.md?ref='+base);
-  const result = await inspectPR({pr,sha,base,files,body:pr.body,
+  const installing = number === 33 && base === initialBase;
+  if (installing) requireThat(sha === installHead, 'INSTALL_PIN');
+  const file = await get('contents/PRODUCT_CONTRACT.md?ref='+(installing ? sha : base));
+  const result = await inspectPR({pr,sha,base,files,body:pr.body,installHead,
     contractBytes:Buffer.from(file.content,'base64'),
     run:id => get('actions/runs/'+id), artifact:id => get('actions/artifacts/'+id)});
   const after = await get(path);
