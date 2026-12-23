@@ -1,0 +1,42 @@
+name: LUNA contract metadata
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+jobs:
+  contract:
+    name: LUNA / contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check PR against the base revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          node --input-type=module <<'LUNA'
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const e = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH));
+          const repo = 'ariantipov-cloud/luna-business';
+          const base = e.pull_request.base.sha;
+          if (process.env.GITHUB_REPOSITORY !== repo || !/^[a-f0-9]{40}$/.test(base)) throw Error('Wrong base');
+          const get = async path => {
+            const res = await fetch('https://api.github.com/repos/'+repo+'/'+path, {
+              redirect:'error', headers:{Authorization:'Bearer '+process.env.GH_TOKEN},
+              signal:AbortSignal.timeout(12000)
+            });
+            if (!res.ok) throw Error('GitHub read failed '+res.status);
+            return res.json();
+          };
+          const file = await get('contents/.github/luna-contract.mjs?ref='+base);
+          const bytes = Buffer.from(file.content,'base64');
+          if (createHash('sha256').update(bytes).digest('hex') !==
+              'cf183f0ed1c5badef6a9f1553fddfb2a55bf39eb30693b9075b5d29bd347869a') throw Error('Unrecognised verifier');
+          const {runCheck} = await import('data:text/javascript;base64,'+bytes.toString('base64'));
+          await runCheck(e,get);
+          console.log('Evidence metadata verified. QA, owner decision and release remain separate.');
+          LUNA

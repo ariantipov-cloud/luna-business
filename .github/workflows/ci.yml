@@ -1,0 +1,32 @@
+name: Isolated contract proof
+on:
+  pull_request:
+    branches: [qa/luna-31-base]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify exact test fixture without executing PR code
+        id: build
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/contract-probe.txt?ref=$SHA" --jq .content | base64 -d > probe.txt
+          printf 'LUNA contract test only\n' | cmp - probe.txt
+          digest=$(sha256sum probe.txt | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Synthetic gate test only\nhead=%s\nbase=%s\nfixture=%s\n' "$SHA" "$BASE" "$digest" > proof.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: luna-evidence-${{ steps.build.outputs.digest }}
+          path: proof.txt
+          if-no-files-found: error
+          retention-days: 7
