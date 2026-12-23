@@ -14,6 +14,7 @@ jobs:
     steps:
       - name: Check PR against the base revision
         env:
+          INSTALL_HEAD: ${{ vars.LUNA_CONTRACT_INSTALL_HEAD }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -32,11 +33,15 @@ jobs:
             if (!res.ok) throw Error('GitHub read failed '+res.status);
             return res.json();
           };
-          const file = await get('contents/.github/luna-contract.mjs?ref='+base);
+          const installing = e.number === 33 && base === '46e3af5f7e866dca37bd13487ac5b1b6a893c5bc';
+          const pin = process.env.INSTALL_HEAD;
+          if (installing && (!/^[0-9a-f]{40}$/.test(pin) || pin !== e.pull_request.head.sha ||
+              e.pull_request.head.repo?.full_name !== repo)) throw Error('INSTALL_PIN');
+          const file = await get('contents/.github/luna-contract.mjs?ref='+(installing ? pin : base));
           const bytes = Buffer.from(file.content,'base64');
           if (createHash('sha256').update(bytes).digest('hex') !==
-              'cf183f0ed1c5badef6a9f1553fddfb2a55bf39eb30693b9075b5d29bd347869a') throw Error('Unrecognised verifier');
+              '4f07e993ea87c552c641780559de71c48238b20afb7aac9dabb3ba14d9eada5a') throw Error('Unrecognised verifier');
           const {runCheck} = await import('data:text/javascript;base64,'+bytes.toString('base64'));
-          await runCheck(e,get);
+          await runCheck(e,get,installing ? pin : undefined);
           console.log('Evidence metadata verified. QA, owner decision and release remain separate.');
           LUNA
