@@ -1,0 +1,38 @@
+name: Contract CI
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify contract controls on the documentation-only main branch
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -Ev '^(docs/|\.github/|README\.md$|AGENTS\.md$|\.gitignore$|PRODUCT_CONTRACT\.md$)'; then
+            echo "::error::Product files require product CI in addition to contract CI."
+            exit 1
+          fi
+          node --test .github/luna-contract.test.mjs
+      - name: Identify tested control tree
+        id: proof
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          digest=$(git archive --format=tar HEAD | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Control tests only; no product acceptance\nhead=%s\nbase=%s\nmerge=%s\nsha256=%s\n' "$HEAD_SHA" "$BASE_SHA" "$GITHUB_SHA" "$digest" > "$RUNNER_TEMP/proof.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: luna-evidence-${{ steps.proof.outputs.digest }}
+          path: ${{ runner.temp }}/proof.txt
+          if-no-files-found: error
